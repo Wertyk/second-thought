@@ -206,7 +206,11 @@ def test_turn_receipt_actions_and_simulator_round_trip_over_http(
             assert verification.status_code == 200
             assert dto.VerifyResponse.model_validate(verification.json()).status == "verified"
 
-    run(verify_http())
+    async def verify_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            await verify_http()
+
+    run(verify_lifespan())
 
 
 def test_conflicting_premise_is_attributed_and_disallowed_purpose_has_no_values(

@@ -44,6 +44,9 @@ API types are generated from the backend OpenAPI schema; never hand-edit `fronte
   The LLM only proposes structure and words; every confidence number and decision comes from deterministic code.
   `REPLAY_MISS` selects `offline`, `live` or `error`. `LLM_DAILY_BUDGET_USD` defaults to 0 and
   `LLM_SESSION_CALLS` to 40. The budget counts outbound attempts, including retries and repairs.
+- Runtime free-text events use model extraction in live/replay mode, with offline rules as fallback.
+  Trusted scenario imports always use deterministic extraction of their text, structured `fields`, and `meta`
+  so replaying the seed preserves the S2/S3 goldens.
 - Embeddings: **local** Ollama (`/api/embed`, model `nomic-embed-text:v1.5`) or the hashing fallback. Never cloud embeddings.
   Replay uses the versioned embedding cache and falls back to `hash:v1:384` on a miss.
   `EMBED_CACHE_MODEL_ID` pins a replay cache to a different local model digest.

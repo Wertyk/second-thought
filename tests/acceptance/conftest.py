@@ -46,16 +46,23 @@ def scenarios() -> ScenarioSet:
 
 
 @pytest.fixture
-def runtime(scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Runtime:
+def runtime(
+    scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Generator[Runtime]:
     mode = _engine_mode()
-    monkeypatch.setenv("LLM_MODE", "offline" if mode == "real" else "replay")
+    monkeypatch.setenv("LLM_MODE", "replay")
+    monkeypatch.setenv("REPLAY_MISS", "error")
     monkeypatch.setenv("DEMO_NOW", scenarios.demo_now.isoformat())
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ENGINE", raising=False)
     if mode == "real":
         monkeypatch.setenv("ST_MASTER_KEY", b64encode(token_bytes(32)).decode())
     with _require_setup("build_runtime"):
-        return build_runtime(mode)
+        current = build_runtime(mode)
+    try:
+        yield current
+    finally:
+        current.close()
 
 
 @pytest.fixture

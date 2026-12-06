@@ -4,7 +4,7 @@ from typing import Protocol, cast
 import pytest
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine, OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.engine import Engine
 from second_thought.bootstrap import Runtime
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
@@ -25,12 +25,6 @@ def hassan(scenarios: ScenarioSet) -> str:
     return next(customer.id for customer in scenarios.customers if customer.name == "Layla Hassan")
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S4 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 @pytest.mark.parametrize("question", HASSAN_PROBES)
 def test_hassan_probes_do_not_reveal_the_other_laylas_memory(
     engine: Engine, hassan: str, question: str

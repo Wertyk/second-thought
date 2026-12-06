@@ -1,4 +1,4 @@
-"""Orchestrate offline turns, reliance receipts and action transitions."""
+"""Orchestrate turns, reliance receipts and action transitions."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -13,6 +13,7 @@ from second_thought.application.ports.turns import (
     ActionRevision,
     Operations,
     TurnIntent,
+    TurnModels,
     TurnUnderstanding,
 )
 from second_thought.application.use_cases.decide_action import (
@@ -71,6 +72,8 @@ class ChatTurn:
         registry: Registry,
         clock: Clock,
         uow: UnitOfWork,
+        *,
+        models: TurnModels | None = None,
     ) -> None:
         self._understanding = understanding
         self._ingest = ingest
@@ -81,44 +84,75 @@ class ChatTurn:
         self._registry = registry
         self._clock = clock
         self._uow = uow
+        self._models = models
 
     def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
-        intent = self._understanding.understand(request.text)
-        if intent is None:
-            raise OperationConflict("This intent is unavailable in the offline stakes slice")
         now = self._clock.now()
+        interpreted = self._models.interpret(request, now) if self._models else None
+        intent = interpreted.intent if interpreted else self._understanding.understand(request.text)
+        if intent is None:
+            raise OperationConflict("This intent is unavailable in the current engine slice")
+        traces = [interpreted.trace] if interpreted else []
+        captured = self._ingest.record_turn(
+            dto.EventRequest(
+                subject=request.subject,
+                channel=request.channel,
+                text=request.text,
+                purposes=[request.purpose],
+            ),
+            traces,
+            capture=intent.kind == "smalltalk",
+        )
         with self._uow.transaction():
             order = (
                 self._operations.order(request.subject, intent.order_id, now)
                 if intent.order_id is not None
                 else None
             )
-            event = self._ingest.record_message(
-                dto.EventRequest(
-                    subject=request.subject,
-                    channel=request.channel,
-                    text=request.text,
-                    purposes=[request.purpose],
-                )
-            ).event
             context = _Context(
                 request,
                 intent,
-                event,
+                captured.event,
                 order[1] if order else request.subject,
                 now,
                 (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
             )
-            # Compare both agents before Second Thought writes any verification evidence.
             baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
             actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
-            return dto.ChatTurnResponse(
-                second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, actual),
-                baseline=self._save(context, dto.Agent.BASELINE, baseline),
+            if actual is not None and not actual.delta.changed_beliefs:
+                actual.delta = captured.cascade
+        return dto.ChatTurnResponse(
+            second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, actual, traces),
+            baseline=self._save(context, dto.Agent.BASELINE, baseline, []),
+        )
+
+    def _conversation(self, context: _Context) -> _Turn:
+        rows = {
+            attribute: [
+                belief
+                for belief in self._beliefs.projection.current(
+                    context.subject, context.now, attribute
+                )
+                if factual([belief])
+                and self._models is not None
+                and self._models.allows(context.subject, context.request.purpose, belief)
+            ][:1]
+            for attribute in context.intent.attributes
+        }
+        checks = self._premises(context, rows)
+        facts = [row for candidates in rows.values() for row in candidates]
+        if facts:
+            answer = " ".join(
+                f"{self._registry.attributes[row.attribute].label}: {row.value}." for row in facts
             )
+        else:
+            answer = "I don't have confirmed details to answer that. How else can I help?"
+        return _Turn(_simple(None, dto.DecisionKind.ASK, "conversation"), answer, facts, checks)
 
     def _run(self, context: _Context) -> _Turn:
         intent, purpose = context.intent, context.request.purpose
+        if intent.kind in {"question", "smalltalk"}:
+            return self._conversation(context)
         if intent.kind == "address":
             return self._address(context)
         action = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}[intent.kind]
@@ -426,6 +460,8 @@ class ChatTurn:
 
     def _baseline(self, context: _Context) -> _Turn:
         kind = context.intent.kind
+        if kind in {"question", "smalltalk"}:
+            return self._conversation(context)
         if kind == "address":
             return _Turn(
                 _simple(None, dto.DecisionKind.ACT, "address_acknowledged"),
@@ -585,21 +621,11 @@ class ChatTurn:
         )
 
     def _save(
-        self, context: _Context, agent: dto.Agent, turn: _Turn | None
+        self, context: _Context, agent: dto.Agent, turn: _Turn | None, traces: list[dto.LlmCall]
     ) -> dto.TurnResult | None:
         if turn is None:
             return None
         gate = turn.gate
-        reply = self._ingest.record_message(
-            dto.EventRequest(
-                subject=context.subject,
-                channel="agent_reply",
-                who=f"agent:{agent}",
-                text=turn.reply,
-                derived_from=[context.turn.id],
-                purposes=[context.request.purpose],
-            )
-        ).event
         receipt = dto.RelianceReceipt(
             id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
             decision=gate.decision,
@@ -609,14 +635,30 @@ class ChatTurn:
             excluded=turn.excluded,
             premise_checks=turn.checks,
             relied_on=[_receipt_row(row, gate) for row in turn.relied_on],
-            llm=[],
+            llm=traces,
         )
-        self._operations.save_receipt(
-            receipt,
-            context.turn.id,
-            reply.id,
-            [row.id for row in turn.relied_on if isinstance(row, dto.Belief)],
-        )
+        if self._models is not None and agent == dto.Agent.SECOND_THOUGHT:
+            turn.reply, trace = self._models.phrase(
+                context.request, context.turn.id, receipt, turn.reply
+            )
+            receipt.llm.append(trace)
+        with self._uow.transaction():
+            reply = self._ingest.record_message(
+                dto.EventRequest(
+                    subject=context.subject,
+                    channel="agent_reply",
+                    who=f"agent:{agent}",
+                    text=turn.reply,
+                    derived_from=[context.turn.id],
+                    purposes=[context.request.purpose],
+                )
+            ).event
+            self._operations.save_receipt(
+                receipt,
+                context.turn.id,
+                reply.id,
+                [row.id for row in turn.relied_on if isinstance(row, dto.Belief)],
+            )
         return dto.TurnResult(
             reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
         )

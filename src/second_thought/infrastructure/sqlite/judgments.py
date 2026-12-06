@@ -17,7 +17,7 @@ class SQLiteJudgments(JudgmentLog):
 
     @override
     def append(self, judgment: dto.Judgment, *, input_refs: Sequence[str]) -> None:
-        self.record(JudgmentRecord(judgment, "", None, tuple(input_refs)))
+        self.record(JudgmentRecord(judgment, judgment.model, None, tuple(input_refs)))
 
     @override
     def record(self, record: JudgmentRecord) -> None:
@@ -90,6 +90,7 @@ class SQLiteJudgments(JudgmentLog):
 def _metadata(row: Row) -> dto.Judgment:
     return dto.Judgment(
         id=row["judgment_id"],
+        model=row["model"],
         subject=row["subject_id"],
         prompt=row["prompt_id"],
         hash=row["input_hash"],

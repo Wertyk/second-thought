@@ -80,3 +80,8 @@ eval-report:
 
 eval-smoke:
 	$(UV_RUN) second-thought eval run --suite own --split dev --policies naive,always-verify,second-thought --mode offline --smoke
+
+.PHONY: record
+record:
+	$(UV_RUN) second-thought record --budget-usd "$(RECORD_BUDGET_USD)"
+	$(UV_RUN) second-thought export-replay

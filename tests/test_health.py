@@ -37,7 +37,7 @@ def test_healthz_uses_dotenv_and_reports_runtime_status(
     ("mode", "expected"),
     [
         ("fake", (200, "fake", "fake")),
-        ("real", (200, "unconfigured", "offline")),
+        ("real", (200, "unconfigured", "replay")),
         ("unconfigured", (503, "unconfigured", "replay")),
     ],
 )

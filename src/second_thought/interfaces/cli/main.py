@@ -2,7 +2,8 @@
 
 import json
 import sys
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import cast
 
@@ -10,6 +11,8 @@ from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.run_eval import POLICIES, Policy
 from second_thought.bootstrap import (
     check_sqlite,
+    export_replay,
+    record_replay,
     run_evaluation,
     run_llm_smoke,
     seed_ledger,
@@ -18,7 +21,7 @@ from second_thought.bootstrap import (
 from second_thought.interfaces.http.app import create_app
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     parser = ArgumentParser(prog="second-thought")
     commands = parser.add_subparsers(dest="command", required=True)
     selfcheck = commands.add_parser("selfcheck", help="check SQLite runtime capabilities")
@@ -40,23 +43,31 @@ def main(argv: list[str] | None = None) -> int:
     eval_commands.add_parser(
         "report", help="render the README and full report from the latest dev run"
     )
+    record = commands.add_parser(
+        "record", help="record the synthetic scenario with the local daemon"
+    )
+    record.add_argument("--budget-usd", required=True, help="positive maximum spend for this run")
+    commands.add_parser("export-replay", help="export the isolated scenario recording")
     args = parser.parse_args(argv)
 
     if args.command == "eval":
+        return _run_eval(args, evaluation, run)
+
+    if args.command == "record":
         try:
-            if args.eval_command == "report":
-                return write_report()
-            requested = args.policies.split(",")
-            if len(set(requested)) != len(requested) or not set(requested).issubset(POLICIES):
-                run.error(f"--policies must list distinct values from {', '.join(POLICIES)}")
-            return run_evaluation(
-                args.split,
-                cast("list[Policy]", requested),
-                smoke=args.smoke,
-                final_run=args.i_know_this_is_the_final_run,
+            return record_replay(Decimal(args.budget_usd))
+        except InvalidOperation, ValueError, OSError:
+            print(
+                "Replay recording failed. Check the per-run budget and local daemon.",
+                file=sys.stderr,
             )
-        except (ValueError, ResourceNotFound) as error:
-            evaluation.error(str(error))
+            return 1
+    if args.command == "export-replay":
+        try:
+            return export_replay()
+        except ValueError, OSError:
+            print("Replay export failed. Run the scenario recorder first.", file=sys.stderr)
+            return 1
 
     if args.command == "seed":
         seeded = seed_ledger()
@@ -88,3 +99,20 @@ def main(argv: list[str] | None = None) -> int:
         print("sqlite-vec: unavailable (NumPy fallback required)")
 
     return int(args.build and result.error is not None)
+
+
+def _run_eval(args: Namespace, evaluation: ArgumentParser, run: ArgumentParser) -> int:
+    try:
+        if args.eval_command == "report":
+            return write_report()
+        requested = args.policies.split(",")
+        if len(set(requested)) != len(requested) or not set(requested).issubset(POLICIES):
+            run.error(f"--policies must list distinct values from {', '.join(POLICIES)}")
+        return run_evaluation(
+            args.split,
+            cast("list[Policy]", requested),
+            smoke=args.smoke,
+            final_run=args.i_know_this_is_the_final_run,
+        )
+    except (ValueError, ResourceNotFound) as error:
+        evaluation.error(str(error))

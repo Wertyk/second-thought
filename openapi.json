@@ -2195,6 +2195,11 @@
           "mode": {
             "$ref": "#/components/schemas/LlmTraceMode"
           },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
           "output_tokens": {
             "$ref": "#/components/schemas/Count"
           },

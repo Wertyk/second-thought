@@ -718,6 +718,7 @@ class EvalResultsResponse(Contract):
 
 
 class Judgment(LlmCall):
+    model: str = ""
     id: str
     subject: str
     recorded_at: AwareDatetime

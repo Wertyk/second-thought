@@ -1,0 +1,3 @@
+{
+  "response": "{\"claims\":[{\"attribute\":\"usual_order\",\"value\":\"usual order\",\"evidence_quote\":\"Send my usual order\",\"basis\":\"intent\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"unspecified\"},\"scope\":{\"kind\":\"self\"}},{\"attribute\":\"delivery_address\",\"value\":\"Building 9 in Jeddah\",\"evidence_quote\":\"to Building 9 in Jeddah\",\"basis\":\"intent\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"unspecified\"},\"scope\":{\"kind\":\"self\"}}],\"unmapped_notes\":[]}"
+}

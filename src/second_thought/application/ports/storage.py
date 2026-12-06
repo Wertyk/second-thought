@@ -254,3 +254,19 @@ class HybridSearchIndex(Protocol):
     async def search(self, request: SearchRequest) -> HybridSearchResult: ...
     async def refresh(self) -> None: ...
     def delete(self, subject: str, ids: Sequence[str]) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ImplicitConflict:
+    cause_claim_id: str
+    target: dto.Belief
+    contradicted: bool
+    judgment_hash: str
+
+
+class EventModels(Protocol):
+    def extract(self, event: LedgerEvent) -> tuple[Sequence[ClaimCandidate], dto.LlmCall]: ...
+    def judge(
+        self, event: LedgerEvent, claims: Sequence[LedgerClaim]
+    ) -> tuple[Sequence[ImplicitConflict], dto.LlmCall | None]: ...
+    def apply(self, event: LedgerEvent, conflicts: Sequence[ImplicitConflict]) -> None: ...

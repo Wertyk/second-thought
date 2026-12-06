@@ -1,0 +1,3 @@
+{
+  "response": "{\"claims\":[{\"attribute\":\"usual_order\",\"value\":\"usual order\",\"evidence_quote\":\"send my usual order please\",\"basis\":\"intent\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"unspecified\",\"expression\":\"usual\"},\"scope\":{\"kind\":\"self\"}}],\"unmapped_notes\":[]}"
+}

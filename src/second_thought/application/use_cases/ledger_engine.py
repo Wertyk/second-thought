@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Never
 
 from second_thought.application import dto
+from second_thought.application.ports.storage import JudgmentLog
 from second_thought.application.ports.turns import Operations
 from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
@@ -39,6 +40,8 @@ class LedgerEngine:
         *,
         eval_results: Callable[[], dto.EvalResultsResponse] | None = None,
         eval_calibration: Callable[[], list[dto.CalibrationSeries]] | None = None,
+        runtime_meta: Callable[[dto.MetaResponse], dto.MetaResponse] | None = None,
+        judgment_log: JudgmentLog | None = None,
     ) -> None:
         self._ingest_event = ingest_event
         self._clock = clock
@@ -49,9 +52,12 @@ class LedgerEngine:
         self._meta = meta
         self._eval_results = eval_results
         self._eval_calibration = eval_calibration
+        self._runtime_meta = runtime_meta
+        self._judgment_log = judgment_log
 
     def meta(self) -> dto.MetaResponse:
-        return self._meta.model_copy(update={"now": self._clock.now()})
+        meta = self._meta.model_copy(update={"now": self._clock.now()})
+        return self._runtime_meta(meta) if self._runtime_meta is not None else meta
 
     def ingest(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._ingest_event.execute(request)
@@ -162,8 +168,12 @@ class LedgerEngine:
     def _unavailable(self, *_args: object, **_kwargs: object) -> Never:
         raise OperationConflict("This operation is unavailable in the evidence ledger slice")
 
+    def judgments(self, subject: str | None = None) -> dto.JudgmentsResponse:
+        if self._judgment_log is None:
+            self._unavailable()
+        return dto.JudgmentsResponse(judgments=list(self._judgment_log.list(subject=subject)))
+
     reset = _unavailable
     forget_preview = forget = restrict = lift_restriction = consent = _unavailable
     resume = cancel = _unavailable
     verify_receipt = signing_key = leak_probe = _unavailable
-    judgments = _unavailable

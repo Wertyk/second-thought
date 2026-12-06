@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from threading import BoundedSemaphore
 from time import perf_counter
@@ -38,6 +38,7 @@ from second_thought.infrastructure.llm.prompts import PROMPTS, Prompt, models
 from second_thought.infrastructure.llm.proposals import PromptInput, Proposals
 from second_thought.infrastructure.llm.replay import (
     ReplayFixtures,
+    ReplayRecorder,
     canonical_json,
     replay_key,
 )
@@ -87,6 +88,7 @@ class _Attempt:
     validation_error: str | None = None
     retryable: bool = False
     budget_exhausted: bool = False
+    response: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,7 @@ class ModelBoundary(ChatModel):
         budget: BudgetGuard,
         judgments: JudgmentLog,
         transport: httpx.AsyncBaseTransport | None = None,
+        recorder: ReplayRecorder | None = None,
     ) -> None:
         self._settings = settings
         self._fixtures = fixtures
@@ -119,6 +122,7 @@ class ModelBoundary(ChatModel):
         self._budget = budget
         self._judgments = judgments
         self._transport = transport
+        self._recorder = recorder
         self._proposals = Proposals(registry, Postchecks(registry, vault))
 
     @override
@@ -182,11 +186,16 @@ class ModelBoundary(ChatModel):
             {"role": "user", "content": call.input_json},
         ]
         usage = _Usage()
+        response = None
         repaired = retried = False
         while True:
             attempt = await self._dispatch(client, call, messages, repaired=repaired)
             usage += attempt.usage
+            if attempt.response is not None:
+                response = attempt.response
             if attempt.output is not None:
+                if self._recorder is not None:
+                    self._recorder.capture(call.digest, response)
                 return _result(call, attempt.output, "live", usage, repaired=repaired)
             if attempt.retryable and not retried:
                 retried = True
@@ -202,6 +211,8 @@ class ModelBoundary(ChatModel):
                 }
                 repaired = True
                 continue
+            if self._recorder is not None:
+                self._recorder.capture(call.digest, response)
             return self._offline(
                 call, fallback=True, usage=usage, budget_exhausted=attempt.budget_exhausted
             )
@@ -292,8 +303,12 @@ class ModelBoundary(ChatModel):
         try:
             output = parse_output(text, call.prompt.output_model)
         except ModelOutputError as error:
-            return _Attempt(usage=usage, validation_error=str(error))
-        return _Attempt(usage=usage, output=self._proposals.check(output, call.data, call.context))
+            return _Attempt(usage=usage, validation_error=str(error), response=text)
+        return _Attempt(
+            usage=usage,
+            output=self._proposals.check(output, call.data, call.context),
+            response=text,
+        )
 
     def _offline(
         self,

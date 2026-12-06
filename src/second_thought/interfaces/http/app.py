@@ -1,5 +1,8 @@
 """FastAPI app factory."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -12,7 +15,17 @@ from second_thought.interfaces.http.spa import mount_spa
 
 def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
     runtime = build_runtime(engine_mode)
-    app = FastAPI(title="Second Thought", version=runtime.version)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        try:
+            if runtime.model_loop is not None:
+                runtime.model_loop.start()
+            yield
+        finally:
+            runtime.close()
+
+    app = FastAPI(title="Second Thought", version=runtime.version, lifespan=lifespan)
     app.state.runtime = runtime
 
     @app.get("/healthz", response_model=dto.HealthResponse)

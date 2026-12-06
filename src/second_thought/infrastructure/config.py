@@ -3,9 +3,9 @@
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import AliasChoices, Field, NonNegativeInt, PositiveInt, SecretStr
+from pydantic import AliasChoices, Field, NonNegativeInt, PositiveInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +18,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    llm_mode: Literal["live", "replay", "offline"] = "offline"
+    llm_mode: Literal["live", "replay", "offline"] = "replay"
     replay_miss: Literal["offline", "live", "error"] = "offline"
     llm_endpoint: Literal["local_daemon", "direct"] = "local_daemon"
     ollama_api_key: SecretStr | None = None
@@ -44,3 +44,14 @@ class Settings(BaseSettings):
     session_llm_budget_usd: Decimal = Decimal("0")
     max_sessions: int = 10
     session_ttl_minutes: int = 30
+
+    @model_validator(mode="after")
+    def resolve_replay_policy(self) -> Self:
+        """Default to keyless replay, with live misses when a key and budget are configured."""
+        if (
+            "replay_miss" not in self.model_fields_set
+            and bool(self.ollama_api_key)
+            and self.llm_daily_budget_usd > 0
+        ):
+            self.replay_miss = "live"
+        return self

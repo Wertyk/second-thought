@@ -35,6 +35,7 @@ class ChatContext:
     event_ids: tuple[str, ...] = ()
     protected_values: tuple[ProtectedValue, ...] = ()
     template_reply: str | None = field(default=None, repr=False)
+    required_phrases: tuple[str, ...] = field(default=(), repr=False)
 
 
 class ChatModelResult(dto.Contract):

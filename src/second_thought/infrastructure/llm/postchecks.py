@@ -111,6 +111,10 @@ class Postchecks:
     ) -> bool:
         if not self.phrase_safe(output.reply, data, context):
             return False
+        if any(
+            phrase.casefold() not in output.reply.casefold() for phrase in context.required_phrases
+        ):
+            return False
         labels = {fact.label for fact in data.allowed_facts}
         return all(label in labels for label in output.used_fact_labels)
 

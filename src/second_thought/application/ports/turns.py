@@ -12,10 +12,11 @@ from second_thought.application import dto
 
 @dataclass(frozen=True, slots=True)
 class TurnIntent:
-    kind: Literal["order", "refund", "return", "address"]
+    kind: Literal["order", "refund", "return", "address", "question", "smalltalk"]
     premises: dict[str, JsonValue] = field(default_factory=dict)
     order_id: str | None = None
     confirmation: bool = False
+    attributes: tuple[str, ...] = ()
 
 
 class TurnUnderstanding(Protocol):
@@ -64,3 +65,21 @@ class Operations(Protocol):
     def announced_area(self, event_id: str) -> str | None: ...
 
     def order(self, subject: str, order_id: str, now: datetime) -> tuple[datetime, str] | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InterpretedTurn:
+    intent: TurnIntent | None
+    trace: dto.LlmCall
+
+
+class TurnModels(Protocol):
+    def interpret(self, request: dto.ChatTurnRequest, now: datetime) -> InterpretedTurn: ...
+    def phrase(
+        self,
+        request: dto.ChatTurnRequest,
+        event_id: str,
+        receipt: dto.RelianceReceipt,
+        draft: str,
+    ) -> tuple[str, dto.LlmCall]: ...
+    def allows(self, subject: str, purpose: dto.Purpose, belief: dto.Belief) -> bool: ...

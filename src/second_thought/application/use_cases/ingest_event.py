@@ -4,15 +4,18 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from threading import Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import JsonValue
 
 from second_thought.application import dto
+from second_thought.application.ports.models import ReplayMiss
 from second_thought.application.ports.storage import (
     ClaimCandidate,
     ClaimExtractor,
     Clock,
+    EventModels,
     EventStore,
     KeyVault,
     LedgerClaim,
@@ -90,6 +93,7 @@ class IngestEvent:
         clock: Clock,
         registry: Registry,
         projection: Projection | None = None,
+        models: EventModels | None = None,
     ) -> None:
         self._store = store
         self._uow = uow
@@ -98,12 +102,21 @@ class IngestEvent:
         self._clock = clock
         self._registry = registry
         self._projection = projection
+        self._models = models
+        self._extractions = tuple(Lock() for _ in range(64))
 
     def execute(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._execute(request, imported_at=None)
 
     def record_message(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._execute(request, imported_at=None, extract=False)
+
+    def record_turn(
+        self, request: dto.EventRequest, traces: list[dto.LlmCall], *, capture: bool
+    ) -> dto.EventResponse:
+        if self._models is None:
+            return self.record_message(request)
+        return self._execute(request, imported_at=None, traces=traces, capture=capture)
 
     def resolve(self, request: dto.EventRequest, *, learn: bool = True) -> dto.EventResponse:
         if not request.fields or any(
@@ -115,6 +128,7 @@ class IngestEvent:
         return self._execute(request, imported_at=None, resolution=True, learn=learn)
 
     def import_event(self, entry: EventImport) -> dto.EventResponse:
+        """Use deterministic extraction of trusted fields and metadata to preserve seed history."""
         recorded_at = entry.recorded_at
         if recorded_at.utcoffset() is None:
             raise OperationConflict("Imported transaction time requires a timezone")
@@ -125,7 +139,7 @@ class IngestEvent:
         recorded_at = recorded_at.replace(microsecond=recorded_at.microsecond // 1000 * 1000)
         return self._execute(entry.request, imported_at=recorded_at)
 
-    def _execute(
+    def _execute(  # noqa: PLR0913
         self,
         request: dto.EventRequest,
         *,
@@ -133,32 +147,80 @@ class IngestEvent:
         resolution: bool = False,
         learn: bool = True,
         extract: bool = True,
+        traces: list[dto.LlmCall] | None = None,
+        capture: bool = True,
     ) -> dto.EventResponse:
         with self._uow.transaction():
             event = self._record(request, imported_at=imported_at)
             if event.status != "pending_extraction":
                 return self._response(event)
 
-        # The pending event and its key are committed before crossing the extractor boundary.
-        candidates = ()
+        models = (
+            self._models
+            if extract and imported_at is None and not resolution and bool(event.payload().text)
+            else None
+        )
+        if models is None:
+            return self._finish(event, resolution=resolution, learn=learn, extract=extract)
+
+        # Same-event retries share the pending extraction. Hold no SQLite write lock across I/O.
+        with self._extractions[hash(event.id) % len(self._extractions)]:
+            current = self._store.get(event.id)
+            if current is None:
+                raise ResourceNotFound("The recorded event is unavailable")
+            if current.status != "pending_extraction":
+                return self._response(current)
+            return self._finish(current, models=models, traces=traces, capture=capture)
+
+    def _finish(  # noqa: PLR0913, PLR0912
+        self,
+        event: LedgerEvent,
+        *,
+        models: EventModels | None = None,
+        resolution: bool = False,
+        learn: bool = True,
+        extract: bool = True,
+        traces: list[dto.LlmCall] | None = None,
+        capture: bool = True,
+    ) -> dto.EventResponse:
+        candidates: Sequence[ClaimCandidate] = ()
         succeeded = True
+        extractor = self._extractor.name
+        conflicts = ()
         if extract and event.subject is not None and event.source.channel != "agent_reply":
             try:
                 extraction_input = event.payload().model_copy(
                     update={"observed_at": event.observed_at}
                 )
-                candidates = tuple(self._extractor.extract(extraction_input))
+                if models is not None:
+                    candidates, trace = models.extract(event)
+                    if traces is not None:
+                        traces.append(trace)
+                    if trace.mode != "offline" and not trace.fallback:
+                        extractor = trace.prompt
+                else:
+                    candidates = self._extractor.extract(extraction_input)
+            except ReplayMiss:
+                raise
             except Exception:
-                # The extractor may include private payloads in errors.
+                # Extractor errors can contain private payloads.
                 succeeded = False
+        with self._uow.transaction():
+            claims = self._prepare_claims(event, candidates, extractor) if capture else []
+        if claims and models is not None:
+            accepted, trace = models.judge(event, claims)
+            conflicts = tuple(accepted)
+            if traces is not None and trace is not None:
+                traces.append(trace)
 
         with self._uow.transaction():
             current = self._store.get(event.id)
             if current is None:
                 raise ResourceNotFound("The recorded event is unavailable")
             if current.status == "pending_extraction":
-                claims = self._prepare_claims(current, candidates)
                 self._store.append_claims(claims)
+                if conflicts and models is not None:
+                    models.apply(current, conflicts)
                 self._store.finish_extraction(event.id, succeeded=succeeded)
                 if self._projection is not None:
                     self._projection.record(
@@ -212,7 +274,7 @@ class IngestEvent:
         return event
 
     def _prepare_claims(
-        self, event: LedgerEvent, candidates: Sequence[ClaimCandidate]
+        self, event: LedgerEvent, candidates: Sequence[ClaimCandidate], extractor: str
     ) -> list[LedgerClaim]:
         if event.subject is None or not candidates:
             return []
@@ -220,7 +282,7 @@ class IngestEvent:
         result = []
         seen: set[ClaimSlot] = set()
         for candidate in candidates:
-            claim = self._claim(event, event.subject, candidate, parents)
+            claim = self._claim(event, event.subject, candidate, parents, extractor)
             if claim is not None and claim.origin.slot not in seen:
                 seen.add(claim.origin.slot)
                 result.append(claim)
@@ -232,6 +294,7 @@ class IngestEvent:
         subject: str,
         candidate: ClaimCandidate,
         parents: Sequence[ClaimOrigin],
+        extractor: str,
     ) -> LedgerClaim | None:
         attribute = candidate.attribute
         spec = self._registry.attributes.get(attribute)
@@ -296,7 +359,7 @@ class IngestEvent:
             event.recorded_at,
             value,
             candidate.quote,
-            self._extractor.name,
+            extractor,
             tuple(p.claim_id for p in premises),
         )
 

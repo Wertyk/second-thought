@@ -186,6 +186,7 @@ class PhraseInput(Input):
     ask: str | None = None
     caveat_style: Literal["none", "doubt", "explicit_doubt"] = "none"
     language: str = "en"
+    draft: str | None = None
 
 
 class PhraseOutput(Output):

@@ -25,17 +25,17 @@ async def clock(body: dto.ClockRequest, engine: EngineDep) -> dto.ClockResponse:
 
 
 @router.post("/events", response_model=dto.EventResponse, responses=NOT_FOUND)
-async def ingest(body: dto.EventRequest, engine: EngineDep) -> dto.EventResponse:
+def ingest(body: dto.EventRequest, engine: EngineDep) -> dto.EventResponse:
     return engine.ingest(body)
 
 
 @router.post("/events/batch", response_model=dto.BatchEventResponse, responses=NOT_FOUND)
-async def ingest_batch(body: dto.BatchEventRequest, engine: EngineDep) -> dto.BatchEventResponse:
+def ingest_batch(body: dto.BatchEventRequest, engine: EngineDep) -> dto.BatchEventResponse:
     return engine.ingest_batch(body)
 
 
 @router.post("/chat/turn", response_model=dto.ChatTurnResponse, responses=NOT_FOUND)
-async def chat_turn(body: dto.ChatTurnRequest, engine: EngineDep) -> dto.ChatTurnResponse:
+def chat_turn(body: dto.ChatTurnRequest, engine: EngineDep) -> dto.ChatTurnResponse:
     return engine.chat_turn(body)
 
 

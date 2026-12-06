@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from second_thought.infrastructure.llm.prompts.models import Input
 
@@ -36,3 +36,57 @@ class ReplayFixtures:
             return None
         except OSError, ValidationError:
             raise ValueError(f"Invalid replay fixture {key}") from None
+
+
+class ReplayRecorder:
+    """Capture final daemon responses from the isolated scenario run."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, str] = {}
+        self._missing: set[str] = set()
+
+    def capture(self, key: str, response: str | None) -> None:
+        if response is None and key not in self._entries:
+            self._missing.add(key)
+        elif response is not None:
+            self._missing.discard(key)
+            self._entries.setdefault(key, response)
+
+    def save(self, path: Path) -> int:
+        if self._missing or not self._entries:
+            raise ValueError(f"Daemon responses missing for {len(self._missing)} scenario inputs")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps(self._entries, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        temporary.replace(path)
+        return len(self._entries)
+
+
+def export_recording(source: Path, destination: Path, *, manifest: Path | None = None) -> int:
+    entries = TypeAdapter(dict[str, str]).validate_json(source.read_bytes())
+    if not entries or not all(_valid_key(key) for key in entries):
+        raise ValueError("Invalid scenario recording keys")
+    previous: list[str] = []
+    if manifest is not None and manifest.exists():
+        previous = TypeAdapter(list[str]).validate_json(manifest.read_bytes())
+        if not all(_valid_key(key) for key in previous):
+            raise ValueError("Invalid prior scenario recording keys")
+    destination.mkdir(parents=True, exist_ok=True)
+    for key, response in sorted(entries.items()):
+        target = destination / f"{key}.json"
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(
+            ReplayEntry(response=response).model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        temporary.replace(target)
+    if manifest is not None:
+        for key in sorted(set(previous) - entries.keys()):
+            (destination / f"{key}.json").unlink(missing_ok=True)
+        manifest.write_text(json.dumps(sorted(entries), indent=2) + "\n", encoding="utf-8")
+    return len(entries)
+
+
+def _valid_key(key: str) -> bool:
+    return len(key) == sha256().digest_size * 2 and not set(key) - set("0123456789abcdef")

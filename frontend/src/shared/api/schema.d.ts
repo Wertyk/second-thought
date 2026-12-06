@@ -1236,6 +1236,11 @@ export interface components {
             input_tokens: components["schemas"]["Count"];
             latency_ms: components["schemas"]["Count"];
             mode: components["schemas"]["LlmTraceMode"];
+            /**
+             * Model
+             * @default
+             */
+            model: string;
             output_tokens: components["schemas"]["Count"];
             /** Prompt */
             prompt: string;

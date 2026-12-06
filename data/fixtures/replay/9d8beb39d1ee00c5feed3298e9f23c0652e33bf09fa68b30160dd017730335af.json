@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"delivery_address\",\"home_city\",\"usual_order\"],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"moving\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"when I called about moving\"}]}"
+}

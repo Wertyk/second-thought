@@ -4,10 +4,12 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from hashlib import sha256
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal, cast
 
 from second_thought.application import dto
@@ -41,8 +43,24 @@ from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddin
 from second_thought.infrastructure.eval.artifacts import Split, read_api_results, read_calibration
 from second_thought.infrastructure.eval.report import write_report
 from second_thought.infrastructure.llm.chat_model import ModelBoundary
+from second_thought.infrastructure.llm.engine_models import EngineModels
+from second_thought.infrastructure.llm.evidence import ModelEvidence
+from second_thought.infrastructure.llm.loop import ModelLoop
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
-from second_thought.infrastructure.llm.replay import ReplayFixtures
+from second_thought.infrastructure.llm.postchecks import Postchecks
+from second_thought.infrastructure.llm.recording import (
+    CASES,
+    RECORD_GROUPS,
+    RECORDING,
+    RecordCases,
+    RecordingBudget,
+    record_cases,
+)
+from second_thought.infrastructure.llm.replay import (
+    ReplayFixtures,
+    ReplayRecorder,
+    export_recording,
+)
 from second_thought.infrastructure.registry.loader import DEFAULT_REGISTRY_DIR, load_registry
 from second_thought.infrastructure.registry.scenarios import (
     DEFAULT_SCENARIOS_DIR,
@@ -68,6 +86,8 @@ __all__ = [
     "write_report",
 ]
 
+_FIXTURES = Path("data/fixtures")
+
 type EngineMode = Literal["fake", "real", "unconfigured"]
 
 
@@ -83,6 +103,11 @@ class Runtime:
     engine_mode: EngineMode
     engine: Engine | None
     embed_probe: OllamaEmbeddingProbe | None
+    model_loop: ModelLoop | None = None
+
+    def close(self) -> None:
+        if self.model_loop is not None:
+            self.model_loop.close()
 
     @property
     def health(self) -> dto.HealthResponse:
@@ -110,12 +135,27 @@ class ModelAdapters:
     budget: BudgetGuard
 
 
-def build_model_adapters(
-    settings: Settings, database: SQLiteDatabase, registry: Registry, vault: KeyVault, clock: Clock
+@dataclass(frozen=True, slots=True)
+class _ModelRuntime:
+    settings: Settings
+    loop: ModelLoop
+    budget: BudgetGuard | None = None
+    recorder: ReplayRecorder | None = None
+    embed_probe: OllamaEmbeddingProbe | None = None
+
+
+def build_model_adapters(  # noqa: PLR0913
+    settings: Settings,
+    database: SQLiteDatabase,
+    registry: Registry,
+    vault: KeyVault,
+    clock: Clock,
+    *,
+    budget: BudgetGuard | None = None,
+    recorder: ReplayRecorder | None = None,
 ) -> ModelAdapters:
     """Compose the S4 adapters for a session, sharing the runtime-wide spending ledger."""
-    fixtures = Path("data/fixtures")
-    budget = SQLiteBudget(
+    budget = budget or SQLiteBudget(
         SQLiteDatabase(settings.data_dir / "global.db"),
         daily_usd=settings.llm_daily_budget_usd,
         session_calls=settings.llm_session_calls,
@@ -124,17 +164,18 @@ def build_model_adapters(
     chat = ModelBoundary(
         settings,
         registry,
-        ReplayFixtures(fixtures / "replay"),
+        ReplayFixtures(_FIXTURES / "replay"),
         clock=clock,
         vault=vault,
         budget=budget,
         judgments=judgments,
+        recorder=recorder,
     )
     embedder = OllamaEmbedder(
         settings.ollama_host,
         settings.embed_model,
         expected_dim=settings.embed_dim,
-        cache=EmbeddingCache(fixtures / "embed_cache"),
+        cache=EmbeddingCache(_FIXTURES / "embed_cache"),
         cache_model_id=settings.embed_cache_model_id,
         cache_only=settings.llm_mode == "replay",
     )
@@ -153,6 +194,14 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
     mode = engine_mode or settings.engine
     engine: Engine | None = None
     llm_mode: dto.HealthLlmMode = settings.llm_mode
+    loop = None
+    embed_probe = (
+        OllamaEmbeddingProbe(
+            settings.ollama_host, settings.embed_model, expected_dimension=settings.embed_dim
+        )
+        if settings.embed_probe
+        else None
+    )
     if mode == "fake":
         engine = FakeEngine(
             DemoSigner(),
@@ -165,14 +214,15 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
         )
         llm_mode = "fake"
     elif mode == "real":
-        engine = _ledger_engine(settings, _scenarios(), app_version)
-        llm_mode = "offline"
-
-    embed_probe = None
-    if settings.embed_probe:
-        embed_probe = OllamaEmbeddingProbe(
-            settings.ollama_host, settings.embed_model, expected_dimension=settings.embed_dim
+        loop = ModelLoop()
+        engine = _ledger_engine(
+            settings,
+            _scenarios(),
+            app_version,
+            runtime=_ModelRuntime(settings, loop, embed_probe=embed_probe),
         )
+
+    if embed_probe is not None:
         embed_probe.start()
 
     return Runtime(
@@ -181,6 +231,7 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
         engine_mode=mode,
         engine=engine,
         embed_probe=embed_probe,
+        model_loop=loop,
     )
 
 
@@ -206,12 +257,20 @@ def _suggestions(scenarios: ScenarioSet) -> list[dto.ChatSuggestion]:
     ]
 
 
-def _ledger_engine(settings: Settings, scenarios: ScenarioSet, app_version: str) -> LedgerEngine:
-    registry = load_registry()
+def _ledger_engine(
+    settings: Settings,
+    scenarios: ScenarioSet,
+    app_version: str,
+    *,
+    runtime: _ModelRuntime | None = None,
+) -> LedgerEngine:
+    registry = load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR))
     configured = settings.st_master_key
     master_key = load_master_key(
         configured.get_secret_value() if configured is not None else None,
-        Path("var/dev_master.key"),
+        settings.data_dir / "dev_master.key"
+        if runtime is not None and runtime.recorder is not None
+        else Path("var/dev_master.key"),
     )
     now = settings.demo_now or DEMO_NOW
     return _assemble_ledger(
@@ -223,6 +282,7 @@ def _ledger_engine(settings: Settings, scenarios: ScenarioSet, app_version: str)
         meta=_real_meta(
             settings, registry, scenarios.customers, now, app_version, _suggestions(scenarios)
         ),
+        runtime=runtime,
         records=[
             RecordSnapshot(seed.record, seed.observed_at, seed.effective_at)
             for seed in scenarios.sor_records
@@ -266,7 +326,8 @@ def build_eval_engine(  # noqa: PLR0913
     # A reproducible public fixture key stabilizes value-derived projection IDs.
     # Benchmark databases contain only synthetic data and are disposable.
     key = sha256(f"second-thought/eval/fixture/{fixture_id}".encode()).digest()
-    meta = _real_meta(Settings(), registry, customers, now, version("second-thought"), [])
+    settings = Settings(llm_mode="offline", replay_miss="error")
+    meta = _real_meta(settings, registry, customers, now, version("second-thought"), [])
     return _assemble_ledger(
         path, now, customers, registry, master_key=key, meta=meta, policy=policy
     )
@@ -282,6 +343,7 @@ def _assemble_ledger(  # noqa: PLR0913
     meta: dto.MetaResponse,
     policy: Policy | None = None,
     records: Sequence[RecordSnapshot] = (),
+    runtime: _ModelRuntime | None = None,
 ) -> LedgerEngine:
     database = SQLiteDatabase(path)
     vault = SQLiteKeyVault(database, master_key)
@@ -291,6 +353,29 @@ def _assemble_ledger(  # noqa: PLR0913
     projection = SQLiteBeliefs(database, store, registry, operations)
     projection.rebuild(clock.now())
     offline = OfflineRules(registry)
+    adapters = None
+    models = None
+    if runtime is not None:
+        adapters = build_model_adapters(
+            runtime.settings,
+            database,
+            registry,
+            vault,
+            clock,
+            budget=runtime.budget,
+            recorder=runtime.recorder,
+        )
+        if runtime.settings.llm_mode != "offline":
+            models = EngineModels(
+                adapters.chat,
+                runtime.loop,
+                offline,
+                registry=registry,
+                projection=projection,
+                clock=clock,
+                evidence=ModelEvidence(database, store, operations, registry, vault),
+                checks=Postchecks(registry, vault),
+            )
     ingest_type = IngestEvent if policy is None else EvalIngest
     ingest = ingest_type(
         store,
@@ -300,6 +385,7 @@ def _assemble_ledger(  # noqa: PLR0913
         clock=clock,
         registry=registry,
         projection=projection,
+        models=models,
     )
     simulator = SQLiteRecordSimulator(database, vault)
     with database.transaction():
@@ -322,7 +408,25 @@ def _assemble_ledger(  # noqa: PLR0913
         registry,
         clock,
         database,
+        models=models,
     )
+
+    def runtime_meta(base: dto.MetaResponse) -> dto.MetaResponse:
+        if runtime is None or adapters is None:
+            return base
+        embedder = adapters.embedder.model_id
+        if runtime.embed_probe is not None:
+            embedder = f"ollama:{runtime.embed_probe.health.status}"
+        return base.model_copy(
+            update={
+                "llm_mode": runtime.settings.llm_mode,
+                "embedder": embedder,
+                "daily_budget_remaining_usd": float(
+                    adapters.budget.remaining("default", now=base.now)
+                ),
+            }
+        )
+
     return LedgerEngine(
         ingest,
         clock,
@@ -333,6 +437,8 @@ def _assemble_ledger(  # noqa: PLR0913
         meta,
         eval_results=read_api_results if policy is None else None,
         eval_calibration=read_calibration if policy is None else None,
+        runtime_meta=runtime_meta if adapters is not None else None,
+        judgment_log=adapters.judgments if adapters is not None else None,
     )
 
 
@@ -361,8 +467,6 @@ def seed_ledger() -> dto.BatchEventResponse:
 
 def run_llm_smoke() -> int:
     # Keep the optional smoke runner off the health and selfcheck import paths.
-    import sys  # noqa: PLC0415
-
     from pydantic import ValidationError  # noqa: PLC0415
 
     from second_thought.infrastructure.llm.ollama_chat import OllamaChatError  # noqa: PLC0415
@@ -377,3 +481,60 @@ def run_llm_smoke() -> int:
     except OSError:
         print("LLM smoke failed: could not write var/llm-smoke.json.", file=sys.stderr)
     return 1
+
+
+def record_replay(budget_usd: Decimal) -> int:
+    """Record only synthetic inputs against the authenticated loopback daemon."""
+    if not budget_usd.is_finite() or budget_usd <= 0:
+        raise ValueError("Recording requires a positive finite budget")
+    scenarios = _scenarios()
+    app_version = version("second-thought")
+    cases = RecordCases.model_validate_json(CASES.read_bytes())
+    RECORDING.parent.mkdir(parents=True, exist_ok=True)
+    loop = ModelLoop()
+    recorder = ReplayRecorder()
+    with TemporaryDirectory(dir=RECORDING.parent) as directory:
+        root = Path(directory)
+        budget = RecordingBudget(
+            SQLiteBudget(
+                SQLiteDatabase(root / "global.db"), daily_usd=budget_usd, session_calls=240
+            ),
+            scenarios.demo_now,
+        )
+        engines = []
+        try:
+            for index in range(RECORD_GROUPS):
+                settings = Settings(
+                    llm_mode="live",
+                    llm_endpoint="local_daemon",
+                    ollama_api_key=None,
+                    data_dir=root / str(index),
+                    demo_now=scenarios.demo_now,
+                )
+                engine = _ledger_engine(
+                    settings,
+                    scenarios,
+                    app_version,
+                    runtime=_ModelRuntime(settings, loop, budget=budget, recorder=recorder),
+                )
+                engine.import_events(scenarios.imports)
+                engines.append(engine)
+            rows = [row for row in record_cases(scenarios, engines, cases) if row.mode == "live"]
+        finally:
+            loop.close()
+    print(
+        f"Live calls {len(rows)} | input tokens {sum(row.input_tokens for row in rows)} | "
+        f"output tokens {sum(row.output_tokens for row in rows)} | "
+        f"estimated cost ${sum(row.cost_usd for row in rows):.6f}"
+    )
+    count = recorder.save(RECORDING)
+    print(f"Recorded {count} unique scenario inputs.")
+    return 0
+
+
+def export_replay() -> int:
+    count = export_recording(
+        RECORDING, _FIXTURES / "replay", manifest=_FIXTURES / "recorded_keys.json"
+    )
+    print(f"Exported {count} replay fixtures.")
+    return 0
