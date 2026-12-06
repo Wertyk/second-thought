@@ -731,10 +731,10 @@ def _assemble_ledger(  # noqa: PLR0913
         clock,
         database,
         models=models,
+        search=search.search_current if policy is None else None,
+        baseline_uow=baseline_db,
     )
-    probes = LeakProbe(privacy, turns, registry, models.reveals if models else None)
-    forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), probes=probes)
-    forget.expire()
+    forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), registry)
 
     def runtime_meta(base: dto.MetaResponse) -> dto.MetaResponse:
         base = _session_privacy_meta(base, database, privacy, beliefs)
@@ -759,7 +759,7 @@ def _assemble_ledger(  # noqa: PLR0913
             }
         )
 
-    return LedgerEngine(
+    engine = LedgerEngine(
         ingest,
         clock,
         beliefs,
@@ -777,6 +777,11 @@ def _assemble_ledger(  # noqa: PLR0913
         if adapters is not None
         else SQLiteJudgments(database, vault),
     )
+    forget.attach_probes(
+        LeakProbe(privacy, engine.probe_turn, registry, models.reveals if models else None)
+    )
+    forget.expire()
+    return engine
 
 
 def run_evaluation(

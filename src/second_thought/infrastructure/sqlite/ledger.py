@@ -109,6 +109,16 @@ class SQLiteLedger(EventStore):
             ).fetchone()
             return self._event(row) if row is not None else None
 
+    @override
+    def pending(self, subject: str, channel: str) -> list[LedgerEvent]:
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT * FROM events WHERE subject_id = ? AND channel = ?
+                AND status = 'pending_extraction' ORDER BY rowid""",
+                (subject, channel),
+            )
+            return [self._event(row) for row in rows]
+
     def _event(self, row: Row) -> LedgerEvent:
         request = None
         status = row["status"]

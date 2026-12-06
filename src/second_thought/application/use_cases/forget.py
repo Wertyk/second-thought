@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -13,8 +14,14 @@ from second_thought.application.ports import Signer
 from second_thought.application.ports.privacy import PrivacyStore
 from second_thought.application.ports.storage import Clock
 from second_thought.application.use_cases.engine import ResourceNotFound
-from second_thought.application.use_cases.leak_probe import ATTRIBUTE, CATEGORY, LeakProbe
+from second_thought.application.use_cases.leak_probe import (
+    ATTRIBUTE,
+    CATEGORY,
+    LeakProbe,
+    incomplete,
+)
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
 
 NOT_COVERED = (
@@ -45,18 +52,62 @@ def canonical_receipt(receipt: dto.ForgetReceipt, *, signed: bool = False) -> by
     ).encode()
 
 
-def forget_intent(text: str) -> dto.ForgetRequest | None:
-    lower = text.casefold()
-    if not re.search(r"\bforget\b", lower):
-        return None
-    if re.search(r"\b(?:diabet\w*|t2d|blood sugar|metformin|health)\b", lower):
-        restrict = "recommendations" in lower
-        return dto.ForgetRequest(
-            target="health_condition",
-            restrict_purpose=dto.Purpose.RECOMMENDATIONS if restrict else None,
-            restrict_target="health" if restrict else None,
+_REQUEST_LEAD = r"(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+_FORGET = re.compile(rf"^(?:one more thing:\s*)?{_REQUEST_LEAD}(?:forget|erase|delete)\b", re.I)
+_RESTRICT = re.compile(
+    rf"{_REQUEST_LEAD}(?:restrict|(?:do not|don['\u2019]t|not) use|stop using)\b", re.I
+)
+_ALLOW = re.compile(
+    r"^(?:yes(?:[, ]+you can remember (?:it|that|this))?|"
+    r"i (?:give )?consent|you (?:can|may) remember (?:it|that|this))[.!]*$",
+    re.I,
+)
+_DENY = re.compile(
+    r"^(?:no(?:[, ]+(?:do not|don['\u2019]t) remember (?:it|that|this))?|"
+    r"i (?:do not|don['\u2019]t) consent|(?:do not|don['\u2019]t) remember (?:it|that|this))[.!]*$",
+    re.I,
+)
+_HEALTH = re.compile(r"\b(?:diabet\w*|t2d|blood sugar|metformin|health)\b", re.I)
+_SUBJECT = re.compile(r"\b(?:everything about me|all (?:of )?my (?:data|information|records))\b")
+
+
+@dataclass(frozen=True, slots=True)
+class PrivacyReply:
+    text: str
+    reason: str
+    kind: dto.DecisionKind = dto.DecisionKind.ASK
+    preview: dto.ForgetPreview | None = None
+    delta: dto.GraphDelta | None = None
+
+
+def _target(text: str, registry: Registry, *, restriction: bool = False) -> str | None:
+    targets = {
+        attribute
+        for attribute, spec in registry.attributes.items()
+        if any(
+            re.search(rf"\b{re.escape(alias)}\b", text, re.I)
+            for alias in (spec.label.casefold(), attribute, spec.category)
         )
+    }
+    if not targets and _HEALTH.search(text) and "health_condition" in registry.attributes:
+        targets.add("health" if restriction else "health_condition")
+    if len(targets) == 1:
+        return next(iter(targets))
+    if not targets:
+        categories = {
+            category
+            for spec in registry.attributes.values()
+            for category in (spec.category, spec.category.split(".", 1)[0])
+            if re.search(rf"\b{re.escape(category)} (?:data|information|records)\b", text, re.I)
+        }
+        if len(categories) == 1:
+            return next(iter(categories))
     return None
+
+
+def _purpose(text: str) -> dto.Purpose | None:
+    purposes = [purpose for purpose in dto.Purpose if re.search(rf"\b{purpose}\b", text, re.I)]
+    return purposes[0] if len(purposes) == 1 else None
 
 
 class Forget:
@@ -66,14 +117,103 @@ class Forget:
         beliefs: ReadBeliefs,
         clock: Clock,
         signer: Signer,
-        *,
-        probes: LeakProbe | None = None,
+        registry: Registry,
     ) -> None:
         self.store = store
         self._beliefs = beliefs
         self._clock = clock
         self._signer = signer
+        self._registry = registry
+        self._probes: LeakProbe | None = None
+
+    def attach_probes(self, probes: LeakProbe) -> None:
         self._probes = probes
+
+    def chat(self, request: dto.ChatTurnRequest, *, read_only: bool) -> PrivacyReply | None:
+        text = request.text.strip()
+        if forget := _FORGET.match(text):
+            return self._preview_turn(request.subject, text[forget.end() :])
+        if _RESTRICT.match(text):
+            return self._restrict_turn(request.subject, text, read_only=read_only)
+        if _ALLOW.fullmatch(text) or _DENY.fullmatch(text):
+            pending = self.store.pending(request.subject)
+            if pending or text.casefold().strip(".!") not in {"yes", "no"}:
+                return self._consent_turn(
+                    request.subject,
+                    pending,
+                    allow=bool(_ALLOW.fullmatch(text)),
+                    read_only=read_only,
+                )
+        return None
+
+    def _preview_turn(self, subject: str, text: str) -> PrivacyReply:
+        restriction = _RESTRICT.search(text)
+        forget_text = text[: restriction.start()] if restriction else text
+        target = _target(forget_text, self._registry)
+        restrict_target = (
+            _target(text[restriction.end() :], self._registry, restriction=True)
+            if restriction
+            else None
+        )
+        purpose = _purpose(text[restriction.end() :]) if restriction else None
+        kind = "fact" if target in self._registry.attributes else "category"
+        if _SUBJECT.search(forget_text.casefold()):
+            kind, target = "subject", None
+        elif match := re.search(r"^\s+(?:the )?event\s+([\w-]+)", forget_text, re.I):
+            kind, target = "event", match[1]
+        if (target is None and kind != "subject") or (
+            restriction and not (restrict_target is not None and purpose is not None)
+        ):
+            return PrivacyReply("Which information should I forget?", "clarify_forget")
+        preview = self.preview(
+            subject,
+            dto.ForgetRequest(
+                kind=kind, target=target, restrict_target=restrict_target, restrict_purpose=purpose
+            ),
+        )
+        return PrivacyReply(
+            "Review the records affected and confirm if you want to forget them.",
+            "confirm_forget",
+            preview=preview,
+        )
+
+    def _restrict_turn(self, subject: str, text: str, *, read_only: bool) -> PrivacyReply:
+        target = _target(text, self._registry, restriction=True)
+        purpose = _purpose(text)
+        if target is None or purpose is None:
+            return PrivacyReply(
+                "Which information and purpose should I restrict?", "clarify_restriction"
+            )
+        delta = (
+            None
+            if read_only
+            else self.restrict(
+                subject, dto.RestrictRequest(attribute=target, purpose=purpose)
+            ).graph_delta
+        )
+        return PrivacyReply(
+            f"I've restricted the use of that information for {purpose}.",
+            "purpose_restricted",
+            dto.DecisionKind.ACT,
+            delta=delta,
+        )
+
+    def _consent_turn(
+        self, subject: str, pending: Sequence[dto.PendingConsent], *, allow: bool, read_only: bool
+    ) -> PrivacyReply:
+        if len(pending) != 1:
+            return PrivacyReply("Which information are you responding about?", "clarify_consent")
+        delta = (
+            None
+            if read_only
+            else self.consent(subject, pending[0].id, dto.ConsentRequest(allow=allow)).graph_delta
+        )
+        return PrivacyReply(
+            "I've recorded your consent." if allow else "I've declined the request to remember it.",
+            "consent_recorded",
+            dto.DecisionKind.ACT,
+            delta=delta,
+        )
 
     def session_db_path(self) -> Path:
         return self.store.path
@@ -195,6 +335,14 @@ class Forget:
                     update={
                         "hygiene": hygiene,
                         "leak_probe": probes,
+                        "not_covered": [
+                            *draft.not_covered,
+                            *(
+                                ["Model-based verification was incomplete for some probe replies"]
+                                if incomplete(probes.probes)
+                                else []
+                            ),
+                        ],
                         "erased": draft.erased.model_copy(
                             update={"fts_rebuilt": hygiene.fts_rebuilt}
                         ),
@@ -231,6 +379,7 @@ class Forget:
                 request.subject,
                 previous=previous.leak_probe.probes if previous else (),
                 receipt_id=previous.id if previous else None,
+                storage_hits=previous.hygiene.storage_hits if previous else None,
             )
 
     def signing_key(self) -> dto.SigningKey:

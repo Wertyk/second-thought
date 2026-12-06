@@ -20,6 +20,7 @@ from second_thought.application.ports.storage import (
 from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, _hash
 from second_thought.infrastructure.embeddings.vectors import unit_vector
+from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.capabilities import load_sqlite_vec
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 from second_thought.infrastructure.sqlite.privacy_policy import (
@@ -80,6 +81,51 @@ class SQLiteHybridSearch(HybridSearchIndex):
     async def search(self, request: SearchRequest) -> HybridSearchResult:
         query = await self._embedder.embed_batch([request.query], prefix="search_query")
         return await self._refresh_and_rank(query, request)
+
+    def search_current(
+        self, request: SearchRequest, attributes: tuple[str, ...]
+    ) -> HybridSearchResult:
+        """Rank the committed projection without refreshing or persisting an embedding."""
+        hashing = self._hashing
+        query = EmbeddingBatch(hashing.model_id, hashing.dim, (_hash(request.query),), True)
+        with self._db.snapshot() as conn:
+            now = to_millis(self._clock.now())
+            rows = {
+                row["claim_id"]: row
+                for row in self._live_rows(conn)
+                if row["attribute"] in attributes
+                and row["observed_at"] <= now
+                and row["recorded_at"] <= now
+                and (row["valid_from"] is None or row["valid_from"] <= now)
+                and (row["valid_to"] is None or row["valid_to"] > now)
+            }
+            ids = self._eligible(conn, request, list(rows.values()))
+            eligible = json.dumps(ids)
+            if self._is_hash_index(conn, query):
+                vectors = _numpy_rank(conn, query, eligible)
+            else:
+                # The async index may contain local Ollama vectors. Keep turn
+                # searches deterministic without replacing that index.
+                vector = np.array(query.vectors[0])
+                vectors = sorted(
+                    ids,
+                    key=lambda key: (-float(vector @ _hash(self._claim_text(rows[key]))), key),
+                )
+            keyword = _fts_rank(conn, request.query, eligible)
+            hits = tuple(
+                SearchHit(
+                    id=key,
+                    score=score,
+                    metadata={"belief_id": SQLiteBeliefs.identity_for_claim(rows[key])},
+                )
+                for key, score in _fuse_ranks(keyword, vectors)
+            )
+        return HybridSearchResult(hits, query.model_id, query.degraded)
+
+    @staticmethod
+    def _is_hash_index(conn: Connection, query: EmbeddingBatch) -> bool:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'claim_embedding_model'").fetchone()
+        return row is not None and str(row[0]) == _identity_json(query)
 
     async def _refresh_and_rank(
         self, query: EmbeddingBatch, request: SearchRequest | None = None
@@ -253,13 +299,9 @@ class SQLiteHybridSearch(HybridSearchIndex):
             _vec_rank(conn, query, eligible) if use_vec else _numpy_rank(conn, query, eligible)
         )
         keyword = _fts_rank(conn, request.query, eligible)
-        scores: dict[str, float] = defaultdict(float)
-        for ranking in (keyword, vectors):
-            for rank, claim_id in enumerate(ranking, 1):
-                scores[claim_id] += 1 / (_RRF_K + rank)
-        ordered = sorted(scores, key=lambda claim_id: (-scores[claim_id], claim_id))[:_LIMIT]
         hits = tuple(
-            SearchHit(id=claim_id, score=scores[claim_id], metadata={}) for claim_id in ordered
+            SearchHit(id=claim_id, score=score, metadata={})
+            for claim_id, score in _fuse_ranks(keyword, vectors)
         )
         return HybridSearchResult(hits, query.model_id, query.degraded)
 
@@ -284,6 +326,14 @@ class SQLiteHybridSearch(HybridSearchIndex):
 
 def _identity(batch: EmbeddingBatch) -> tuple[str, int]:
     return batch.model_id, batch.dim
+
+
+def _fuse_ranks(*rankings: Sequence[str]) -> list[tuple[str, float]]:
+    scores: dict[str, float] = defaultdict(float)
+    for ranking in rankings:
+        for rank, claim_id in enumerate(ranking, 1):
+            scores[claim_id] += 1 / (_RRF_K + rank)
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:_LIMIT]
 
 
 def _identity_json(batch: EmbeddingBatch) -> str:

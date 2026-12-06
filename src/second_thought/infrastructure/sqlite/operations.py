@@ -212,12 +212,16 @@ class SQLiteOperations:
             receipt = dto.RelianceReceipt.model_validate_json(plaintext["body_ct"])
             if not filter_purpose:
                 return receipt
+            purposes = (
+                {receipt.purpose}
+                if receipt.purpose is not None
+                else set(json.loads(row["capture_purposes"]))
+            )
             restrictions = connection.execute(
                 """SELECT category, purpose FROM restrictions
                 WHERE subject_id = ? AND lifted_at IS NULL""",
                 (row["subject_id"],),
             ).fetchall()
-            purposes = set(json.loads(row["capture_purposes"]))
             attributes = {item.attribute for item in receipt.relied_on}
             attributes.update(attr for branch in receipt.branches for attr in branch.assignment)
             attributes.update(check.attribute for check in receipt.premise_checks)

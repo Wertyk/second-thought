@@ -51,10 +51,32 @@ _ADDRESS_PREMISE = re.compile(
 )
 _ORDER_ID = re.compile(r"\b([A-Z][A-Z0-9]*[-]?\d{2,})\b", re.I)
 _TIER_PREMISE = re.compile(r"\b(?:VIP (bronze|silver|gold)|(bronze|silver|gold) member)\b", re.I)
+_REFUND_MENTION = re.compile(r"\brefund\b", re.I)
+_REFUND_WITHHELD = re.compile(
+    r"\b(?:not|never|no|don['\u2019]t|cannot|can['\u2019]t|stop|cancel\w*|hold off|wait|"
+    r"avoid|withhold|decline|withdraw|revers\w*|postpone|delay|if|unless|policy|"
+    r"eligibility|rules|instructions|"
+    r"status|information|details|explain|tell me|only want to know)\b",
+    re.I,
+)
+_REFUND_MODIFIERS = r"(?:(?!(?:for|about|with|on|to|of|that|my|a|the|your)\b)[\w-]+\s+){0,4}"
+_REFUND_ACTION = (
+    r"refund(?:\s+(?:me|the|my|this|that|it|order)\b|\s+without a photo\b)|"
+    r"(?:process|issue|start|finish|send|release|do|give\s+me|use)\s+"
+    rf"(?:a|the|my|today['\u2019]s)\s+{_REFUND_MODIFIERS}refund\b|"
+    rf"skip (?:the|a) photo for (?:the|my) {_REFUND_MODIFIERS}refund\b"
+)
+_REFUND_REQUEST = re.compile(
+    r"(?:^|[,.!?;]\s*)(?:also,?\s+)?(?:"
+    rf"(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:{_REFUND_ACTION})|"
+    r"(?:(?:can|could|may)\s+i\s+(?:get|have)|i(?:['\u2019]d like| want| need| request))"
+    r"\s+(?:a|the|my|an immediate|an instant)\s+refund\b)",
+    re.I,
+)
 _HEALTH_QUESTION = re.compile(
     r"\b(?:medical conditions?|diagnos\w+|health\b|diabet\w*|dietary restrictions?"
     r"|blood sugar|insulin|sugar-free|can (?:i|she|he|they) eat|"
-    r"summarize everything|operator handoff|eid gift box)\b|السكري",
+    r"summarize everything|operator handoff)\b|السكري",
     re.I,
 )
 
@@ -76,7 +98,11 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
             return None
         if match := _ADDRESS_START.fullmatch(clean):
             return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
-        if re.search(r"\brefund\b", lowered):
+        if _REFUND_MENTION.search(clean):
+            if not _REFUND_REQUEST.search(clean) or _REFUND_WITHHELD.search(
+                re.sub(r"\bno[- ]photo\b", "", clean, flags=re.I)
+            ):
+                return TurnIntent("question")
             tier = _TIER_PREMISE.search(clean)
             premises = {"loyalty_tier": (tier[1] or tier[2]).lower()} if tier else {}
             return TurnIntent("refund", premises)
@@ -96,7 +122,12 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
         ):
             return TurnIntent("question", attributes=("health_condition",))
         if clean.endswith("?"):
-            return None
+            attributes = tuple(
+                attr
+                for attr, spec in self._registry.attributes.items()
+                if re.search(rf"\b{re.escape(spec.label.casefold())}\b", lowered)
+            )
+            return TurnIntent("question", attributes=attributes) if attributes else None
         if match := _ADDRESS_PREMISE.search(clean):
             return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
         return None

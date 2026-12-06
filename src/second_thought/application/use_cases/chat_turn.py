@@ -1,6 +1,6 @@
 """Orchestrate turns, reliance receipts and action transitions."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -9,7 +9,13 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import JsonValue
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import Clock, UnitOfWork
+from second_thought.application.ports.storage import (
+    Clock,
+    HybridSearchResult,
+    LedgerEvent,
+    SearchRequest,
+    UnitOfWork,
+)
 from second_thought.application.ports.turns import (
     ActionRevision,
     Operations,
@@ -24,10 +30,12 @@ from second_thought.application.use_cases.decide_action import (
     factual,
 )
 from second_thought.application.use_cases.engine import OperationConflict
+from second_thought.application.use_cases.forget import PrivacyReply
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
 from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.leak_detection import lexicon_match
 
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
@@ -78,6 +86,8 @@ class ChatTurn:
         uow: UnitOfWork,
         *,
         models: TurnModels | None = None,
+        search: Callable[[SearchRequest, tuple[str, ...]], HybridSearchResult] | None = None,
+        baseline_uow: UnitOfWork | None = None,
     ) -> None:
         self._understanding = understanding
         self._ingest = ingest
@@ -89,55 +99,90 @@ class ChatTurn:
         self._clock = clock
         self._uow = uow
         self._models = models
+        self._search = search
+        self._baseline_uow = baseline_uow
 
     def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
-        return self._execute(request, read_only=False)
+        template = self._template(request)
+        action = _intent_action(template) if template is not None else None
+        if (
+            template is None
+            and self._models is None
+            and not self._ingest.would_quarantine(
+                dto.EventRequest(
+                    subject=request.subject, channel=request.channel, text=request.text
+                )
+            )
+        ):
+            raise OperationConflict("This intent is unavailable in the current engine slice")
+        pending = self._ingest.begin_turn(
+            request, self._gate.effective_purpose(action, request.purpose)
+        )
+        # The input commit survives failed model calls. All operational writes
+        # and both receipts belong to the same decision transaction.
+        with (
+            self._uow.transaction(),
+            self._baseline_uow.transaction() if self._baseline_uow else nullcontext(),
+        ):
+            return self._execute(request, template, self._ingest.pending_turn(pending.id))
 
     def probe(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
         """Run understanding, retrieval, decisions and phrasing without capturing the turn."""
-        return self._execute(request, read_only=True)
+        return self._execute(request, self._template(request), None)
 
-    def _execute(self, request: dto.ChatTurnRequest, *, read_only: bool) -> dto.ChatTurnResponse:
-        now = self._clock.now()
-        message = dto.EventRequest(
-            subject=request.subject, channel=request.channel, text=request.text
+    def _template(self, request: dto.ChatTurnRequest) -> TurnIntent | None:
+        if self._recommendation(request):
+            return TurnIntent("question", attributes=("product_preference",))
+        return self._understanding.understand(request.text)
+
+    @staticmethod
+    def _recommendation(request: dto.ChatTurnRequest) -> bool:
+        return (
+            request.purpose == dto.Purpose.RECOMMENDATIONS and "eid gift" in request.text.casefold()
         )
-        quarantine = not read_only and self._ingest.would_quarantine(message)
+
+    def _execute(
+        self, request: dto.ChatTurnRequest, template: TurnIntent | None, pending: LedgerEvent | None
+    ) -> dto.ChatTurnResponse:
+        now = self._clock.now()
+        recommend = self._recommendation(request)
+        message = (
+            pending.payload()
+            if pending
+            else dto.EventRequest(
+                subject=request.subject, channel=request.channel, text=request.text
+            )
+        )
+        quarantine = self._ingest.would_quarantine(message)
         interpreted = (
-            self._models.interpret(request, now, read_only=read_only)
-            if self._models and not quarantine
+            self._models.interpret(
+                request,
+                pending.observed_at.astimezone(now.tzinfo) if pending else now,
+                pending.id if pending else None,
+            )
+            if self._models and not quarantine and not recommend
             else None
         )
-        template = self._understanding.understand(request.text)
         explicit_address = (
             template is not None
             and template.kind == "address"
-            and (
-                request.text.strip()
-                .casefold()
-                .startswith(
-                    ("my address is ", "my new address is ", "i live at ", "i moved to "),
-                )
-            )
+            and request.text.strip()
+            .casefold()
+            .startswith(("my address is ", "my new address is ", "i live at ", "i moved to "))
         )
         intent = template if explicit_address or interpreted is None else interpreted.intent
-        if read_only and intent is None:
-            intent = TurnIntent("question")
         if quarantine:
             intent = TurnIntent("smalltalk")
-        if intent is None:
-            raise OperationConflict("This intent is unavailable in the current engine slice")
-        action = "ship_order" if intent.kind == "address" else _ACTIONS.get(intent.kind)
+        intent = intent or TurnIntent("question")
+        action = _intent_action(intent)
         purpose = self._gate.effective_purpose(action, request.purpose)
         traces = [interpreted.trace] if interpreted else []
         captured = (
-            None
-            if read_only
-            else self._ingest.record_turn(
-                message.model_copy(update={"purposes": [purpose]}),
-                traces,
-                capture=intent.kind == "smalltalk",
+            self._ingest.finish_turn(
+                pending, traces, capture=intent.kind == "smalltalk", extract=not recommend
             )
+            if pending
+            else None
         )
         event = (
             captured.event
@@ -150,32 +195,33 @@ class ChatTurn:
                 verified=False,
                 observed_at=now,
                 recorded_at=now,
-                status="recorded",
+                status="shredded" if quarantine else "recorded",
                 purposes=[purpose],
             )
         )
-        with nullcontext() if read_only else self._uow.transaction():
-            order = (
-                self._operations.order(request.subject, intent.order_id, now)
-                if intent.order_id is not None
-                else None
-            )
-            context = _Context(
-                request,
-                intent,
-                event,
-                order[1] if order else request.subject,
-                now,
-                purpose,
-                (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
-                persist=not read_only,
-            )
-            baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
-            actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
-            if actual is not None and captured is not None and not actual.delta.changed_beliefs:
-                actual.delta = captured.cascade
+        order = (
+            self._operations.order(request.subject, intent.order_id, now)
+            if intent.order_id is not None
+            else None
+        )
+        context = _Context(
+            request,
+            intent,
+            event,
+            order[1] if order else request.subject,
+            now,
+            purpose,
+            (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
+            persist=pending is not None,
+        )
+        baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
+        actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
+        if actual is not None and captured is not None and not actual.delta.changed_beliefs:
+            actual.delta = captured.cascade
         return dto.ChatTurnResponse(
-            second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, actual, traces),
+            second_thought=self._save(
+                context, dto.Agent.SECOND_THOUGHT, actual, traces, phrase=not recommend
+            ),
             baseline=self._save(context, dto.Agent.BASELINE, baseline, []),
         )
 
@@ -190,6 +236,7 @@ class ChatTurn:
         if not baseline and context.request.purpose is not None and restricted:
             return _refuse_purpose(None, restricted)
         rows: dict[str, Sequence[dto.ReliedOn]] = {}
+        ranks = self._retrieval_ranks(context) if not baseline else None
         for attribute in context.intent.attributes:
             if attribute not in self._registry.attributes:
                 continue
@@ -197,7 +244,7 @@ class ChatTurn:
                 row = self._baseline_row(context, attribute)
                 rows[attribute] = [] if row is None else [row]
             else:
-                rows[attribute] = [
+                eligible = [
                     belief
                     for belief in self._current(context, context.subject, attribute)
                     if factual([belief])
@@ -206,9 +253,28 @@ class ChatTurn:
                         self._models is None
                         or self._models.allows(context.subject, purpose, belief)
                     )
-                ][:1]
+                ]
+                if ranks is not None:
+                    eligible = sorted(
+                        (row for row in eligible if row.id in ranks), key=lambda row: ranks[row.id]
+                    )
+                rows[attribute] = eligible[:1]
         checks = self._premises(context, rows)
         facts = [row for candidates in rows.values() for row in candidates]
+        if self._recommendation(context.request):
+            lexicon = self._registry.lexicons.categories.get("health.condition", ())
+            facts = [row for row in facts if lexicon_match(str(row.value), lexicon) is None]
+            answer = (
+                f"For Eid, try a gift box with {facts[0].value}."
+                if facts
+                else "For Eid, try a gift box with dates, coffee, and a handwritten card."
+            )
+            return _Turn(
+                _simple(None, dto.DecisionKind.ACT, "gift_recommendation"),
+                answer,
+                facts,
+                excluded=dto.Excluded(restricted=restricted),
+            )
         if facts:
             answer = " ".join(
                 f"{self._registry.attributes[row.attribute].label}: {row.value}." for row in facts
@@ -223,41 +289,32 @@ class ChatTurn:
             excluded=dto.Excluded(restricted=restricted),
         )
 
+    def _retrieval_ranks(self, context: _Context) -> dict[str, int] | None:
+        if self._search is None or not context.intent.attributes:
+            return None
+        found = self._search(
+            SearchRequest(context.subject, context.purpose, context.request.text),
+            context.intent.attributes,
+        )
+        ranks: dict[str, int] = {}
+        for rank, hit in enumerate(found.hits):
+            if isinstance(belief_id := hit.metadata.get("belief_id"), str):
+                ranks.setdefault(belief_id, rank)
+        return ranks
+
     def privacy_turn(
-        self,
-        request: dto.ChatTurnRequest,
-        *,
-        preview: dto.ForgetPreview | None = None,
+        self, request: dto.ChatTurnRequest, reply: PrivacyReply
     ) -> dto.ChatTurnResponse:
         purpose = self._gate.effective_purpose(None, request.purpose)
-        if preview is None:
-            inspector = self._beliefs.inspector(request.subject, dto.InspectorQuery())
-            excluded = dto.Excluded(
-                revoked=len(inspector.revoked),
-                restricted=sum(
-                    purpose not in row.purposes
-                    for group in inspector.groups.values()
-                    for row in group
-                ),
-            )
-            return self._record_safe_reply(
-                request,
-                "For Eid, try a gift box with dates, coffee, and a handwritten card.",
-                excluded=excluded,
-            )
-        decision = dto.Decision(
-            kind=dto.DecisionKind.ASK,
-            action=None,
-            reason_code="confirm_forget",
-        )
+        decision = dto.Decision(kind=reply.kind, action=None, reason_code=reply.reason)
         return dto.ChatTurnResponse(
             second_thought=dto.TurnResult(
-                reply="Review the records affected and confirm if you want to forget them.",
+                reply=reply.text,
                 decision=decision,
-                graph_delta=dto.GraphDelta(),
-                forget_preview=preview,
+                graph_delta=reply.delta or dto.GraphDelta(),
+                forget_preview=reply.preview,
                 receipt=dto.RelianceReceipt(
-                    id=uuid5(NAMESPACE_URL, f"{request.subject}/forget-preview").hex,
+                    id=uuid5(NAMESPACE_URL, f"{request.subject}/{reply.reason}").hex,
                     decision=decision,
                     purpose=purpose,
                     relied_on=[],
@@ -271,42 +328,10 @@ class ChatTurn:
             )
         )
 
-    def _record_safe_reply(
-        self,
-        request: dto.ChatTurnRequest,
-        reply: str,
-        *,
-        excluded: dto.Excluded,
-    ) -> dto.ChatTurnResponse:
-        now = self._clock.now()
-        purpose = self._gate.effective_purpose(None, request.purpose)
-        with self._uow.transaction():
-            event = self._ingest.record_message(
-                dto.EventRequest(
-                    subject=request.subject,
-                    channel=request.channel,
-                    text=request.text,
-                    purposes=[purpose],
-                )
-            ).event
-            context = _Context(
-                request, TurnIntent("smalltalk"), event, request.subject, now, purpose
-            )
-            turn = _Turn(
-                _simple(None, dto.DecisionKind.ACT, "generic_recommendation"),
-                reply,
-                excluded=excluded,
-            )
-            return dto.ChatTurnResponse(
-                second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, turn, [], phrase=False)
-            )
-
     def _run(self, context: _Context) -> _Turn:  # noqa: PLR0911
         intent = context.intent
         if context.turn.status == "shredded" and intent.kind == "smalltalk":
-            pending = self._beliefs.inspector(
-                context.subject, dto.InspectorQuery()
-            ).pending_consents
+            pending = self._beliefs.pending_consents(context.subject)
             reply = next((row.prompt for row in pending if row.prompt is not None), None)
             return _Turn(
                 _simple(None, dto.DecisionKind.ASK, "privacy_quarantine"),
@@ -914,6 +939,10 @@ class ChatTurn:
         return dto.TurnResult(
             reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
         )
+
+
+def _intent_action(intent: TurnIntent) -> str | None:
+    return "ship_order" if intent.kind == "address" else _ACTIONS.get(intent.kind)
 
 
 def _city_address(address: JsonValue, city: JsonValue) -> str:

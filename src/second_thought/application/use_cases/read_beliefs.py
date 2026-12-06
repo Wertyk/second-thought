@@ -182,6 +182,9 @@ class ReadBeliefs:
             for row in self._privacy.restrictions(subject)
         )
 
+    def pending_consents(self, subject: str) -> list[dto.PendingConsent]:
+        return self._privacy.pending(subject) if self._privacy is not None else []
+
     def graph(self, subject: str, query: dto.GraphQuery) -> dto.GraphResponse:
         now = self._clock.now()
         valid_at, tx_at = query.valid_at or now, query.tx_at or now

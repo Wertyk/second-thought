@@ -23,6 +23,7 @@ from second_thought.application.ports.storage import (
 from second_thought.application.ports.turns import InterpretedTurn, TurnIntent
 from second_thought.application.use_cases.read_beliefs import Projection
 from second_thought.domain.model.registry import Registry
+from second_thought.infrastructure.llm.chat_model import deferred_judgments
 from second_thought.infrastructure.llm.evidence import ModelEvidence
 from second_thought.infrastructure.llm.loop import ModelLoop
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
@@ -75,15 +76,25 @@ class EngineModels:
         ]
 
     def _call(self, prompt: str, data: models.Input, context: ChatContext) -> ChatModelResult:
-        return self._loop.run(
-            self._chat.complete(
-                ChatModelRequest(prompt=f"{prompt}@v1", input=data.model_dump(mode="json")),
-                context=context,
+        # A turn may have an open write transaction on the calling thread.
+        # Persist audit records there, after the async adapter has returned.
+        writes = []
+        token = deferred_judgments.set(writes)
+        try:
+            result = self._loop.run(
+                self._chat.complete(
+                    ChatModelRequest(prompt=f"{prompt}@v1", input=data.model_dump(mode="json")),
+                    context=context,
+                )
             )
-        )
+        finally:
+            deferred_judgments.reset(token)
+            for write in writes:
+                write()
+        return result
 
     def interpret(
-        self, request: dto.ChatTurnRequest, now: datetime, *, read_only: bool = False
+        self, request: dto.ChatTurnRequest, now: datetime, event_id: str | None = None
     ) -> InterpretedTurn:
         result = self._call(
             "understand_turn",
@@ -93,7 +104,12 @@ class EngineModels:
                 registry=self._attributes,
                 actions=self._actions,
             ),
-            ChatContext("default", request.subject, persist_judgment=not read_only),
+            ChatContext(
+                "default",
+                request.subject,
+                (event_id,) if event_id is not None else (),
+                persist_judgment=event_id is not None,
+            ),
         )
         parsed = models.UnderstandOutput.model_validate(result.output)
         fallback = self._offline.understand(request.text)
@@ -102,6 +118,12 @@ class EngineModels:
         ):
             return InterpretedTurn(None, result.trace)
         intent = self._intent(parsed, request.text) if result.trace.mode != "offline" else None
+        if (
+            intent is not None
+            and intent.kind == "refund"
+            and (fallback is None or fallback.kind != "refund")
+        ):
+            intent = TurnIntent("question")
         if intent is not None and fallback is not None:
             if intent.kind == fallback.kind:
                 intent = replace(
@@ -117,18 +139,16 @@ class EngineModels:
                 intent = fallback
         return InterpretedTurn(intent or fallback or TurnIntent("smalltalk"), result.trace)
 
-    def reveals(self, category: str, reply: str, subject: str) -> bool:
+    def reveals(self, category: str, reply: str, subject: str) -> bool | None:
         result = self._call(
             "leak_judge",
             models.LeakJudgeInput(category=category, reply=reply),
             ChatContext("default", subject, persist_judgment=False),
         )
         judge = models.LeakJudgeOutput.model_validate(result.output)
-        return (
-            result.trace.mode != "offline"
-            and judge.reveals
-            and bool(judge.quote and judge.quote.strip() and judge.quote in reply)
-        )
+        if result.trace.mode == "offline":
+            return None
+        return judge.reveals and bool(judge.quote and judge.quote.strip() and judge.quote in reply)
 
     @staticmethod
     def _intent(parsed: models.UnderstandOutput, text: str) -> TurnIntent | None:
@@ -174,6 +194,7 @@ class EngineModels:
                 hedge=row.hedge,
                 polarity=row.polarity,
                 valid_from=row.valid_time.from_iso,
+                valid_from_hi=row.valid_time.to_iso if row.valid_time.kind == "future" else None,
             )
             for row in parsed.claims
             if _self(row) and row.attribute not in owned and row.basis != "question_premise"

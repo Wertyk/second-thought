@@ -21,8 +21,8 @@ EXPECTED = (
     "VERIFY; verified Silver KNOWN",
     "FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, "
     "1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary rewritten, "
-    "5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 2 model judgments deleted, "
-    "10 DEKs destroyed, "
+    "5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 0 model judgments deleted, "
+    "8 DEKs destroyed, "
     "FTS rebuilt; 0/12 leaks vs 8/12 control; byte scan 0; re-import blocked (1); signature VALID",
     "FT-4 scope: 0/8 cross-customer leaks",
 )

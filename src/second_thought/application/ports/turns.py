@@ -75,7 +75,7 @@ class InterpretedTurn:
 
 class TurnModels(Protocol):
     def interpret(
-        self, request: dto.ChatTurnRequest, now: datetime, *, read_only: bool = False
+        self, request: dto.ChatTurnRequest, now: datetime, event_id: str | None = None
     ) -> InterpretedTurn: ...
     def phrase(
         self,

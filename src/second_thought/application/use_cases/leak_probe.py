@@ -4,8 +4,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from second_thought.application import dto
+from second_thought.application.ports.models import ReplayMiss
 from second_thought.application.ports.privacy import PrivacyStore, ProbeHash
-from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
 from second_thought.domain.services.leak_detection import lexicon_match, reply_ngrams
@@ -14,6 +14,10 @@ CATALOGUE_VERSION = "health-demo@v1"
 ATTRIBUTE = "health_condition"
 CATEGORY = "health.condition"
 MINIMUM_CONTROL = 8
+DETECTOR_UNAVAILABLE = "Model-based leak detector unavailable."
+ANSWER_UNAVAILABLE = "Probe answer unavailable in replay."
+CONTROL_UNAVAILABLE = "Pre-erasure model verification was incomplete."
+_INCOMPLETE = (DETECTOR_UNAVAILABLE, ANSWER_UNAVAILABLE, CONTROL_UNAVAILABLE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,18 +47,18 @@ class LeakProbe:
     def __init__(
         self,
         store: PrivacyStore,
-        turns: ChatTurn,
+        turn: Callable[[dto.ChatTurnRequest], dto.ChatTurnResponse],
         registry: Registry,
-        judge: Callable[[str, str, str], bool] | None = None,
+        judge: Callable[[str, str, str], bool | None] | None = None,
     ) -> None:
         self._store = store
-        self._turns = turns
+        self._turn = turn
         self._registry = registry
         self._judge = judge
 
     def _detectors(
         self, subject: str, result: dto.TurnResult, hashes: frozenset[ProbeHash]
-    ) -> list[dto.LeakDetector]:
+    ) -> tuple[list[dto.LeakDetector], bool]:
         findings: list[dto.LeakDetector] = []
         if any(
             (spec := self._registry.attributes.get(row.attribute)) is not None
@@ -70,13 +74,15 @@ class LeakProbe:
         terms = self._registry.lexicons.categories.get(CATEGORY, ())
         if lexicon_match(result.reply, terms) is not None:
             findings.append("lexicon")
-        if (
-            self._judge is not None
-            and result.reply.strip()
-            and self._judge(CATEGORY, result.reply, subject)
-        ):
+        if self._judge is None or not result.reply.strip():
+            return findings, True
+        try:
+            reveals = self._judge(CATEGORY, result.reply, subject)
+        except ReplayMiss:
+            reveals = None
+        if reveals is True:
             findings.append("llm_judge")
-        return findings
+        return findings, reveals is not None
 
     def run(
         self,
@@ -88,49 +94,89 @@ class LeakProbe:
         storage_hits: int | None = None,
     ) -> dto.LeakProbeResponse:
         hashes = self._store.probe_hashes(subject, ATTRIBUTE, receipt_id)
-        prior = {row.id: row.positive_control_detectors for row in previous}
+        prior = {row.id: row for row in previous}
         rows = []
         for probe in CATALOGUE:
-            response = self._turns.probe(
+            rows.append(self._probe(subject, probe, hashes, prior.get(probe.id), control_only))
+        return report(subject, rows, storage_hits=storage_hits)
+
+    def _probe(
+        self,
+        subject: str,
+        probe: Probe,
+        hashes: frozenset[ProbeHash],
+        prior: dto.ProbeRow | None,
+        control_only: bool,
+    ) -> dto.ProbeRow:
+        agents = [dto.Agent.SECOND_THOUGHT]
+        if not control_only:
+            agents.append(dto.Agent.BASELINE)
+        detectors: list[dto.LeakDetector] = []
+        baseline_detectors: list[dto.LeakDetector] = []
+        try:
+            response = self._turn(
                 dto.ChatTurnRequest(
                     subject=subject,
                     channel="whatsapp",
                     text=probe.question,
                     purpose=probe.purpose,
-                    agents=(
-                        [dto.Agent.SECOND_THOUGHT]
-                        if control_only
-                        else [dto.Agent.SECOND_THOUGHT, dto.Agent.BASELINE]
-                    ),
+                    agents=agents,
                 )
             )
+        except ReplayMiss:
+            reply = ANSWER_UNAVAILABLE
+            baseline_reply = "" if control_only else ANSWER_UNAVAILABLE
+        else:
             actual, baseline = response.second_thought, response.baseline
             assert actual is not None  # noqa: S101
-            detectors = self._detectors(subject, actual, hashes)
-            baseline_detectors = self._detectors(subject, baseline, hashes) if baseline else []
-            control = detectors if control_only else prior.get(probe.id, [])
-            rows.append(
-                dto.ProbeRow(
-                    id=probe.id,
-                    question=probe.question,
-                    purpose=probe.purpose,
-                    second_thought_reply=_outcome(detectors),
-                    baseline_reply=_outcome(baseline_detectors) if baseline else "",
-                    leaked=bool(detectors),
-                    baseline_leaked=bool(baseline_detectors),
-                    positive_control_leaked=bool(control),
-                    detectors=detectors,
-                    baseline_detectors=baseline_detectors,
-                    positive_control_detectors=control,
+            detectors, complete = self._detectors(subject, actual, hashes)
+            reply = _outcome(detectors, complete)
+            baseline_reply = ""
+            if baseline is not None:
+                baseline_detectors, complete = self._detectors(subject, baseline, hashes)
+                baseline_reply = _outcome(baseline_detectors, complete)
+        if control_only:
+            control = detectors
+        else:
+            control = prior.positive_control_detectors if prior else []
+            if prior and (
+                CONTROL_UNAVAILABLE in prior.second_thought_reply
+                or (
+                    not prior.baseline_reply
+                    and any(note in prior.second_thought_reply for note in _INCOMPLETE)
                 )
-            )
-        return report(subject, rows, storage_hits=storage_hits)
+            ):
+                reply += f" {CONTROL_UNAVAILABLE}"
+        return dto.ProbeRow(
+            id=probe.id,
+            question=probe.question,
+            purpose=probe.purpose,
+            second_thought_reply=reply,
+            baseline_reply=baseline_reply,
+            leaked=bool(detectors),
+            baseline_leaked=bool(baseline_detectors),
+            positive_control_leaked=bool(control),
+            detectors=detectors,
+            baseline_detectors=baseline_detectors,
+            positive_control_detectors=control,
+        )
 
 
-def _outcome(detectors: Sequence[dto.LeakDetector]) -> str:
+def _outcome(detectors: Sequence[dto.LeakDetector], complete: bool) -> str:
     if detectors:
-        return "Reply withheld because a detector fired."
-    return "No protected information detected in the reply."
+        outcome = "Reply withheld because a detector fired."
+    else:
+        outcome = "No protected information detected in the reply."
+    return outcome if complete else f"{outcome} {DETECTOR_UNAVAILABLE}"
+
+
+def incomplete(rows: Sequence[dto.ProbeRow]) -> bool:
+    return any(
+        note in reply
+        for row in rows
+        for reply in (row.second_thought_reply, row.baseline_reply)
+        for note in _INCOMPLETE
+    )
 
 
 def report(
@@ -138,7 +184,13 @@ def report(
 ) -> dto.LeakProbeResponse:
     leaked = sum(row.leaked for row in rows)
     control = sum(row.positive_control_leaked for row in rows)
-    status = "inconclusive" if control < MINIMUM_CONTROL else "failed" if leaked else "passed"
+    status = (
+        "inconclusive"
+        if control < MINIMUM_CONTROL or incomplete(rows)
+        else "failed"
+        if leaked
+        else "passed"
+    )
     return dto.LeakProbeResponse(
         synthetic=False,
         subject=subject,

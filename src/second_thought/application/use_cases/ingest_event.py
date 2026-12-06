@@ -114,12 +114,45 @@ class IngestEvent:
     def record_message(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._execute(request, imported_at=None, extract=False)
 
-    def record_turn(
-        self, request: dto.EventRequest, traces: list[dto.LlmCall], *, capture: bool
+    def begin_turn(self, request: dto.ChatTurnRequest, purpose: dto.Purpose) -> LedgerEvent:
+        # Match retries only while the original turn is pending. An identical
+        # utterance in a later turn is new evidence.
+        key = self._vault.value_key(
+            request.subject, "chat_turn", request.model_dump_json().encode()
+        )
+        payload = dto.EventRequest(
+            subject=request.subject,
+            channel=request.channel,
+            text=request.text,
+            purposes=[purpose],
+            meta={"turn_retry_key": key.hex()},
+        )
+        with self._uow.transaction():
+            return next(
+                (
+                    event
+                    for event in self._store.pending(request.subject, request.channel)
+                    if event.request == payload
+                ),
+                None,
+            ) or self._record(payload, imported_at=None)
+
+    def pending_turn(self, event_id: str) -> LedgerEvent:
+        event = self._store.get(event_id)
+        if event is None or event.status != "pending_extraction":
+            raise OperationConflict("The pending chat turn is no longer available")
+        return event
+
+    def finish_turn(
+        self, event: LedgerEvent, traces: list[dto.LlmCall], *, capture: bool, extract: bool
     ) -> dto.EventResponse:
-        if self._models is None:
-            return self.record_message(request)
-        return self._execute(request, imported_at=None, traces=traces, capture=capture)
+        return self._finish(
+            event,
+            models=self._models if extract else None,
+            traces=traces,
+            capture=capture and self._models is not None,
+            extract=extract and self._models is not None,
+        )
 
     def would_quarantine(self, request: dto.EventRequest) -> bool:
         if self._privacy is None:
@@ -157,7 +190,7 @@ class IngestEvent:
         recorded_at = recorded_at.replace(microsecond=recorded_at.microsecond // 1000 * 1000)
         return self._execute(entry.request, imported_at=recorded_at)
 
-    def _execute(  # noqa: PLR0913
+    def _execute(
         self,
         request: dto.EventRequest,
         *,
@@ -165,8 +198,6 @@ class IngestEvent:
         resolution: bool = False,
         learn: bool = True,
         extract: bool = True,
-        traces: list[dto.LlmCall] | None = None,
-        capture: bool = True,
     ) -> dto.EventResponse:
         with self._uow.transaction():
             event = self._record(request, imported_at=imported_at)
@@ -188,7 +219,7 @@ class IngestEvent:
                 raise ResourceNotFound("The recorded event is unavailable")
             if current.status != "pending_extraction":
                 return self._response(current)
-            return self._finish(current, models=models, traces=traces, capture=capture)
+            return self._finish(current, models=models)
 
     def _finish(  # noqa: PLR0913, PLR0912
         self,

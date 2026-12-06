@@ -15,7 +15,7 @@ from second_thought.application.ports.storage import (
 from second_thought.application.ports.turns import Operations
 from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
-from second_thought.application.use_cases.forget import Forget, forget_intent
+from second_thought.application.use_cases.forget import Forget
 from second_thought.application.use_cases.ingest_event import EventImport, IngestEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
@@ -130,14 +130,19 @@ class LedgerEngine:
         self._privacy.store.finish_baseline(event_ids)
 
     def chat_turn(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
-        if dto.Agent.SECOND_THOUGHT in request.agents:
-            if intent := forget_intent(request.text):
-                preview = self.forget_preview(request.subject, intent)
-                return self._turns.privacy_turn(request, preview=preview)
-            if request.purpose == dto.Purpose.RECOMMENDATIONS and (
-                "eid gift" in request.text.casefold()
-            ):
-                return self._turns.privacy_turn(request)
+        return self._chat_turn(request, read_only=False)
+
+    def probe_turn(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        return self._chat_turn(request, read_only=True)
+
+    def _chat_turn(self, request: dto.ChatTurnRequest, *, read_only: bool) -> dto.ChatTurnResponse:
+        if (
+            dto.Agent.SECOND_THOUGHT in request.agents
+            and (reply := self._privacy.chat(request, read_only=read_only)) is not None
+        ):
+            return self._turns.privacy_turn(request, reply)
+        if read_only:
+            return self._turns.probe(request)
         return self._turns.execute(request)
 
     def actions(

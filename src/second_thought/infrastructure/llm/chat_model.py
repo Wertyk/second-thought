@@ -3,8 +3,9 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from threading import BoundedSemaphore
@@ -48,6 +49,7 @@ _SLOTS = BoundedSemaphore(3)
 _QUEUE_TIMEOUT = 20
 _LOG = logging.getLogger(__name__)
 _MILLION = 1_000_000
+deferred_judgments = ContextVar[list[Callable[[], None]] | None]("deferred_judgments", default=None)
 
 
 @asynccontextmanager
@@ -403,28 +405,30 @@ class ModelBoundary(ChatModel):
             self._recorder.count_call(usage.cost, usage.input_tokens, usage.output_tokens)
         if not call.context.persist_judgment:
             return
-        self._judgments.record(
-            JudgmentRecord(
-                dto.Judgment(
-                    id=uuid4().hex,
-                    subject=call.context.subject,
-                    recorded_at=self._clock.now(),
-                    prompt=call.prompt.id,
-                    hash=call.digest,
-                    mode=mode,
-                    fallback=fallback,
-                    latency_ms=usage.latency_ms,
-                    cost_usd=float(usage.cost),
-                    valid=valid,
-                    repaired=repaired,
-                    input_tokens=usage.input_tokens,
-                    output_tokens=usage.output_tokens,
-                ),
-                call.model,
-                text.encode() if text is not None else None,
-                call.context.event_ids,
-            )
+        record = JudgmentRecord(
+            dto.Judgment(
+                id=uuid4().hex,
+                subject=call.context.subject,
+                recorded_at=self._clock.now(),
+                prompt=call.prompt.id,
+                hash=call.digest,
+                mode=mode,
+                fallback=fallback,
+                latency_ms=usage.latency_ms,
+                cost_usd=float(usage.cost),
+                valid=valid,
+                repaired=repaired,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+            ),
+            call.model,
+            text.encode() if text is not None else None,
+            call.context.event_ids,
         )
+        if (deferred := deferred_judgments.get()) is None:
+            self._judgments.record(record)
+        else:
+            deferred.append(lambda: self._judgments.record(record))
         _LOG.info(
             "%s",
             json.dumps(
