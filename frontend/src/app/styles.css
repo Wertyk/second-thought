@@ -13,3 +13,31 @@
     @apply text-lg font-semibold;
   }
 }
+
+@layer base {
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-teal-800;
+  }
+}
+
+@layer components {
+  .chat-control {
+    @apply inline-flex w-fit items-center gap-1.5 rounded-md border border-teal-700 px-2.5 py-1 text-sm font-medium text-teal-950 hover:bg-teal-50 disabled:opacity-50;
+  }
+
+  .opinion-unknown {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 3px,
+      var(--color-stone-400) 3px 4px
+    );
+  }
+
+  .opinion-against {
+    background-image: radial-gradient(
+      var(--color-stone-200) 0.6px,
+      transparent 0.7px
+    );
+    background-size: 4px 4px;
+  }
+}

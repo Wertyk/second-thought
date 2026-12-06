@@ -47,6 +47,25 @@ class GateResult:
     invariant: bool = False
     outcome: str = UNKNOWN
     lookup_attribute: str | None = None
+    evaluated: Mapping[str, tuple[str, ActionSpec]] = field(default_factory=dict)
+
+    def requirement_for(self, row: dto.ReliedOn) -> dto.GateRequirement | None:
+        rule = self.evaluated.get(row.attribute)
+        if rule is None:
+            return None
+        action, spec = rule
+        return dto.GateRequirement(
+            action=action,
+            p_min=spec.p_min,
+            max_u=None if spec.max_u == 1 else spec.max_u,
+            forbidden_states=[dto.BeliefState(state) for state in spec.forbid_states],
+            required_root_kinds=list(spec.require_root_kinds),
+            met=passes(spec, _confidence(row)),
+        )
+
+
+def _confidence(row: dto.ReliedOn) -> Confidence:
+    return Confidence(row.p, row.u, row.state, frozenset(root.kind for root in row.roots))
 
 
 def active(rows: Sequence[dto.ReliedOn]) -> list[dto.ReliedOn]:
@@ -96,6 +115,12 @@ class DecideAction:
 
         if request.baseline:
             spec = replace(spec, require_root_kinds=())
+        return replace(
+            self._decide(request, spec),
+            evaluated={slot: (request.action, spec) for slot in spec.slots},
+        )
+
+    def _decide(self, request: GateRequest, spec: ActionSpec) -> GateResult:
         candidates = {slot: active(request.candidates.get(slot, ())) for slot in spec.slots}
         tops = {
             slot: rows[0] for slot, available in candidates.items() if (rows := factual(available))
@@ -109,13 +134,7 @@ class DecideAction:
         if (
             len(tops) == len(spec.slots)
             and outcome != UNKNOWN
-            and all(
-                passes(
-                    spec,
-                    Confidence(row.p, row.u, row.state, frozenset(root.kind for root in row.roots)),
-                )
-                for row in tops.values()
-            )
+            and all(passes(spec, _confidence(row)) for row in tops.values())
         ):
             action = outcome if outcome == _STANDARD else request.action
             return _result(action, dto.DecisionKind.ACT, "stakes_thresholds_met", outcome=outcome)

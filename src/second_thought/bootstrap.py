@@ -29,8 +29,12 @@ from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddin
 from second_thought.infrastructure.llm.chat_model import ModelBoundary
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
 from second_thought.infrastructure.llm.replay import ReplayFixtures
-from second_thought.infrastructure.registry.loader import load_registry
-from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.registry.loader import DEFAULT_REGISTRY_DIR, load_registry
+from second_thought.infrastructure.registry.scenarios import (
+    DEFAULT_SCENARIOS_DIR,
+    ScenarioSet,
+    load_scenarios,
+)
 from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
 from second_thought.infrastructure.sor.simulator import SQLiteRecordSimulator
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
@@ -131,14 +135,16 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
     if mode == "fake":
         engine = FakeEngine(
             DemoSigner(),
+            action_specs=load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR)).actions,
             version=app_version,
             llm_model=settings.llm_model,
             embed_model=settings.embed_model,
             demo_now=settings.demo_now or DEMO_NOW,
+            suggestions=_suggestions(_scenarios()),
         )
         llm_mode = "fake"
     elif mode == "real":
-        engine = _ledger_engine(settings)
+        engine = _ledger_engine(settings, _scenarios(), app_version)
         llm_mode = "offline"
 
     embed_probe = None
@@ -157,7 +163,29 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
     )
 
 
-def _ledger_engine(settings: Settings) -> LedgerEngine:
+def _catalog_directory(directory: Path) -> Path:
+    if directory.is_dir():
+        return directory
+    return Path(__file__).resolve().parents[2] / directory
+
+
+def _scenarios() -> ScenarioSet:
+    return load_scenarios(_catalog_directory(DEFAULT_SCENARIOS_DIR))
+
+
+def _suggestions(scenarios: ScenarioSet) -> list[dto.ChatSuggestion]:
+    return [
+        dto.ChatSuggestion(
+            id=turn.id,
+            subject=turn.request.subject,
+            channel=turn.request.channel,
+            text=turn.request.text,
+        )
+        for turn in scenarios.turns
+    ]
+
+
+def _ledger_engine(settings: Settings, scenarios: ScenarioSet, app_version: str) -> LedgerEngine:
     registry = load_registry()
     configured = settings.st_master_key
     master_key = load_master_key(
@@ -181,7 +209,6 @@ def _ledger_engine(settings: Settings) -> LedgerEngine:
         registry=registry,
         projection=projection,
     )
-    scenarios = load_scenarios()
     simulator = SQLiteRecordSimulator(database, vault)
     with database.transaction():
         if not simulator.list():
@@ -200,12 +227,26 @@ def _ledger_engine(settings: Settings) -> LedgerEngine:
         clock,
         database,
     )
-    return LedgerEngine(ingest, clock, beliefs, turns, resolve, operations)
+    meta = dto.MetaResponse(
+        version=app_version,
+        engine="real",
+        llm_mode="offline",
+        llm_model=settings.llm_model,
+        embedder="unconfigured",
+        embed_model=settings.embed_model,
+        registry_version=f"demo-v{registry.version}",
+        signing_key=DemoSigner().public_key,
+        now=clock.now(),
+        customers=list(scenarios.customers),
+        daily_budget_remaining_usd=0,
+        suggestions=_suggestions(scenarios),
+    )
+    return LedgerEngine(ingest, clock, beliefs, turns, resolve, operations, meta)
 
 
 def seed_ledger() -> dto.BatchEventResponse:
-    scenarios = load_scenarios()
-    engine = _ledger_engine(Settings())
+    scenarios = _scenarios()
+    engine = _ledger_engine(Settings(), scenarios, version("second-thought"))
     return engine.import_events(scenarios.imports)
 
 

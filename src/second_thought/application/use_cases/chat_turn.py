@@ -1,7 +1,7 @@
 """Orchestrate offline turns, reliance receipts and action transitions."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from uuid import NAMESPACE_URL, uuid5
 
@@ -141,12 +141,17 @@ class ChatTurn:
         gate, updated, delta = self._run_lookups(context, action, rows)
         if intent.kind == "order" and gate.decision.kind in _ACT:
             reorder = self._gate.run(self._gate_request(context, "reorder", updated, {}))
-            if reorder.decision.kind not in _ACT:
-                gate = reorder
+            gate = replace(
+                gate if reorder.decision.kind in _ACT else reorder,
+                evaluated={**gate.evaluated, **reorder.evaluated},
+            )
         if any(check.status in {"conflict", "outdated"} for check in checks) and (
             intent.kind == "order" and not gate.invariant and gate.decision.kind in _ACT
         ):
-            gate = _simple(action, dto.DecisionKind.ASK, "address_premise_conflict", ask=True)
+            gate = replace(
+                _simple(action, dto.DecisionKind.ASK, "address_premise_conflict", ask=True),
+                evaluated=gate.evaluated,
+            )
         relied = _merge_relied(rows, updated)
         reply = self._reply(context, gate, updated, checks)
         if gate.decision.action == "ship_order" and gate.decision.kind == dto.DecisionKind.ASK:
@@ -242,12 +247,12 @@ class ChatTurn:
             rows = self._slots(context, action)
             gate = self._gate.run(self._gate_request(context, action, rows, blocked))
         if selected is not None and gate.decision.kind in _ACT:
-            gate = GateResult(
-                gate.decision.model_copy(update={"reason_code": "verified_then_regated"}),
-                selected.verification,
-                selected.branches,
-                selected.invariant,
-                gate.outcome,
+            gate = replace(
+                gate,
+                decision=gate.decision.model_copy(update={"reason_code": "verified_then_regated"}),
+                verification=selected.verification,
+                branches=selected.branches,
+                invariant=selected.invariant,
             )
         return gate, rows, delta
 
@@ -450,11 +455,14 @@ class ChatTurn:
                 )
             )
             gate = (
-                _simple(
-                    "schedule_delivery",
-                    dto.DecisionKind.ACT,
-                    "baseline_latest_address",
-                    outcome="order",
+                replace(
+                    _simple(
+                        "schedule_delivery",
+                        dto.DecisionKind.ACT,
+                        "baseline_latest_address",
+                        outcome="order",
+                    ),
+                    evaluated=reorder.evaluated,
                 )
                 if (reorder.decision.kind in _ACT)
                 else reorder
@@ -600,7 +608,7 @@ class ChatTurn:
             outcome_invariant=gate.invariant,
             excluded=turn.excluded,
             premise_checks=turn.checks,
-            relied_on=[_receipt_row(row, gate.verification.chosen) for row in turn.relied_on],
+            relied_on=[_receipt_row(row, gate) for row in turn.relied_on],
             llm=[],
         )
         self._operations.save_receipt(
@@ -644,9 +652,11 @@ def _merge_relied(
     return result
 
 
-def _receipt_row(row: dto.ReliedOn, verification: str | None) -> dto.ReliedOn:
+def _receipt_row(row: dto.ReliedOn, gate: GateResult) -> dto.ReliedOn:
     # Validate into the public receipt type so belief-only metadata stays out of the receipt.
     fields = row.model_dump(include=set(dto.ReliedOn.model_fields))
+    fields["gate"] = gate.requirement_for(row)
+    verification = gate.verification.chosen
     if verification is not None:
         fields["would_change_my_mind"] = [verification]
     elif row.roots:

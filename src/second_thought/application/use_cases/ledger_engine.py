@@ -35,6 +35,7 @@ class LedgerEngine:
         turns: ChatTurn,
         resolve: ResolveEvidence,
         operations: Operations,
+        meta: dto.MetaResponse,
     ) -> None:
         self._ingest_event = ingest_event
         self._clock = clock
@@ -42,6 +43,10 @@ class LedgerEngine:
         self._turns = turns
         self._resolve = resolve
         self._operations = operations
+        self._meta = meta
+
+    def meta(self) -> dto.MetaResponse:
+        return self._meta.model_copy(update={"now": self._clock.now()})
 
     def ingest(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._ingest_event.execute(request)
@@ -136,7 +141,7 @@ class LedgerEngine:
     def _unavailable(self, *_args: object, **_kwargs: object) -> Never:
         raise OperationConflict("This operation is unavailable in the evidence ledger slice")
 
-    meta = reset = _unavailable
+    reset = _unavailable
     forget_preview = forget = restrict = lift_restriction = consent = _unavailable
     resume = cancel = _unavailable
     verify_receipt = signing_key = leak_probe = _unavailable

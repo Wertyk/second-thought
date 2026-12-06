@@ -1,4 +1,9 @@
-import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  Link,
+  Outlet,
+  useMatchRoute,
+} from "@tanstack/react-router";
 
 export const Route = createRootRoute({
   component: Layout,
@@ -6,10 +11,16 @@ export const Route = createRootRoute({
 });
 
 function Layout() {
+  const matchRoute = useMatchRoute();
+  const wide = matchRoute({ to: "/c/$customer" });
+  const width = wide ? "max-w-[90rem]" : "max-w-3xl";
+
   return (
     <>
       <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-baseline justify-between gap-4 px-6 py-5">
+        <div
+          className={`mx-auto flex ${width} flex-wrap items-baseline justify-between gap-4 px-5 sm:px-6 ${wide ? "py-2.5" : "py-3.5"}`}
+        >
           <Link className="text-lg font-semibold" to="/">
             Second Thought
           </Link>
@@ -20,7 +31,9 @@ function Layout() {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-6 py-10">
+      <main
+        className={`mx-auto ${width} px-5 sm:px-6 ${wide ? "py-3" : "py-10"}`}
+      >
         <Outlet />
       </main>
     </>

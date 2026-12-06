@@ -1,5 +1,244 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpRight, Layers2, ScanLine } from "lucide-react";
+import { ActionsPanel } from "@/features/actions-panel/actions-panel";
+import { AgentReply } from "@/features/chat/agent-reply";
+import { useChat } from "@/features/chat/chat-data";
+import { Composer } from "@/features/chat/composer";
+import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
+import { ReceiptCard } from "@/features/receipt-card/receipt-card";
+import type { components } from "@/shared/api/schema";
+import { Disclosure } from "@/shared/ui/disclosure";
 
-export const Route = createFileRoute("/c/$customer")({
-  component: () => <h1>Split chat</h1>,
-});
+type TurnResult = components["schemas"]["TurnResult"];
+
+export const Route = createFileRoute("/c/$customer")({ component: ChatRoute });
+
+function ChatRoute() {
+  const { customer } = Route.useParams();
+  return <Chat key={customer} customer={customer} />;
+}
+
+function TurnReceipt({
+  answer,
+  customer,
+  now,
+}: {
+  answer: TurnResult;
+  customer: string;
+  now: string | null;
+}) {
+  const beliefs = [
+    ...new Set([
+      ...answer.receipt.relied_on.map(({ attribute }) => attribute),
+      ...(answer.graph_delta.stale_marks ?? []),
+      ...(answer.graph_delta.changed_beliefs ?? []).map(
+        ({ attribute }) => attribute,
+      ),
+    ]),
+  ];
+
+  return (
+    <ReceiptCard
+      receipt={answer.receipt}
+      now={now}
+      why={
+        <Link
+          to="/graph/$customer"
+          params={{ customer }}
+          search={{ beliefs, receipt: answer.receipt.id }}
+          className="chat-control"
+        >
+          Why? <ArrowUpRight aria-hidden="true" size={14} />
+        </Link>
+      }
+    />
+  );
+}
+
+function Chat({ customer }: { customer: string }) {
+  const {
+    meta,
+    knownCustomer,
+    turns,
+    latest,
+    baselineActions,
+    secondThoughtActions,
+    loyalty,
+    usedLoyalty,
+    command,
+  } = useChat(customer);
+  const name = meta.data?.customers.find(({ id }) => id === customer)?.name;
+  const suggestions = (meta.data?.suggestions ?? []).filter(
+    ({ subject }) => subject === customer,
+  );
+  const olderTurns = turns.slice(0, -1).reverse();
+  const baseline = latest?.answers.baseline;
+  const thought = latest?.answers.second_thought;
+
+  return (
+    <div className="space-y-3">
+      {!knownCustomer && <h1>{customer}</h1>}
+      {meta.isPending && <p role="status">Loading demo metadata…</p>}
+      {meta.error && (
+        <p role="alert" className="text-red-800">
+          {meta.error.message}
+        </p>
+      )}
+      {meta.data && !knownCustomer && (
+        <p role="alert">This customer is unavailable in the demo.</p>
+      )}
+      {knownCustomer && (
+        <Composer
+          customerName={name ?? customer}
+          suggestions={suggestions}
+          pending={command.isPending}
+          send={async (text, channel) => {
+            await command.mutateAsync({ kind: "turn", text, channel });
+          }}
+        />
+      )}
+      <div aria-live="polite" className="space-y-2 empty:hidden">
+        {command.isPending && (
+          <p role="status" className="text-sm text-stone-700">
+            Updating the comparison…
+          </p>
+        )}
+        {command.data && (
+          <p role="status" className="text-sm text-teal-900">
+            {command.data}
+          </p>
+        )}
+      </div>
+      {command.error && (
+        <p
+          role="alert"
+          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900"
+        >
+          {command.error.message}
+        </p>
+      )}
+      {latest && (
+        <div className="flex items-start gap-3 border-y border-stone-200 py-1.5 text-sm">
+          <span className="shrink-0 font-semibold text-stone-600">You</span>
+          <p className="wrap-break-word whitespace-pre-wrap">
+            {latest.message}
+          </p>
+        </div>
+      )}
+      {knownCustomer && (
+        <div className="grid items-start gap-4 md:grid-cols-2 lg:gap-6 xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
+          <section
+            aria-labelledby="typical-agent-title"
+            className="min-w-0 space-y-2"
+          >
+            <h2
+              id="typical-agent-title"
+              className="flex items-center gap-2 border-b border-stone-300 pb-1.5"
+            >
+              <Layers2
+                aria-hidden="true"
+                size={18}
+                className="text-stone-600"
+              />{" "}
+              Typical agent memory
+            </h2>
+            {latest ? (
+              <AgentReply answer={baseline} baseline />
+            ) : (
+              <p className="text-sm text-stone-700">
+                Send a message to compare answers.
+              </p>
+            )}
+            <ActionsPanel
+              actions={baselineActions.data ?? []}
+              focusKind={baseline?.decision.action}
+              pending={baselineActions.isPending}
+              error={baselineActions.error?.message}
+            />
+          </section>
+          <section
+            aria-labelledby="second-thought-title"
+            className="min-w-0 space-y-2"
+          >
+            <h2
+              id="second-thought-title"
+              className="flex items-center gap-2 border-b border-teal-700 pb-1.5 text-teal-950"
+            >
+              <ScanLine
+                aria-hidden="true"
+                size={18}
+                className="text-teal-800"
+              />{" "}
+              Second Thought
+            </h2>
+            {latest && <AgentReply answer={thought} />}
+            <div
+              className={
+                latest && thought
+                  ? "grid items-start gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.05fr)]"
+                  : undefined
+              }
+            >
+              {latest && thought && (
+                <TurnReceipt
+                  answer={thought}
+                  customer={customer}
+                  now={latest.now}
+                />
+              )}
+              <ActionsPanel
+                actions={secondThoughtActions.data ?? []}
+                focusKind={thought?.decision.action}
+                pending={secondThoughtActions.isPending}
+                error={secondThoughtActions.error?.message}
+              />
+            </div>
+            {usedLoyalty && (
+              <LoyaltyEvidence
+                candidates={loyalty.data ?? []}
+                now={meta.data?.now ?? null}
+                pending={command.isPending || loyalty.isFetching}
+                loading={loyalty.isPending}
+                error={loyalty.error?.message}
+                verify={() => command.mutate({ kind: "verify" })}
+                echo={(root) => command.mutate({ kind: "echo", root })}
+              />
+            )}
+          </section>
+        </div>
+      )}
+      {olderTurns.length > 0 && (
+        <section
+          aria-label="Earlier turns"
+          className="space-y-2 border-t border-stone-200 pt-4"
+        >
+          <h2>Earlier turns</h2>
+          {olderTurns.map((turn, index) => (
+            <Disclosure
+              key={`${turn.answers.second_thought?.receipt.id ?? "turn"}:${index}`}
+              label={turn.message}
+            >
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <div className="min-w-0 space-y-2">
+                  <h3 className="font-semibold">Typical agent memory</h3>
+                  <AgentReply baseline answer={turn.answers.baseline} />
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <h3 className="font-semibold">Second Thought</h3>
+                  <AgentReply answer={turn.answers.second_thought} />
+                  {turn.answers.second_thought && (
+                    <TurnReceipt
+                      answer={turn.answers.second_thought}
+                      customer={customer}
+                      now={turn.now}
+                    />
+                  )}
+                </div>
+              </div>
+            </Disclosure>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

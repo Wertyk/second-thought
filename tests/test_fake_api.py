@@ -7,6 +7,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from second_thought.infrastructure.registry.loader import load_registry
+from second_thought.infrastructure.registry.scenarios import load_scenarios
 from second_thought.interfaces.http.app import create_app
 
 LAYLA = "/api/subjects/C-1001"
@@ -115,6 +116,39 @@ async def test_http_blocked_correction_reports_conflict_and_keeps_belief(
     assert correction.status_code == 409
     assert correction.json() == {"detail": "Feedback was blocked by the current memory policy"}
     assert (await client.get(belief_url)).json() == before.json()
+
+
+@pytest.mark.parametrize(
+    ("turn_id", "action", "expected"),
+    [
+        ("T1", "schedule_delivery", {"second_thought": [False] * 4, "baseline": [False, True]}),
+        ("T2", "refund.instant_no_photo", {"second_thought": [False], "baseline": [False]}),
+        ("OT1", "refund.instant_no_photo", {"second_thought": [True], "baseline": [True]}),
+    ],
+)
+async def test_http_fake_turn_reports_registry_gate_for_each_belief(
+    client: httpx.AsyncClient, turn_id: str, action: str, expected: dict[str, list[bool]]
+) -> None:
+    turn = next(turn for turn in load_scenarios().turns if turn.id == turn_id)
+    spec = load_registry().actions[action]
+    response = await client.post("/api/chat/turn", json=turn.request.model_dump(mode="json"))
+    assert response.status_code == 200
+    result = response.json()
+    for agent, verdicts in expected.items():
+        relied_on = result[agent]["receipt"]["relied_on"]
+        assert len(relied_on) == len(verdicts)
+        for belief, met in zip(relied_on, verdicts, strict=True):
+            assert belief["gate"] == {
+                "action": action,
+                "p_min": spec.p_min,
+                "max_u": spec.max_u if spec.max_u < 1 else None,
+                "forbidden_states": list(spec.forbid_states),
+                "required_root_kinds": list(spec.require_root_kinds),
+                "met": met,
+            }
+    if turn_id == "T2":
+        baseline_belief = result["baseline"]["receipt"]["relied_on"][0]
+        assert baseline_belief["p"] >= spec.p_min  # The root rule still fails.
 
 
 async def test_http_fake_turn_and_judgments_report_synthetic_trace_mode(

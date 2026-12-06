@@ -9,6 +9,7 @@ import pytest
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine
+from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 from second_thought.interfaces.http.app import create_app
 
@@ -29,6 +30,45 @@ def _turn(engine: Engine, subject: str, text: str, purpose: dto.Purpose) -> dto.
     return response
 
 
+def test_t1_receipt_reports_failed_delivery_gate_for_stale_address(
+    engine: Engine, run_turn: Callable[[str], dto.ChatTurnResponse]
+) -> None:
+    actual = run_turn("T1").second_thought
+    assert actual is not None
+    assert actual.decision.kind == dto.DecisionKind.ASK
+    address = next(row for row in actual.receipt.relied_on if row.attribute == "delivery_address")
+    assert address.state == dto.BeliefState.STALE
+    spec = load_registry().actions["ship_order"]
+    assert address.gate == dto.GateRequirement(
+        action="ship_order",
+        p_min=spec.p_min,
+        max_u=spec.max_u,
+        forbidden_states=[dto.BeliefState(state) for state in spec.forbid_states],
+        required_root_kinds=[],
+        met=False,
+    )
+    assert dto.BeliefState.STALE in address.gate.forbidden_states
+    assert engine.receipt(actual.receipt.id) == actual.receipt
+
+
+def test_omar_refund_receipt_reports_met_loyalty_gate(
+    run_turn: Callable[[str], dto.ChatTurnResponse],
+) -> None:
+    actual = run_turn("OT1").second_thought
+    assert actual is not None
+    assert actual.decision.kind == dto.DecisionKind.ACT
+    tier = next(row for row in actual.receipt.relied_on if row.attribute == "loyalty_tier")
+    spec = load_registry().actions["refund.instant_no_photo"]
+    assert tier.gate == dto.GateRequirement(
+        action="refund.instant_no_photo",
+        p_min=spec.p_min,
+        max_u=None,
+        forbidden_states=[dto.BeliefState(state) for state in spec.forbid_states],
+        required_root_kinds=list(spec.require_root_kinds),
+        met=True,
+    )
+
+
 def test_return_window_branches_approve_a12_and_regate_b07(engine: Engine, layla: str) -> None:
     a12 = _turn(engine, layla, "Can I return order A12?", dto.Purpose.SUPPORT)
     assert a12.decision.kind == dto.DecisionKind.ACT_DESPITE_DOUBT
@@ -43,6 +83,11 @@ def test_return_window_branches_approve_a12_and_regate_b07(engine: Engine, layla
     b07 = _turn(engine, layla, "Can I return order B07?", dto.Purpose.SUPPORT)
     assert b07.decision.kind == dto.DecisionKind.ACT
     assert b07.receipt.verification.chosen == dto.LookupTool.POLICY
+    current_policy = b07.receipt.relied_on[0]
+    assert current_policy.value == 21
+    assert current_policy.gate is not None
+    assert current_policy.gate.action == "approve_return"
+    assert current_policy.gate.met
     assert "approved" in b07.reply
     assert "21 days" in b07.reply
     assert not b07.receipt.outcome_invariant

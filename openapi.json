@@ -232,6 +232,16 @@
           "freshness": {
             "$ref": "#/components/schemas/Freshness"
           },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateRequirement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -508,6 +518,31 @@
           "bins"
         ],
         "title": "CalibrationSeries",
+        "type": "object"
+      },
+      "ChatSuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/NonEmpty"
+          },
+          "id": {
+            "$ref": "#/components/schemas/NonEmpty"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/NonEmpty"
+          },
+          "text": {
+            "$ref": "#/components/schemas/NonEmpty"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "channel",
+          "text"
+        ],
+        "title": "ChatSuggestion",
         "type": "object"
       },
       "ChatTurnRequest": {
@@ -1617,6 +1652,56 @@
         "title": "Freshness",
         "type": "object"
       },
+      "GateRequirement": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "forbidden_states": {
+            "items": {
+              "$ref": "#/components/schemas/BeliefState"
+            },
+            "title": "Forbidden States",
+            "type": "array"
+          },
+          "max_u": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Probability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "met": {
+            "title": "Met",
+            "type": "boolean"
+          },
+          "p_min": {
+            "$ref": "#/components/schemas/Probability"
+          },
+          "required_root_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Root Kinds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "p_min",
+          "max_u",
+          "forbidden_states",
+          "required_root_kinds",
+          "met"
+        ],
+        "title": "GateRequirement",
+        "type": "object"
+      },
       "GraphDelta": {
         "additionalProperties": false,
         "properties": {
@@ -2282,6 +2367,13 @@
           "signing_key": {
             "$ref": "#/components/schemas/SigningKey"
           },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSuggestion"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -2585,6 +2677,16 @@
           },
           "freshness": {
             "$ref": "#/components/schemas/Freshness"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateRequirement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "independent_roots": {
             "$ref": "#/components/schemas/Count"

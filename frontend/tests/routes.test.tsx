@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { routeTree } from "@/app/routeTree.gen";
+import type { components } from "@/shared/api/schema";
+
+type Agent = components["schemas"]["Agent"];
+type Action = components["schemas"]["Action"];
 
 beforeEach(() => {
   // jsdom has no layout or scrolling implementation.
@@ -19,8 +24,38 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function renderRoute(
+  path: string,
+  actions: Partial<Record<Agent, Action[]>> = {},
+) {
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["meta"], {
+    customers: [{ id: "C-1001", name: "C-1001" }],
+    suggestions: [],
+  });
+  client.setQueryData(
+    ["actions", "C-1001", "baseline"],
+    actions.baseline ?? [],
+  );
+  client.setQueryData(
+    ["actions", "C-1001", "second_thought"],
+    actions.second_thought ?? [],
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
 test.each([
-  ["/c/C-1001", "Split chat"],
+  ["/c/C-1001", "C-1001"],
   ["/me/C-1001", "Memory inspector"],
   ["/graph/C-1001", "Graph"],
   ["/receipts/R-1001", "Receipt"],
@@ -28,13 +63,45 @@ test.each([
   ["/eval", "Evaluation"],
   ["/log/C-1001", "Ledger"],
   ["/about", "About"],
-])("renders the placeholder for %s", async (path, name) => {
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
+])("renders the route for %s", async (path, name) => {
+  renderRoute(path);
+  expect(await screen.findByRole("heading", { name })).toBeDefined();
+});
+
+test("renders each agent's logged actions and reasons in its own column", async () => {
+  const refund: Pick<Action, "subject" | "kind" | "purpose" | "uses"> = {
+    subject: "C-1001",
+    kind: "refund.instant_no_photo",
+    purpose: "support",
+    uses: ["loyalty_tier"],
+  };
+  renderRoute("/c/C-1001", {
+    baseline: [
+      {
+        ...refund,
+        id: "B-2",
+        state: "EXECUTED",
+        reason: "Gold refund issued.",
+      },
+    ],
+    second_thought: [
+      {
+        ...refund,
+        id: "D-2",
+        state: "HELD",
+        reason: "Awaiting loyalty verification.",
+      },
+    ],
   });
 
-  render(<RouterProvider router={router} />);
-
-  expect(await screen.findByRole("heading", { name })).toBeDefined();
+  for (const [agent, state, reason] of [
+    ["Typical agent memory", "EXECUTED", "Gold refund issued."],
+    ["Second Thought", "HELD", "Awaiting loyalty verification."],
+  ] as const) {
+    const column = within(await screen.findByRole("region", { name: agent }));
+    const log = within(column.getByRole("region", { name: "Action log" }));
+    const row = within(log.getByRole("listitem"));
+    expect(row.getByText(state)).toBeDefined();
+    expect(row.getByText(reason)).toBeDefined();
+  }
 });

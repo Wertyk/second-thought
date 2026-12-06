@@ -5,6 +5,7 @@ privacy boundary through forgetting and purpose filtering.
 """
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -14,6 +15,7 @@ from second_thought.application import dto
 from second_thought.application import testing_fixtures as fx
 from second_thought.application.ports import Signer
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
+from second_thought.domain.model.registry import ActionSpec
 
 
 @dataclass(frozen=True)
@@ -28,23 +30,52 @@ def _canonical_receipt(receipt: dto.ForgetReceipt) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def _root_kind(root: dto.EvidenceRoot) -> str:
+    if root.kind == "system_of_record":
+        return "verify" if root.basis == "verified" else "sor"
+    return root.kind
+
+
+def _gate_requirement(action: str, spec: ActionSpec, belief: dto.ReliedOn) -> dto.GateRequirement:
+    has_required_root = not spec.require_root_kinds or any(
+        _root_kind(root) in spec.require_root_kinds for root in belief.roots
+    )
+    return dto.GateRequirement(
+        action=action,
+        p_min=spec.p_min,
+        max_u=None if spec.max_u == 1 else spec.max_u,
+        forbidden_states=[dto.BeliefState(state) for state in spec.forbid_states],
+        required_root_kinds=list(spec.require_root_kinds),
+        met=(
+            belief.p >= spec.p_min
+            and belief.u <= spec.max_u
+            and belief.state not in spec.forbid_states
+            and has_required_root
+        ),
+    )
+
+
 class FakeEngine:
     """One resettable demo sandbox with canned decisions and synthetic metrics."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - fixture metadata and injected signer
         self,
         signer: Signer,
         *,
+        action_specs: Mapping[str, ActionSpec],
         version: str = "0.1.0",
         llm_model: str = "deepseek-v4.1-flash:1017",
         embed_model: str = "nomic-embed-text:v1.5",
         demo_now: datetime = fx.DEMO_NOW,
+        suggestions: Sequence[dto.ChatSuggestion] = (),
     ) -> None:
         self._signer = signer
+        self._action_specs = action_specs
         self._version = version
         self._llm_model = llm_model
         self._embed_model = embed_model
         self._start_time = demo_now
+        self._suggestions = tuple(suggestions)
         self.reset()
 
     def reset(self) -> dto.ResetResponse:
@@ -89,6 +120,7 @@ class FakeEngine:
             now=self._now,
             customers=list(self._customers.values()),
             daily_budget_remaining_usd=0,
+            suggestions=list(self._suggestions),
         )
 
     def clock(self, request: dto.ClockRequest) -> dto.ClockResponse:
@@ -1082,6 +1114,10 @@ class FakeEngine:
         relied_on = []
         excluded = dto.Excluded()
         purpose = request.purpose
+        gate_action = (
+            "schedule_delivery" if plan.action == "delivery.recurring_friday" else plan.action
+        )
+        gate_spec = self._action_specs.get(gate_action) if gate_action is not None else None
         if plan.action == "delivery.recurring_friday" and "purpose" not in request.model_fields_set:
             purpose = dto.Purpose.FULFILMENT
         for attribute in plan.attributes:
@@ -1115,6 +1151,8 @@ class FakeEngine:
                             "would_change_my_mind": [],
                         }
                     )
+                if gate_action is not None and gate_spec is not None:
+                    view.gate = _gate_requirement(gate_action, gate_spec, view)
                 relied_on.append(view)
         if excluded.restricted:
             plan = fx.TurnPlan(

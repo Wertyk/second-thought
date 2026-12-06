@@ -97,6 +97,13 @@ class SigningKey(Contract):
     public_key: str = Field(description="Base64-encoded raw public key")
 
 
+class ChatSuggestion(Contract):
+    id: NonEmpty
+    subject: NonEmpty
+    channel: NonEmpty
+    text: NonEmpty
+
+
 class MetaResponse(_RuntimeStatus):
     engine: Literal["fake", "real"]
     llm_model: str
@@ -106,6 +113,7 @@ class MetaResponse(_RuntimeStatus):
     now: AwareDatetime
     customers: list[Customer]
     daily_budget_remaining_usd: float
+    suggestions: list[ChatSuggestion] = Field(default_factory=list)
 
 
 class ClockRequest(Contract):
@@ -157,6 +165,15 @@ class BeliefFlag(Contract):
     alternative: JsonValue = None
 
 
+class GateRequirement(Contract):
+    action: str
+    p_min: Probability
+    max_u: Probability | None
+    forbidden_states: list[BeliefState]
+    required_root_kinds: list[str]
+    met: bool
+
+
 class ReliedOn(Contract):
     attribute: str
     value: JsonValue
@@ -173,6 +190,7 @@ class ReliedOn(Contract):
     flags: list[BeliefFlag]
     purpose_ok: bool
     would_change_my_mind: list[str]
+    gate: GateRequirement | None = None
 
 
 class Belief(ReliedOn):

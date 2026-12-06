@@ -614,6 +614,7 @@ export interface components {
             /** Flags */
             flags: components["schemas"]["BeliefFlag"][];
             freshness: components["schemas"]["Freshness"];
+            gate?: components["schemas"]["GateRequirement"] | null;
             /** Id */
             id: string;
             independent_roots: components["schemas"]["Count"];
@@ -694,6 +695,13 @@ export interface components {
             bins: components["schemas"]["CalibrationBin"][];
             brier: components["schemas"]["Probability"];
             ece: components["schemas"]["Probability"];
+        };
+        /** ChatSuggestion */
+        ChatSuggestion: {
+            channel: components["schemas"]["NonEmpty"];
+            id: components["schemas"]["NonEmpty"];
+            subject: components["schemas"]["NonEmpty"];
+            text: components["schemas"]["NonEmpty"];
         };
         /** ChatTurnRequest */
         ChatTurnRequest: {
@@ -1058,6 +1066,19 @@ export interface components {
             /** Half Life Days */
             half_life_days: number | null;
         };
+        /** GateRequirement */
+        GateRequirement: {
+            /** Action */
+            action: string;
+            /** Forbidden States */
+            forbidden_states: components["schemas"]["BeliefState"][];
+            max_u: components["schemas"]["Probability"] | null;
+            /** Met */
+            met: boolean;
+            p_min: components["schemas"]["Probability"];
+            /** Required Root Kinds */
+            required_root_kinds: string[];
+        };
         /** GraphDelta */
         GraphDelta: {
             /** Changed Beliefs */
@@ -1277,6 +1298,8 @@ export interface components {
             /** Registry Version */
             registry_version: string;
             signing_key: components["schemas"]["SigningKey"];
+            /** Suggestions */
+            suggestions?: components["schemas"]["ChatSuggestion"][];
             /** Version */
             version: string;
         };
@@ -1381,6 +1404,7 @@ export interface components {
             /** Flags */
             flags: components["schemas"]["BeliefFlag"][];
             freshness: components["schemas"]["Freshness"];
+            gate?: components["schemas"]["GateRequirement"] | null;
             independent_roots: components["schemas"]["Count"];
             mentions: components["schemas"]["Count"];
             p: components["schemas"]["Probability"];

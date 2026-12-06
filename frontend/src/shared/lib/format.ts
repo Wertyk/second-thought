@@ -1,0 +1,48 @@
+import type { components } from "@/shared/api/schema";
+
+const percentages = new Intl.NumberFormat("en", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
+const dollars = new Intl.NumberFormat("en", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+
+const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "always" });
+const day = 86_400_000;
+
+export function percent(value: number) {
+  return percentages.format(value);
+}
+
+export function usd(value: number) {
+  return dollars.format(value);
+}
+
+export function ageLabel(observedAt: string, now: string) {
+  const difference = Date.parse(observedAt) - Date.parse(now);
+  if (!Number.isFinite(difference)) return null;
+  if (Math.abs(difference) < day) {
+    return difference > 0 ? "in less than a day" : "less than a day ago";
+  }
+  return relativeTime.format(Math.trunc(difference / day), "day");
+}
+
+export function label(identifier: string) {
+  const words = identifier.replaceAll(/[_.]+/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function valueLabel(value: components["schemas"]["JsonValue"]): string {
+  if (value === null) return "Unknown";
+  if (Array.isArray(value)) return value.map(valueLabel).join(", ");
+  if (typeof value === "object") {
+    return Object.entries(value)
+      .map(([key, entry]) => `${label(key)}: ${valueLabel(entry)}`)
+      .join(" · ");
+  }
+  return String(value);
+}
