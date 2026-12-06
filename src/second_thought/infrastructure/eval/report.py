@@ -48,6 +48,7 @@ _FORGETEVAL_TIES = {
         "to select them. The derived-copy regression test exercises the difference in erasure."
     ),
 }
+_PREFIX_PURGE_SCENARIOS = ("purge_api_key", "purge_many_similar")
 
 
 def _ratio(metric: Ratio) -> str:
@@ -155,6 +156,34 @@ def _outcome_text(statuses: dict[str, int]) -> str:
     )
 
 
+def _prefix_purge_table(run: RunSummary) -> list[str]:
+    template = run.forgeteval_variants.get("deterministic_template", {})
+    rows = []
+    for scenario in _PREFIX_PURGE_SCENARIOS:
+        scores = []
+        for policy in ("second-thought", "naive"):
+            statuses = (
+                [
+                    status
+                    for case_id, status in template[policy].case_status.items()
+                    if case_id.startswith(f"en__purge__{scenario}__")
+                ]
+                if policy in template
+                else []
+            )
+            scores.append(f"{statuses.count('pass')}/{len(statuses)}" if statuses else "—")
+        if scores != ["—", "—"]:
+            rows.append(f"| `{scenario}` | {' | '.join(scores)} |")
+    if not rows:
+        return []
+    return [
+        "",
+        "| Template prefix purge | Second Thought | Naive |",
+        "| --- | ---: | ---: |",
+        *rows,
+    ]
+
+
 def _forgeteval_report(run: RunSummary) -> str:
     lines = [
         f"Tests use the authors' scorer at Lethe revision `{run.lethe_sha}` (MIT).",
@@ -189,8 +218,9 @@ def _forgeteval_report(run: RunSummary) -> str:
             ]
         )
     lines.extend(
-        ["", "#### Where it breaks", "", FORGETEVAL_RELEASE_NOTE, "", FORGETEVAL_PURGE_NOTE]
+        ["", "#### ForgetEval caveats", "", FORGETEVAL_RELEASE_NOTE, "", FORGETEVAL_PURGE_NOTE]
     )
+    lines.extend(_prefix_purge_table(run))
     ties = []
     for family, explanation in _FORGETEVAL_TIES.items():
         key = f"family/{family}"

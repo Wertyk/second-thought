@@ -111,7 +111,9 @@ def test_gold_echo_and_naive_projection(engine: LedgerEngine) -> None:
     assert baseline.confidence == 0.96875
 
 
-def test_layla_address_before_november_call(engine: LedgerEngine, database_path: Path) -> None:
+def test_address_opinion_before_and_after_move_call(
+    engine: LedgerEngine, database_path: Path
+) -> None:
     when = datetime.fromisoformat("2026-11-21T16:39:59+03:00")
     scenarios = load_scenarios()
     engine.import_events(scenarios.imports)
@@ -135,6 +137,16 @@ def test_layla_address_before_november_call(engine: LedgerEngine, database_path:
     assert before.state == dto.BeliefState.KNOWN
     assert before.p == pytest.approx(0.959706, abs=1e-6)
     assert before.u <= 0.15
+
+    call = when + timedelta(seconds=1)
+    after = engine.as_of(
+        LAYLA, dto.AsOfQuery(attribute="delivery_address", valid_at=call, tx_at=call)
+    ).belief
+    assert after is not None
+    assert after.value == before.value
+    assert after.state == dto.BeliefState.STALE
+    assert after.p == pytest.approx(0.886945, abs=1e-6)
+
     assert cutoff.current is not None
     # The November 27 run used the already-invalidated recurring delivery plan.
     # Its historical claim survives, but it does not corroborate the current address.

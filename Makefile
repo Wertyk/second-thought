@@ -51,6 +51,10 @@ api-types: openapi
 frontend-build:
 	pnpm -C frontend build
 
+.PHONY: licenses
+licenses:
+	node scripts/frontend_licenses.mjs
+
 .PHONY: demo demo-check failure-tests
 demo:
 	@set -eu; \

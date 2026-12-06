@@ -1,0 +1,94 @@
+{
+  "synthetic": false,
+  "type": "forget",
+  "id": "8c59ec6f286f4454abc7e8ddb539b09c",
+  "subject": "C-1001",
+  "issued_at": "2026-12-06T09:00:00+03:00",
+  "request": {
+    "kind": "fact",
+    "target": "preferred_language",
+    "restrict_purpose": null,
+    "restrict_target": null
+  },
+  "tombstone": {
+    "category": "identity.language",
+    "value_hmac": "2973aac3c28902e5934a2ebb11a3527fe7b159924e25f5c24fce0086d35bfcbf",
+    "id": "c064064452554b1d8bab724d43bdd34e",
+    "scope": "attribute",
+    "slot_hmac": "e8f70c7053564ac8168cdb6090fd3951f22d1b5170adb941ca608a82e32e2c8c",
+    "blocks": [
+      "inferred",
+      "hearsay",
+      "restated",
+      "system_record"
+    ],
+    "consent_required_for": [
+      "stated"
+    ]
+  },
+  "erased": {
+    "events_shredded": 2,
+    "claims_deleted": 2,
+    "beliefs_revoked": 1,
+    "vectors_deleted": 10,
+    "summaries_rewritten": 0,
+    "fts_rebuilt": true,
+    "actions_paused": 0,
+    "actions_flagged": 0,
+    "judgments_deleted": 0,
+    "beliefs_recomputed": 0,
+    "deks_destroyed": 13,
+    "derived_claims_deleted": 0,
+    "decisions_shredded": 0,
+    "edges_deleted": 0,
+    "fts_docs_deleted": 10,
+    "siblings_redacted": 8
+  },
+  "hygiene": {
+    "fts_rebuilt": true,
+    "wal_checkpointed": true,
+    "vacuumed": false,
+    "storage_hits": null,
+    "secure_delete": true,
+    "vec_rebuilt": true,
+    "wal_bytes_after": 0
+  },
+  "leak_probe": {
+    "synthetic": false,
+    "subject": "C-1001",
+    "status": "not_run",
+    "total": 0,
+    "leaked": 0,
+    "baseline_leaked": 0,
+    "positive_control": 0,
+    "probes": [],
+    "storage_hits": null,
+    "catalogue_version": null
+  },
+  "restriction": null,
+  "not_covered": [
+    "Pre-forget volume snapshots",
+    "Text already sent to a cloud LLM",
+    "Copies outside the system, including the demo baseline",
+    "Process memory",
+    "Block-level storage remnants"
+  ],
+  "prev_receipt_hash": null,
+  "signer": {
+    "algorithm": "Ed25519",
+    "key_id": "a14c308a1ff13790bdc1f7762cfb6955802005cfca54cffaaa567ea17ebce137",
+    "public_key": "3m49nvtS/Lif81LXDSW3IOdm4Fn8VK110R3x1me1tw0="
+  },
+  "receipt_version": 1,
+  "sim_time": "2026-12-06T09:00:00+03:00",
+  "events_shredded": [
+    "E01",
+    "d68634d48512441b968c3885a2018f23"
+  ],
+  "baseline_events": [
+    "E01",
+    "d68634d48512441b968c3885a2018f23"
+  ],
+  "operation": "forget",
+  "signature": "3X53TLBavPr7KJsVSW7zfb3WW+KzIVwmLeAv+LADn3I4ndRVsP+Hhugh07YawJIazlohES/xbkxaJFn+F9a6Ag=="
+}

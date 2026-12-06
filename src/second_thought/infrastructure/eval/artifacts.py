@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import AwareDatetime, BaseModel, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import ResourceNotFound
@@ -105,6 +105,7 @@ class MemeUsage(BaseModel):
 class ForgetEvalPolicy(BaseModel):
     summary: dict[str, GroupSummary]
     failing_case_ids: list[str]
+    case_status: dict[str, str] = Field(default_factory=dict, exclude=True)
 
 
 class ForgetEvalChatUsage(ChatUsage):

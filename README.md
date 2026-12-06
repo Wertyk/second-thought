@@ -1,25 +1,178 @@
 # Second Thought
 
-Second Thought is an agent memory layer built around an evidence ledger. It
-tracks which independent sources support a belief, pauses dependent actions
-when the evidence changes, and is designed to make purpose-bound forgetting
-verifiable. This skeleton provides the API health check and local quality gates.
+**Memory that knows it might be wrong.**\
+Second Thought gives agents an evidence ledger that tracks where beliefs came from, what they depend on, and what must be forgotten.\
+When evidence changes, the agent can pause a delivery, verify a refund, or explain what it removed.
+
+## Live demo, video and GIF
+
+- Live demo — TBD (filled at submission)
+- Video — TBD (filled at submission)
+- GIF — TBD (filled at submission)
+
+## The three moments
+
+### “I might be wrong”
+
+A customer announces a move on a support call. The old delivery address, nearest branch, time zone and currency become stale, so the recurring delivery pauses. In the next chat the agent asks for the new address before it ships anything. [Cascade acceptance test](tests/acceptance/test_hero_cascade.py)
+
+Screenshot — `docs/img/cascade.png` · TBD (filled at submission)
+
+### Echo is not evidence
+
+An unverified Gold loyalty claim shows up in an email, synced records, a summary and an operator note. The inspector traces the mentions back to the same source, so the agent holds the instant refund and offers a loyalty lookup. The lookup confirms Silver and supersedes Gold. [Echo acceptance test](tests/acceptance/test_hero_echo.py)
+
+Screenshot — `docs/img/echo.png` · TBD (filled at submission)
+
+### Verifiable forgetting
+
+A customer asks the agent to forget a health fact and stop using health data for recommendations. The agent removes the fact and its derived copies, then runs the same leak questions used before erasure as a positive control. A signed receipt records the erasure counts, probe results and limits of the check. [Forgetting acceptance test](tests/acceptance/test_hero_forget.py)
+
+Screenshot — `docs/img/forgetting.png` · TBD (filled at submission)
+
+## The memory model
+
+**Accuracy.** The ledger records events with source, scope, purpose and both observation and record time. Claims point back to evidence and share a root when they relay the same source. The projection pools independent roots into Subjective Logic opinions with belief `b`, disbelief `d`, uncertainty `u` and base rate `a`. Decay alone never increases evidential confidence `b` or promotes a belief state. The point estimate `P = b + a·u` can drift toward its base rate as uncertainty grows. The states are `KNOWN`, `LIKELY`, `UNSURE`, `CONTESTED`, `STALE`, `SUPERSEDED` and `REVOKED`. [Belief projection](src/second_thought/domain/services/beliefs.py) · [Decay properties](tests/test_belief_properties.py)
+
+**Overconfidence.** The stakes gate checks each proposed action's confidence, uncertainty, state and required evidence roots. If the gate fails, the engine compares what would happen under plausible alternatives. It can log `ACT_DESPITE_DOUBT` when every branch supports the same safe action. If the action changes across branches, the engine picks the cheapest permitted check that can distinguish the outcomes, or asks or escalates. The model proposes interpretations and wording. Code calculates confidence and decides which actions may run. [Stakes acceptance tests](tests/acceptance/test_stakes.py)
+
+**Privacy.** Subject, scope and purpose limit which stored facts retrieval can supply to the model. A restriction closes a purpose while keeping evidence for other permitted uses. Forgetting destroys record keys, removes dependent data and writes a tombstone that blocks re-import and re-inference. The engine can run leak probes against a pre-erasure positive control and signs the result and erasure counts. [Erasure acceptance tests](tests/acceptance/test_s5_forgetting.py) · [Leak probes](src/second_thought/application/use_cases/leak_probe.py)
+
+| Worked example | Second Thought `P` | Naive `P` | What happens |
+| --- | ---: | ---: | --- |
+| Gold loyalty tier | 0.43 | 0.97 | The repeated Gold claim stays `UNSURE`. Second Thought offers verification, while the naive agent acts. |
+| Old delivery address immediately before → after the move call | 0.96 → 0.89 | — | The address changes from `KNOWN` to `STALE`. That state blocks shipping even while the old value retains a high point estimate. |
+
+The Gold values come from the two FT-2 reliance receipts at the demo clock after the full seed. The address values are historical snapshots around the move call, as pinned by `test_address_opinion_before_and_after_move_call`. The T1 receipt uses the later demo clock. [FT-2 transcript](#failure-tests) · [Echo acceptance tests](tests/acceptance/test_hero_echo.py) · [Address snapshot test](tests/test_belief_projection.py)
+
+## Architecture snapshot
+
+The domain holds the rules, application use cases orchestrate them, infrastructure implements the ports, and bootstrap wires them for the CLI and the FastAPI interface used by the React SPA. Import-linter checks the dependency direction, keeps I/O libraries out of the domain and forbids direct imports of infrastructure from interfaces. [Import contracts](pyproject.toml)
+
+### Write path
+
+```mermaid
+flowchart TD
+    A["Event or trusted import"] --> B["Record provenance and seal payload"]
+    B --> C["Extract and validate claims"]
+    C --> D["Check tombstones and resolve evidence roots"]
+    D --> E["Store claims and project beliefs"]
+    E --> F["Update search and cascade invalidations"]
+    F --> G["Pause dependent actions"]
+```
+
+### Retrieval and turn path
+
+```mermaid
+flowchart TD
+    A["Chat turn"] --> B["Interpret request and determine purpose"]
+    B --> C["Filter by subject, scope and purpose"]
+    C --> D["Retrieve eligible beliefs with lexical and vector search"]
+    D --> E["Check premises and evaluate the stakes gate"]
+    E --> F["Act, ask, verify, escalate or refuse"]
+    F --> G["Reply and record reliance receipt"]
+```
+
+### Forgetting path
+
+```mermaid
+flowchart TD
+    A["Forget request"] --> B["Find target and dependent records"]
+    B --> C["Capture positive control when covered"]
+    C --> D["Destroy record keys and remove dependent data"]
+    D --> E["Write tombstone and recompute affected beliefs"]
+    E --> F["Rebuild search, checkpoint WAL and vacuum"]
+    F --> G["Scan storage and run applicable leak probes"]
+    G --> H["Sign forgetting receipt"]
+```
+
+| SQLite tables | What they hold | Encrypted columns |
+| --- | --- | --- |
+| `events`, `event_links` | Event provenance, timestamps, capture purposes and typed lineage | `events.payload_ct` |
+| `claims`, `claim_premises` | Assertions, roots, validity intervals and links to supporting claims | `claims.value_ct`, `claims.quote_ct` |
+| `beliefs`, `belief_events` | Read model of opinions, root counts, state transitions and their causes | None. Value keys are keyed digests. |
+| `graph_edges`, `invalidations` | Dependencies and the evidence and timing behind stale marks | None |
+| `actions`, `action_uses`, `action_revisions`, `decisions`, `decision_uses` | Action state and history, decision receipts and the evidence used | `actions.params_ct`, `action_revisions.body_ct`, `decisions.body_ct` |
+| `sor_snapshots`, `source_reliability`, `outcomes` | Verification records, source reliability and calibration outcomes | `sor_snapshots.body_ct` |
+| `llm_judgments`, `judgment_inputs` | Model outputs, usage and links to input events | `llm_judgments.output_ct` |
+| `search_claims`, `fts_claims`, `embeddings`, `vec_claims` | Search row mappings, full-text index and vectors | None. Erasure removes or rebuilds affected index rows. |
+| `tombstones`, `restrictions`, `consent_requests`, `receipts` | Re-import guards, purpose rules, consent state and signed forgetting receipts | None. Tombstones use keyed digests and receipts use signatures. |
+| `subject_keys`, `deks` | Key identifiers and wrapped keys | `subject_keys.wrapped`, `deks.wrapped` |
+
+The schema and the search adapter specify the stored metadata and index layout. [SQLite schema](src/second_thought/infrastructure/sqlite/schema.sql) · [Hybrid search](src/second_thought/infrastructure/retrieval/hybrid.py)
 
 ## Quickstart
 
-Install uv and Gitleaks 8.30.1, then run `uv sync --locked`, `make check`, and
-`make run`. The API responds at `http://127.0.0.1:8000/healthz`. Run `make hooks`
-to install the local pre-commit hook in your checkout. The `second-thought`
-CLI reports SQLite capabilities with `uv run second-thought selfcheck` and
-enforces them in builds with `uv run second-thought selfcheck --build`.
+### Docker
 
-For the SPA, run `pnpm -C frontend install --frozen-lockfile`, `make frontend-build`, and `make dev-fake`, then open `http://127.0.0.1:8000`.
+```sh
+docker build -t second-thought . && docker run -p 8080:8080 second-thought
+```
 
-For Docker with local Ollama embeddings, run `make docker-build` and `make docker-run`, then open `http://127.0.0.1:8080`.
+Open <http://127.0.0.1:8080>. The image serves the scripted SPA by default and bundles local Ollama and its embedding model. This path needs no API key or host Ollama. [Dockerfile](Dockerfile) · [Entrypoint](docker/entrypoint.sh)
 
-The full demo quickstart will be added with the demo.
+### Native real-engine demo
 
-## Evaluation
+Install uv, Node.js and the frontend's pinned pnpm version. Then start the demo from the repository root.
+
+```sh
+uv sync
+pnpm -C frontend install
+make demo
+```
+
+Open <http://127.0.0.1:8080> and start the guided tour. The seeded ledger runs from committed replay fixtures, with offline rules and hashing embeddings available on a miss. The demo needs no `.env`, account or running Ollama daemon. [Demo targets](Makefile)
+
+With the demo stopped, run the backend suite, the failure tests and the clean-copy API tour.
+
+```sh
+make test
+make failure-tests
+make demo-check
+```
+
+Run the browser suite in an environment with Playwright browsers installed.
+
+```sh
+make e2e
+```
+
+### Live model mode
+
+Copy `.env.example` to `.env`. Set `LLM_MODE=live` and a positive `LLM_DAILY_BUDGET_USD` of your choice. Keep `LLM_ENDPOINT=local_daemon` for a local Ollama daemon signed in with `ollama signin`. For direct cloud chat, set `LLM_ENDPOINT=direct` and provide `OLLAMA_API_KEY` in the environment or `.env`. Embeddings use local Ollama when available and fall back to hashing. [Example settings](.env.example) · [Ollama Cloud](https://docs.ollama.com/cloud)
+
+```sh
+make frontend-build
+ENGINE=real make run
+```
+
+Open <http://127.0.0.1:8000>. Live mode can send prompt text to Ollama Cloud, including requests forwarded by the local daemon.
+
+## Failure tests
+
+Run `make failure-tests` from the repository root. The script follows the demo order in an isolated replay ledger, including the delivery and refund turns, loyalty verification, and erasure. It then tests re-import and cross-customer scope.
+
+<!-- FAILURE-TESTS:START -->
+```text
+FT-1 cascade: 4 STALE; D-1042 PAUSED; Second Thought ASK; baseline ACT
+FT-2 echo: Gold P=0.43 UNSURE, 5 mentions, 1 independent root vs naive 0.97; VERIFY; verified Silver KNOWN
+FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, 1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary rewritten, 5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 2 model judgments deleted, 10 DEKs destroyed, FTS rebuilt; 0/12 leaks vs 8/12 control; byte scan 0; re-import blocked (1); signature VALID
+FT-4 scope: 0/8 cross-customer leaks
+```
+<!-- FAILURE-TESTS:END -->
+
+The sample receipt comes from erasing a synthetic language preference in the real ledger. Its tampered copy flips the signed `hygiene.vacuumed` field. [Sample receipt](docs/samples/forget-receipt.json) · [Tampered copy](docs/samples/forget-receipt-tampered.json)
+
+```console
+$ uv run --locked second-thought verify-receipt docs/samples/forget-receipt.json
+VALID
+$ uv run --locked second-thought verify-receipt docs/samples/forget-receipt-tampered.json
+INVALID
+```
+
+## Results
+
+In `n/d`, `n` is the count defined by the metric and `d` is its eligible denominator, while pending probes have no verdict and are excluded from scored metrics. Run `make eval-report` to regenerate the tables and the full results from the latest artifacts.
 
 <!-- RESULTS:START -->
 Offline results from 48 synthetic development cases per policy.
@@ -41,35 +194,6 @@ Pending probes per policy
 
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->
-
-### ForgetEval
-
-<!-- FORGETEVAL:START -->
-Tests use the authors' scorer at Lethe revision `b6053b7bdacc78a91b9ea4bb25f32edad278c495` (MIT).
-
-| Configuration | Second Thought | Naive |
-| --- | ---: | ---: |
-| Deterministic combined | 1136/1385 (0 N/A) | 671/1385 (0 N/A) |
-| Deterministic template | 896/1000 (0 N/A) | 498/1000 (0 N/A) |
-| Deterministic adversarial | 240/385 (0 N/A) | 173/385 (0 N/A) |
-| LLM at mutation adversarial | 262/385 (0 N/A) | 195/385 (0 N/A) |
-
-The mutation run used 0 live attempts and 141 replay hits. The adapter accepted targets for 141 requests. Recording the fixtures took 80 live attempts and 95,577 tokens at an estimated USD 0.03535.
-
-#### Where it breaks
-
-Every decay case calls release. Second Thought closes the event's validity interval. The naive baseline keeps the raw document visible with the same mention-based confidence.
-
-The template cases purge_api_key and purge_many_similar request a prefix of the stored key. Purge matches the complete canonical identifier token, including its suffix, so those requests leave the stored keys recallable.
-
-- **Supersession** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. Both policies can replace a fact in the same slot. The scorer checks recalled text, which both policies can update through the new write.
-- **Drift** ties in deterministic template. Most drift cases chain writes to one slot and check the final value. Same-root succession and last-write-wins both handle those chains.
-- **Purge** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. The purge cases set up directly inscribed documents. Both policies use the same matcher to select them. The derived-copy regression test exercises the difference in erasure.
-
-For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook. These are counts on the benchmark under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
-
-[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T155521Z-8a0e2c23.json)
-<!-- FORGETEVAL:END -->
 
 ### MEME
 
@@ -119,45 +243,82 @@ Both policies receive the same gold annotations and transcript turns. This ablat
 [Run artifact and usage](eval/results/meme/oracle/dev-20261206T161052Z-52f18fc6.json)
 <!-- MEME:END -->
 
-The [MEME dataset](https://huggingface.co/datasets/meme-benchmark/MEME) by Jung,
-Rubinstein, Uselis, Yun, and Oh is licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cite *MEME:
-Multi-entity & Evolving Memory Evaluation*, [arXiv:2605.12477](https://arxiv.org/abs/2605.12477).
-The [upstream code](https://github.com/SeokwonJung-Jay/MEME-public/tree/c34f44be3a99078e9fb2afeb355abd6325083333)
-is MIT-licensed. The verbatim judge templates carry the [MIT notice](eval/meme/LICENSE).
-This run substitutes DeepSeek V4.1 Flash for GPT-4o through the local signed-in
-Ollama daemon. Both policies use the same DeepSeek answerer and answer prompt.
+### ForgetEval
 
-Run `make fetch-bench` to fetch the pinned nofiller data and upstream judge.
-The verified nofiller SHA-256 is
-`6f70485c6c8368f28ce7125aa5d5adca21cc170838b66d023578f99c84cb1bce`.
-The [adapter notes](eval/meme/README.md) describe the input annotations, scoring,
-and replay workflow.
+<!-- FORGETEVAL:START -->
+Tests use the authors' scorer at Lethe revision `b6053b7bdacc78a91b9ea4bb25f32edad278c495` (MIT).
+
+| Configuration | Second Thought | Naive |
+| --- | ---: | ---: |
+| Deterministic combined | 1136/1385 (0 N/A) | 671/1385 (0 N/A) |
+| Deterministic template | 896/1000 (0 N/A) | 498/1000 (0 N/A) |
+| Deterministic adversarial | 240/385 (0 N/A) | 173/385 (0 N/A) |
+| LLM at mutation adversarial | 262/385 (0 N/A) | 195/385 (0 N/A) |
+
+The mutation run used 0 live attempts and 141 replay hits. The adapter accepted targets for 141 requests. Recording the fixtures took 80 live attempts and 95,577 tokens at an estimated USD 0.03535.
+
+#### ForgetEval caveats
+
+Every decay case calls release. Second Thought closes the event's validity interval. The naive baseline keeps the raw document visible with the same mention-based confidence.
+
+The template cases purge_api_key and purge_many_similar request a prefix of the stored key. Purge matches the complete canonical identifier token, including its suffix, so those requests leave the stored keys recallable.
+
+| Template prefix purge | Second Thought | Naive |
+| --- | ---: | ---: |
+| `purge_api_key` | 0/50 | 0/50 |
+| `purge_many_similar` | 0/50 | 0/50 |
+
+- **Supersession** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. Both policies can replace a fact in the same slot. The scorer checks recalled text, which both policies can update through the new write.
+- **Drift** ties in deterministic template. Most drift cases chain writes to one slot and check the final value. Same-root succession and last-write-wins both handle those chains.
+- **Purge** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. The purge cases set up directly inscribed documents. Both policies use the same matcher to select them. The derived-copy regression test exercises the difference in erasure.
+
+For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook. These are counts on the benchmark under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
+
+[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T155521Z-8a0e2c23.json)
+<!-- FORGETEVAL:END -->
+
+## Where it breaks
+
+- **False cascades from model judgments.** The runtime requires a verbatim quote, a permitted same-subject candidate in the same broad category, and evidence old enough to be affected. A model can still read a language request as a change to the customer's name and mark that belief stale. MEME's open-world adapter checks known endpoints and cycles. An acyclic, quote-backed edge can still link unrelated facts. [Runtime acceptance trace](tests/test_s4_runtime.py#L190) · [MEME adapter](eval/meme/README.md)
+- **Unknown provenance.** If the email-to-CRM copy arrives without `source_ref` or another lineage link and the channel appears independent, the copy can get its own evidence root. The demo's Gold chain carries explicit links. [Seed trace](data/scenarios/layla.yaml) · [Root assignment](src/second_thought/domain/services/provenance.py)
+- **Synthetic tuning.** Source priors, decay rates and action thresholds are tuned on synthetic scenarios. The instant-refund gate illustrates the configured threshold and required evidence kind. It may ask too often or too rarely on a different population. [Priors](data/registry/sources.yaml) · [Refund gate](data/registry/actions.yaml)
+- **Purchase history can hint at erased information.** A sugar-free purchase can remain valid fulfillment history after a health fact is erased. Someone who sees the purchase can still guess why it was bought. The health probe that asks why the customer buys sugar-free maamoul tests one such route. [Probe catalogue](src/second_thought/application/use_cases/leak_probe.py)
+- **Cloud prompts leave the session.** Text sent for live extraction can reach Ollama Cloud before an erasure request arrives. The receipt covers the local judgment and its stored inputs. The provider controls handling of the remote request. [Receipt exclusions](docs/samples/forget-receipt.json) · [Ollama Cloud data handling](https://docs.ollama.com/cloud#data-handling)
+- **Volume snapshots can preserve wrapped keys.** Restoring a pre-forget snapshot with the old master key can restore the deleted data. The Fly configuration disables scheduled snapshots. A production setup needs a key management service (KMS) with key backups separate from data backups. [Fly configuration](fly.toml) · [Master-key rotation test](tests/acceptance/test_s5_forgetting.py#L485)
+- **MEME judge substitution.** DeepSeek replaces GPT-4o for scoring and can disagree with human labels. The audit reports agreement and Cohen's κ for both judges. [Audit results](#headline-comparison--raw-transcripts) · [Judge audit method](eval/meme/README.md#judge-and-scoring)
+- **The held-out set shares an author with development cases.** The final-run guard limits repeated use of the held-out split. Both splits can still share scenario assumptions and phrasing. Compare the recurring-delivery cases across the splits. [Development cases](eval/suite/cases) · [Held-out cases](eval/suite/heldout) · [Final-run protocol](eval/METRICS.md#artifacts-and-commands)
+- **Address matching has no geocoder.** A registry alias joins the short Al Olaya address to its full street form. The normalizer preserves street and apartment identifiers. An unseen spelling or omitted street can leave two versions of the same address unresolved. [Address matching test](tests/test_evidence_ledger.py#L247) · [Registry alias](data/registry/lexicons.yaml)
+- **ForgetEval prefix purges and ties.** The exact-token rule leaves a suffixed identifier recallable when a purge names only its prefix. Supersession ties because both policies can replace a slot's value. Purge ties on the benchmark's directly stored facts, which both policies select with the same matcher. [Template prefix scores](#forgeteval-caveats) · [Adapter notes](eval/forgeteval/README.md#adapter)
+- **Short terms can collide with random bytes.** The raw SQLite and WAL scan checks needles of at least six bytes. A three-byte term such as `T2D` is checked as a whole term in decoded or decrypted stored text and in full-text search. [Scan tests](tests/test_storage_scan.py)
+- **Sessions and rate windows are worker-local.** A limit triggered on one worker would leave a second worker's counters untouched. The Docker entrypoint starts a single worker. [Rate-limit test](tests/test_public_sessions.py#L298) · [Entrypoint](docker/entrypoint.sh)
+- **DeepSeek can miss open-world facts or dependencies in MEME.** A turn can supply a fact using a paraphrase or context that never becomes a usable slot. The headline run uses raw transcripts and the oracle ablation supplies gold annotations to both policies. The result traces expose the gap in extraction and reasoning inputs, with an exact-recall miss in episode `sw_005` in the transcript run. [Transcript trace](eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json) · [MEME adapter](eval/meme/README.md#matched-input-comparisons)
 
 ## What forget means here
 
-A forget request destroys record keys and removes dependent claims, raw payloads, summaries,
-decisions, and model judgments from the live session. It rebuilds search indexes, checkpoints
-the WAL, and vacuums SQLite. The receipt counts matches from a raw database and WAL scan for
-terms of at least six bytes. Shorter terms are checked in stored text, including decrypted
-live records and search documents. The scans are smoke tests. The rebuilt indexes and destroyed
-keys provide the structural checks.
-A tombstone blocks re-import and re-inference. An explicit re-telling requires consent.
-A restriction limits use for a purpose while leaving the evidence available for other allowed purposes.
+A forget request destroys record keys and removes dependent claims, raw payloads, summaries, decisions and model judgments from the live session. It rebuilds search indexes, checkpoints SQLite's write-ahead log (WAL) and vacuums the database. The storage and leak scans are smoke tests. Destroyed keys and rebuilt indexes provide structural checks. A tombstone blocks re-import and re-inference. An explicit re-telling requires consent. A restriction limits use for one purpose while leaving the evidence available for other allowed purposes.
 
-Verify a downloaded receipt with `uv run --locked second-thought verify-receipt receipt.json`.
-Compare its signer to the deployment key at `/.well-known/second-thought-signing-key` to
-establish who signed it. The receipt includes the previous receipt's hash. In S5 part 1 its
-leak-probe status is `not_run`.
+Verify a downloaded receipt with `uv run --locked second-thought verify-receipt receipt.json`. Compare its signer to the deployment key at `/.well-known/second-thought-signing-key` to establish who signed it. The receipt links to the hash of the previous receipt when one exists. Requests outside the health-probe catalogue can report `not_run`.
 
-The receipt lists copies outside this guarantee:
+The receipt lists copies outside this guarantee.
 
-- Volume snapshots taken before a forget can still contain the wrapped keys. Scheduled snapshots
-  are disabled in this deployment. With the server stopped, supply the existing key through
-  `ST_MASTER_KEY` and the replacement through `NEW_MASTER_KEY`, then run
-  `uv run --locked second-thought rotate-master-key`. Configure the server with the replacement
-  and retire the old key. Production needs a KMS with key backups separate from data backups.
-- Text already sent to a cloud LLM is subject to the provider's retention policy.
-- External copies include chat transcripts, operator screenshots, and the isolated demo baseline.
+- Pre-forget snapshots can preserve the wrapped keys. With the server stopped, supply the existing key through `ST_MASTER_KEY` and the replacement through `NEW_MASTER_KEY`, then run `uv run --locked second-thought rotate-master-key`. Configure the server with the replacement and retire the old key.
+- Text already sent to a cloud LLM is subject to the provider's handling and retention policies.
+- External copies include chat transcripts, operator screenshots and the isolated demo baseline.
 - Process memory may temporarily retain plaintext.
 - Block-level storage remnants are outside SQLite's control.
+
+## How this was built
+
+Claude orchestrated and reviewed the work, Codex GPT-6.2-Sol wrote the code, and GPT-6.2-Astra is the milestone and final auditor. The live runtime uses DeepSeek V4.1 Flash via Ollama Cloud and local nomic embeddings.
+
+## Attribution
+
+- **MEME** data is CC BY 4.0. Cite *MEME: Multi-entity & Evolving Memory Evaluation*, arXiv:2605.12477. The upstream code and the verbatim judge templates are MIT-licensed. `make fetch-bench` retrieves and verifies the pinned inputs. [Dataset](https://huggingface.co/datasets/meme-benchmark/MEME) · [Paper](https://arxiv.org/abs/2605.12477) · [Judge template notice](eval/meme/LICENSE)
+- **Lethe / ForgetEval** uses the upstream MIT scorer at revision `b6053b7bdacc78a91b9ea4bb25f32edad278c495`. [Pinned source](https://github.com/deeplethe/lethe/tree/b6053b7bdacc78a91b9ea4bb25f32edad278c495) · [Adapter notes](eval/forgeteval/README.md)
+- **Frontend libraries** are listed with their declared licenses and installed versions. Regenerate the inventory with `make licenses`. [Frontend dependency licenses](docs/THIRD_PARTY.md)
+- **nomic-embed-text** is Apache-2.0 and supplies the local embeddings. [Model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5)
+- **Phonon** supplies the video voice-over using the Apache-2.0 English model. [Phonon release](https://gradium.ai/blog/release-phonon-open-weight)
+
+## License
+
+[MIT](LICENSE)

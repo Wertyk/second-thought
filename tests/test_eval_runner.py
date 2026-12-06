@@ -309,6 +309,12 @@ def test_forgeteval_report_and_api_share_the_published_run(
                 ).items()
             },
             "failing_case_ids": ["synthetic-miss"],
+            "case_status": {
+                "en__purge__purge_api_key__000": "fail",
+                "en__purge__purge_api_key__001": "pass",
+                "en__purge__purge_many_similar__000": "fail",
+                "en__purge__other__000": "pass",
+            },
         }
         for policy in ("second-thought", "naive")
     }
@@ -331,8 +337,10 @@ def test_forgeteval_report_and_api_share_the_published_run(
     assert LETHE_SHA in rendered
     assert "1/2 (0 N/A)" in rendered
     assert "244/385" in rendered
-    assert "Where it breaks" in rendered
+    assert "#### ForgetEval caveats" in rendered
     assert "purge_api_key and purge_many_similar" in rendered
+    assert "| `purge_api_key` | 1/2 | 1/2 |" in rendered
+    assert "| `purge_many_similar` | 0/1 | 0/1 |" in rendered
     assert "**Purge** ties" in rendered
     assert published.name in rendered
     assert write_report(tmp_path) == 0

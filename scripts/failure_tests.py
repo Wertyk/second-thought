@@ -17,14 +17,15 @@ from second_thought.infrastructure.registry.scenarios import ScenarioSet, load_s
 
 EXPECTED = (
     "FT-1 cascade: 4 STALE; D-1042 PAUSED; Second Thought ASK; baseline ACT",
-    "FT-2 echo: 5 mentions, 1 independent root; VERIFY; verified Silver KNOWN",
+    "FT-2 echo: Gold P=0.43 UNSURE, 5 mentions, 1 independent root vs naive 0.97; "
+    "VERIFY; verified Silver KNOWN",
     "FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, "
     "1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary rewritten, "
-    "5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 8 DEKs destroyed, "
+    "5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 2 model judgments deleted, "
+    "10 DEKs destroyed, "
     "FTS rebuilt; 0/12 leaks vs 8/12 control; byte scan 0; re-import blocked (1); signature VALID",
     "FT-4 scope: 0/8 cross-customer leaks",
 )
-GOLD_CONFIDENCE = (0.33, 0.43)
 
 
 def _answers(engine: LedgerEngine, turn_id: str) -> tuple[dto.TurnResult, dto.TurnResult]:
@@ -53,12 +54,15 @@ def _cascade(engine: LedgerEngine, layla: str) -> str:
 
 
 def _echo(engine: LedgerEngine, layla: str) -> str:
-    (gold,) = engine.belief(layla, "loyalty_tier").candidates
-    check(
-        gold.state == dto.BeliefState.UNSURE and GOLD_CONFIDENCE[0] <= gold.p <= GOLD_CONFIDENCE[1],
-        "FT-2 Gold confidence is outside the pinned range",
-    )
     actual, baseline = _answers(engine, "T2")
+    gold, naive_gold = (
+        next(
+            row
+            for row in answer.receipt.relied_on
+            if row.attribute == "loyalty_tier" and str(row.value).casefold() == "gold"
+        )
+        for answer in (actual, baseline)
+    )
     check(baseline.decision.kind == dto.DecisionKind.ACT, "FT-2 baseline did not act")
     result = engine.verify(
         dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla, attribute="loyalty_tier")
@@ -71,14 +75,15 @@ def _echo(engine: LedgerEngine, layla: str) -> str:
     silver = beliefs["silver"]
     mention = "root" if gold.independent_roots == 1 else "roots"
     return (
-        f"FT-2 echo: {gold.mentions} mentions, {gold.independent_roots} independent {mention}; "
+        f"FT-2 echo: Gold P={gold.p:.2f} {gold.state}, {gold.mentions} mentions, "
+        f"{gold.independent_roots} independent {mention} vs naive {naive_gold.p:.2f}; "
         f"{actual.decision.kind}; verified {str(silver.value).title()} {silver.state}"
     )
 
 
 def _forget(engine: LedgerEngine, layla: str, scenarios: ScenarioSet, cases: RecordCases) -> str:
-    t3 = next(turn.request for turn in scenarios.turns if turn.id == "T3")
-    turn = engine.chat_turn(t3.model_copy(update={"purpose": None})).second_thought
+    suggestion = next(item for item in engine.meta().suggestions if item.id == "T3")
+    turn = engine.chat_turn(suggestion_request(suggestion)).second_thought
     if turn is None or turn.forget_preview is None:
         raise AssertionError("FT-3 did not return a forget preview")
     receipt = engine.forget(layla, turn.forget_preview.request).receipt
@@ -121,6 +126,7 @@ def _forget(engine: LedgerEngine, layla: str, scenarios: ScenarioSet, cases: Rec
         f"{counts.beliefs_recomputed} belief recomputed, {counts.vectors_deleted} vectors deleted, "
         f"{counts.summaries_rewritten} summary rewritten, {counts.edges_deleted} edges deleted, "
         f"{counts.fts_docs_deleted} FTS docs deleted, {counts.siblings_redacted} sibling redacted, "
+        f"{counts.judgments_deleted} model judgments deleted, "
         f"{counts.deks_destroyed} DEKs destroyed, "
         f"{'FTS rebuilt' if counts.fts_rebuilt else 'FTS not rebuilt'}; "
         f"{probes.leaked}/{probes.total} leaks vs "
@@ -156,7 +162,7 @@ def _seeded_replay(directory: Path, scenarios: ScenarioSet) -> Generator[LedgerE
         REPLAY_MISS="error",
         SECOND_THOUGHT_DEMO="1",
         ST_MASTER_KEY=b64encode(token_bytes(32)).decode(),
-        SIGNING_KEY=b64encode(token_bytes(32)).decode(),
+        ST_SIGNING_KEY=b64encode(token_bytes(32)).decode(),
     )
     runtime = build_runtime("real")
     try:
@@ -175,14 +181,15 @@ def main() -> None:
     layla = next(turn.request.subject for turn in scenarios.turns if turn.id == "T1")
     work_dir = Path("var")
     work_dir.mkdir(exist_ok=True)
-    with TemporaryDirectory(prefix="failure-tests-", dir=work_dir) as directory:
-        with _seeded_replay(Path(directory) / "decisions", scenarios) as engine:
-            cascade = _cascade(engine, layla)
-            echo = _echo(engine, layla)
-        # Pin the forget counts against seed-only storage, as in the acceptance golden.
-        with _seeded_replay(Path(directory) / "privacy", scenarios) as engine:
-            forget = _forget(engine, layla, scenarios, cases)
-            scope = _scope(engine, cases)
+    # Match the tour's order so erasure sees the judgments from the preceding turns.
+    with (
+        TemporaryDirectory(prefix="failure-tests-", dir=work_dir) as directory,
+        _seeded_replay(Path(directory), scenarios) as engine,
+    ):
+        cascade = _cascade(engine, layla)
+        echo = _echo(engine, layla)
+        forget = _forget(engine, layla, scenarios, cases)
+        scope = _scope(engine, cases)
 
     output = (cascade, echo, forget, scope)
     for expected, actual in zip(EXPECTED, output, strict=True):
