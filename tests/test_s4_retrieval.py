@@ -118,22 +118,30 @@ def test_hash_vectors_are_unit_and_deterministic_for_any_text(text: str) -> None
     assert math.hypot(*query) == pytest.approx(1)
 
 
-def test_embedding_cache_is_keyed_by_model_prefix_and_text_and_needs_no_daemon() -> None:
+def test_embedding_cache_is_keyed_by_model_prefix_and_text_and_needs_no_daemon(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     cache = EmbeddingCache(_CACHE_PATH)
     embedder = OllamaEmbedder(
         _HOST, cache=cache, cache_only=True, transport=httpx.MockTransport(_forbid_network)
     )
     query = asyncio.run(embedder.embed_batch([_QUERY], prefix="search_query"))
-    assert query.model_id == _CACHE_MODEL
+    document = asyncio.run(embedder.embed_batch([_DOC], prefix="search_document"))
+    assert not caplog.messages, "\n".join(caplog.messages)
+    assert query.model_id == document.model_id == _CACHE_MODEL
     assert not query.degraded
+    assert not document.degraded
     assert math.hypot(*query.vectors[0]) == pytest.approx(1)
     assert cache.get(_CACHE_MODEL, "search_document", _QUERY, 768) is None
     assert cache.get("ollama:nomic-embed-text@aaaaaaaaaaaa", "search_query", _QUERY, 768) is None
     assert cache.get(_CACHE_MODEL, "search_query", _QUERY.lower(), 768) is None
     assert (_CACHE_PATH / f"{cache_key(_CACHE_MODEL, 'search_document', _DOC)}.json").is_file()
-    missing = asyncio.run(embedder.embed_batch([_QUERY, "Other query"], prefix="search_query"))
+    absent = "Other query"
+    missing = asyncio.run(embedder.embed_batch([_QUERY, absent], prefix="search_query"))
     assert missing.model_id == "hash:v1:384"
     assert missing.degraded
+    key = cache_key(_CACHE_MODEL, "search_query", absent)
+    assert f"Embedding cache miss for search_query ({key})" in caplog.messages
 
 
 def test_live_mac_ollama_embedding() -> None:

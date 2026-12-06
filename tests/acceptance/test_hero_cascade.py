@@ -131,7 +131,7 @@ def confirmed_move(
 @pytest.mark.xfail(
     "not real_engine",
     strict=True,
-    reason="FakeEngine does not process customer address confirmation turns",
+    reason="FakeEngine leaves Riyadh current and does not rederive the four move dependents",
     raises=AssertionError,
 )
 @pytest.mark.usefixtures("confirmed_move")
@@ -159,7 +159,7 @@ def test_address_confirmation_supersedes_riyadh_and_rederives_dependents(
 @pytest.mark.xfail(
     "not real_engine",
     strict=True,
-    reason="FakeEngine does not process customer address confirmation turns",
+    reason="FakeEngine leaves D-1042 paused after the customer confirms the Dubai address",
     raises=AssertionError,
 )
 def test_address_confirmation_replans_d1042(

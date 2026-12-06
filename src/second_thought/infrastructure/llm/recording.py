@@ -49,7 +49,7 @@ class RecordCases(BaseModel):
     privacy_address_confirmation: str
 
 
-RECORD_GROUPS = 10
+RECORD_GROUPS = 11
 
 
 def record_cases(  # noqa: PLR0915
@@ -97,6 +97,22 @@ def record_cases(  # noqa: PLR0915
         row = turns["T2"]
         clock(engine, row.observed_at)
         engine.chat_turn(row.request)
+
+    def tour(engine: LedgerEngine) -> None:
+        # The tour and chips send the suggestion without a purpose at DEMO_NOW.
+        subject = turns["T1"].request.subject
+        for turn_id in ("T1", "T2", "T3", "OT1"):
+            result = engine.chat_turn(turns[turn_id].request.model_copy(update={"purpose": None}))
+            if turn_id == "T2":
+                engine.verify(
+                    dto.LookupTool.LOYALTY,
+                    dto.VerifyRequest(subject=subject, attribute="loyalty_tier"),
+                )
+            elif turn_id == "T3":
+                turn = result.second_thought
+                if turn is None or turn.forget_preview is None:
+                    raise RuntimeError("The tour forget preview is unavailable")
+                engine.forget(subject, turn.forget_preview.request)
 
     def scope(engine: LedgerEngine) -> None:
         for question in cases.scope_probes:
@@ -181,6 +197,7 @@ def record_cases(  # noqa: PLR0915
             lambda engine: leak_probes(engine, turns["T3"].observed_at),
             category_probe,
             historical_probe,
+            tour,
         )
         results = executor.map(run, zip(cases_to_record, engines, strict=True))
         return [row for result in results for row in result]

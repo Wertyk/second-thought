@@ -3,7 +3,6 @@
 import os
 from base64 import b64encode
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_bytes
 from typing import Literal
@@ -11,7 +10,7 @@ from typing import Literal
 import pytest
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine, OperationConflict
+from second_thought.application.use_cases.engine import Engine
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.registry.scenarios import ScenarioSet, load_scenarios
@@ -31,18 +30,9 @@ def pytest_markeval_namespace() -> dict[str, bool]:
     return {"real_engine": _engine_mode() == "real"}
 
 
-@contextmanager
-def _require_setup(operation: str) -> Generator[None]:
-    try:
-        yield
-    except OperationConflict, NotImplementedError:
-        pytest.xfail(f"engine slice not implemented: {operation}")
-
-
 @pytest.fixture(scope="session")
 def scenarios() -> ScenarioSet:
-    with _require_setup("load_scenarios"):
-        return load_scenarios(SCENARIOS_DIR)
+    return load_scenarios(SCENARIOS_DIR)
 
 
 @pytest.fixture
@@ -62,8 +52,7 @@ def runtime(
     monkeypatch.delenv("ENGINE", raising=False)
     if mode == "real":
         monkeypatch.setenv("ST_MASTER_KEY", b64encode(master_key).decode())
-    with _require_setup("build_runtime"):
-        current = build_runtime(mode)
+    current = build_runtime(mode)
     try:
         yield current
     finally:
@@ -78,19 +67,16 @@ def engine(runtime: Runtime, scenarios: ScenarioSet) -> Engine:
     if _engine_mode() == "real":
         if not isinstance(engine, LedgerEngine):
             raise RuntimeError("Bootstrap did not select the real engine")
-        with _require_setup("import_events"):
-            seeded = engine.import_events(scenarios.imports)
+        seeded = engine.import_events(scenarios.imports)
         expected = [(entry.request.event_id, entry.recorded_at) for entry in scenarios.imports]
         if [(row.event.id, row.event.recorded_at) for row in seeded.results] != expected:
             raise RuntimeError("Seed did not preserve event IDs and transaction times")
         return engine
 
-    with _require_setup("meta"):
-        meta = engine.meta()
+    meta = engine.meta()
     if meta.engine != "fake":
         raise RuntimeError("Bootstrap did not select the fake engine")
-    with _require_setup("reset"):
-        reset = engine.reset()
+    reset = engine.reset()
     if reset.now != scenarios.demo_now or {row.id for row in reset.customers} != {
         row.id for row in scenarios.customers
     }:
@@ -107,8 +93,7 @@ def layla(scenarios: ScenarioSet) -> str:
 def run_turn(engine: Engine, scenarios: ScenarioSet) -> Callable[[str], dto.ChatTurnResponse]:
     def run(turn_id: str) -> dto.ChatTurnResponse:
         turn = next(turn for turn in scenarios.turns if turn.id == turn_id)
-        with _require_setup("clock"):
-            assert engine.clock(dto.ClockRequest(now=turn.observed_at)).now == turn.observed_at
+        assert engine.clock(dto.ClockRequest(now=turn.observed_at)).now == turn.observed_at
         return engine.chat_turn(turn.request)
 
     return run

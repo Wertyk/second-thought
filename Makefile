@@ -51,6 +51,34 @@ api-types: openapi
 frontend-build:
 	pnpm -C frontend build
 
+.PHONY: demo demo-check failure-tests
+demo:
+	@set -eu; \
+	if [ ! -d frontend/node_modules ]; then \
+		pnpm -C frontend install --offline --frozen-lockfile; \
+	fi; \
+	if [ ! -f frontend/dist/index.html ] || \
+		[ -n "$$(find frontend/src frontend/public frontend/index.html frontend/vite.config.ts \
+			frontend/tsconfig.json frontend/package.json frontend/pnpm-lock.yaml \
+			frontend/pnpm-workspace.yaml -type f -newer frontend/dist/index.html -print -quit)" ]; then \
+		$(MAKE) frontend-build; \
+	fi; \
+	export SECOND_THOUGHT_DEMO=1 ENGINE=real LLM_MODE=replay REPLAY_MISS=offline \
+		EMBED_PROBE=false DEMO_NOW=2026-12-06T09:00:00+03:00 DATA_DIR=var/demo; \
+	unset OLLAMA_API_KEY; \
+	if [ ! -f "$$DATA_DIR/.seeded" ]; then \
+		$(UV_RUN) --offline --no-env-file second-thought seed; \
+		touch "$$DATA_DIR/.seeded"; \
+	fi; \
+	exec $(UV_RUN) --offline --no-env-file uvicorn second_thought.interfaces.http.app:create_app \
+		--factory --host 127.0.0.1 --port 8080
+
+demo-check:
+	@$(UV_RUN) --offline --no-env-file python -m scripts.demo_check
+
+failure-tests:
+	@$(UV_RUN) --offline --no-env-file python -m scripts.failure_tests
+
 e2e:
 	pnpm -C frontend exec playwright test
 

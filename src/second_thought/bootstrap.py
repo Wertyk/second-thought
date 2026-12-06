@@ -9,6 +9,7 @@ from functools import cached_property
 from hashlib import sha256
 from importlib import import_module
 from importlib.metadata import version
+from os import getenv
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -134,6 +135,12 @@ class _RuntimeSettings(Settings):
         validation_alias=AliasChoices("SIGNING_KEY", "ST_SIGNING_KEY"),
     )
     new_master_key: SecretStr | None = None
+
+
+def _runtime_settings() -> _RuntimeSettings:
+    if getenv("SECOND_THOUGHT_DEMO") == "1":
+        return _RuntimeSettings(_env_file=None)
+    return _RuntimeSettings()
 
 
 @dataclass
@@ -315,7 +322,7 @@ def _wall_now() -> datetime:
 def build_runtime(
     engine_mode: EngineMode | None = None, *, now: Callable[[], datetime] = _wall_now
 ) -> Runtime:
-    settings = _RuntimeSettings()
+    settings = _runtime_settings()
     app_version = version("second-thought")
     mode = engine_mode or settings.engine
     engine_factory: Callable[[], Engine] | None = None
@@ -766,7 +773,7 @@ def run_evaluation(
 
 def seed_ledger() -> dto.BatchEventResponse:
     scenarios = _scenarios()
-    engine = _ledger_engine(_RuntimeSettings(), scenarios, version("second-thought"))
+    engine = _ledger_engine(_runtime_settings(), scenarios, version("second-thought"))
     return engine.import_events(scenarios.imports)
 
 

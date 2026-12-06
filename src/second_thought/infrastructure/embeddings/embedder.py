@@ -1,5 +1,6 @@
 """Loopback Ollama embeddings, with an atomic batch identity and a hashing fallback."""
 
+import logging
 import re
 from collections.abc import Sequence
 from hashlib import sha256
@@ -10,7 +11,7 @@ import httpx
 from pydantic import BaseModel, FiniteFloat, ValidationError
 
 from second_thought.application.ports.models import Embedder, EmbeddingBatch, EmbedPrefix
-from second_thought.infrastructure.embeddings.cache import EmbeddingCache
+from second_thought.infrastructure.embeddings.cache import EmbeddingCache, cache_key
 from second_thought.infrastructure.embeddings.local_url import embedding_url
 from second_thought.infrastructure.embeddings.vectors import unit_vector
 
@@ -19,6 +20,7 @@ _TERMS = re.compile(r"\w+")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _DEFAULT_MODEL = "nomic-embed-text:v1.5"
 _DEFAULT_CACHE_MODEL_ID = "ollama:nomic-embed-text@0a109f422b47"
+_LOG = logging.getLogger(__name__)
 _HASH_BITS = 8
 
 
@@ -140,6 +142,12 @@ class OllamaEmbedder(_EmbeddingAPI):
         for text in texts:
             vector = self._cache.get(model_id, prefix, text, self._expected_dim)
             if vector is None:
+                if self._cache_only:
+                    _LOG.warning(
+                        "Embedding cache miss for %s (%s)",
+                        prefix,
+                        cache_key(model_id, prefix, text),
+                    )
                 return None
             vectors.append(vector)
         return EmbeddingBatch(model_id, self._expected_dim, tuple(vectors))

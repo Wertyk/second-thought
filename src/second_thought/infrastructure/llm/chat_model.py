@@ -210,7 +210,9 @@ class ModelBoundary(ChatModel):
                     )
                     if attempt.output is not None:
                         return _result(call, attempt.output, "replay", attempt.usage)
+                    _LOG.warning("Invalid replay response for %s (%s)", call.prompt.id, call.digest)
                     return self._offline(call, fallback=True)
+                _LOG.warning("Replay fixture miss for %s (%s)", call.prompt.id, call.digest)
                 match self._settings.replay_miss:
                     case "error":
                         raise ReplayMiss(call.digest)
