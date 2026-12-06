@@ -118,7 +118,16 @@ class BeliefStore(Protocol):
     def revoke(self, subject: str, attribute: str, *, receipt_id: str) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class JudgmentRecord:
+    judgment: dto.Judgment
+    model: str
+    output: bytes | None = field(repr=False)
+    input_refs: tuple[str, ...] = ()
+
+
 class JudgmentLog(Protocol):
+    def record(self, record: JudgmentRecord) -> None: ...
     def append(self, judgment: dto.Judgment, *, input_refs: Sequence[str]) -> None: ...
     def list(self, *, subject: str | None = None) -> Sequence[dto.Judgment]: ...
     def delete_by_inputs(self, input_refs: Sequence[str]) -> None: ...
@@ -221,3 +230,27 @@ class SearchIndex(Protocol):
         model_id: str,
         limit: int,
     ) -> Sequence[SearchHit]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SearchRequest:
+    subject: str
+    purpose: dto.Purpose
+    query: str = field(repr=False)
+    account_ref: str | None = None
+    household_ref: str | None = None
+    order_ref: str | None = None
+    policy_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HybridSearchResult:
+    hits: tuple[SearchHit, ...]
+    model_id: str
+    degraded: bool
+
+
+class HybridSearchIndex(Protocol):
+    async def search(self, request: SearchRequest) -> HybridSearchResult: ...
+    async def refresh(self) -> None: ...
+    def delete(self, subject: str, ids: Sequence[str]) -> None: ...

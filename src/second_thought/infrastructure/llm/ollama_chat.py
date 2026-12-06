@@ -1,6 +1,7 @@
 """Non-streaming chat with Ollama Cloud, via the daemon or the direct API."""
 
-from dataclasses import dataclass
+from asyncio import timeout
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal, Self
 
@@ -15,14 +16,19 @@ type JsonObject = dict[str, object]
 _DIRECT_URL = httpx.URL("https://ollama.com/api/chat")
 _NANOSECONDS_PER_SECOND = 1_000_000_000
 _NOT_FOUND = 404
+_CHAT_TIMEOUT = httpx.Timeout(connect=5.0, read=40.0, write=10.0, pool=20.0)
+_TOTAL_CHAT_SECONDS = 45.0
 
 
 class OllamaChatError(Exception):
     """A safe error message that excludes request headers and response bodies."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status_code: int | None = None, timed_out: bool = False
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.timed_out = timed_out
 
 
 class ToolCall(BaseModel):
@@ -59,7 +65,7 @@ class _TagsResponse(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ChatResult:
-    text: str
+    text: str = field(repr=False)
     tool_calls: tuple[ToolCall, ...]
     input_tokens: int | None
     output_tokens: int | None
@@ -97,19 +103,17 @@ class OllamaChat:
 
         self._url = url
         self._model = self._model_name(settings.llm_model)
-        self._http = httpx.Client(
-            headers=headers,
-            transport=transport,
-            timeout=60,
-            trust_env=False,
-            follow_redirects=False,
-        )
+        self._headers = headers
+        self._transport = transport
+        self._http: httpx.Client | None = None
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        self._http.close()
+        if self._http is not None:
+            self._http.close()
+            self._http = None
 
     @property
     def model(self) -> str:
@@ -125,6 +129,10 @@ class OllamaChat:
     def _request(
         self, method: str, url: httpx.URL, *, payload: JsonObject | None = None
     ) -> httpx.Response:
+        if self._http is None:
+            self._http = httpx.Client(
+                headers=self._headers, transport=self._transport, timeout=60, trust_env=False
+            )
         try:
             response = self._http.request(method, url, json=payload)
             response.raise_for_status()
@@ -144,6 +152,52 @@ class OllamaChat:
         tools: list[JsonObject] | None = None,
         options: JsonObject | None = None,
     ) -> ChatResult:
+        payload = self._payload(messages, model=model, think=think, tools=tools, options=options)
+        started = perf_counter()
+        response = self._request("POST", self._url, payload=payload)
+        return self._parse(response, perf_counter() - started)
+
+    async def chat_async(
+        self,
+        messages: list[JsonObject],
+        *,
+        model: str,
+        options: JsonObject,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> ChatResult:
+        payload = self._payload(messages, model=model, think=False, tools=None, options=options)
+        started = perf_counter()
+        try:
+            async with (
+                timeout(_TOTAL_CHAT_SECONDS),
+                httpx.AsyncClient(
+                    headers=self._headers,
+                    transport=transport,
+                    timeout=_CHAT_TIMEOUT,
+                    trust_env=False,
+                    follow_redirects=False,
+                ) as client,
+            ):
+                response = await client.post(self._url, json=payload)
+                response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            status = error.response.status_code
+            raise OllamaChatError(f"Ollama returned HTTP {status}.", status_code=status) from None
+        except TimeoutError, httpx.TimeoutException:
+            raise OllamaChatError("Ollama chat timed out.", timed_out=True) from None
+        except httpx.RequestError, httpx.InvalidURL:
+            raise OllamaChatError("Ollama request failed.") from None
+        return self._parse(response, perf_counter() - started)
+
+    def _payload(
+        self,
+        messages: list[JsonObject],
+        *,
+        model: str | None,
+        think: Think,
+        tools: list[JsonObject] | None,
+        options: JsonObject | None,
+    ) -> JsonObject:
         payload: JsonObject = {
             "model": self._model_name(model) if model is not None else self.model,
             "messages": messages,
@@ -154,10 +208,10 @@ class OllamaChat:
             payload["tools"] = tools
         if options is not None:
             payload["options"] = options
+        return payload
 
-        started = perf_counter()
-        response = self._request("POST", self._url, payload=payload)
-        elapsed = perf_counter() - started
+    @staticmethod
+    def _parse(response: httpx.Response, elapsed: float) -> ChatResult:
         try:
             parsed = _ChatResponse.model_validate_json(response.content)
         except ValidationError:

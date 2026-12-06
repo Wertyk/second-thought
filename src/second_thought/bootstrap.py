@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Literal
 
 from second_thought.application import dto
+from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder
+from second_thought.application.ports.storage import Clock, HybridSearchIndex, JudgmentLog, KeyVault
 from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.testing import FakeEngine
 from second_thought.application.testing_fixtures import DEMO_NOW
@@ -16,22 +18,30 @@ from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
+from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.crypto.master_key import load_master_key
+from second_thought.infrastructure.embeddings.cache import EmbeddingCache
+from second_thought.infrastructure.embeddings.embedder import OllamaEmbedder
 from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddingProbe
+from second_thought.infrastructure.llm.chat_model import ModelBoundary
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
+from second_thought.infrastructure.llm.replay import ReplayFixtures
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
 from second_thought.infrastructure.sor.simulator import SQLiteRecordSimulator
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
+from second_thought.infrastructure.sqlite.budget import SQLiteBudget
 from second_thought.infrastructure.sqlite.capabilities import check_sqlite
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
+from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
 
-__all__ = ["EngineMode", "build_runtime", "check_sqlite"]
+__all__ = ["EngineMode", "ModelAdapters", "build_model_adapters", "build_runtime", "check_sqlite"]
 
 type EngineMode = Literal["fake", "real", "unconfigured"]
 
@@ -64,6 +74,52 @@ class Runtime:
             llm_mode=self.llm_mode,
             embedder="fake" if self.engine_mode == "fake" else "unconfigured",
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ModelAdapters:
+    chat: ChatModel
+    embedder: Embedder
+    search: HybridSearchIndex
+    judgments: JudgmentLog
+    budget: BudgetGuard
+
+
+def build_model_adapters(
+    settings: Settings, database: SQLiteDatabase, registry: Registry, vault: KeyVault, clock: Clock
+) -> ModelAdapters:
+    """Compose the S4 adapters for a session, sharing the runtime-wide spending ledger."""
+    fixtures = Path("data/fixtures")
+    budget = SQLiteBudget(
+        SQLiteDatabase(settings.data_dir / "global.db"),
+        daily_usd=settings.llm_daily_budget_usd,
+        session_calls=settings.llm_session_calls,
+    )
+    judgments = SQLiteJudgments(database, vault)
+    chat = ModelBoundary(
+        settings,
+        registry,
+        ReplayFixtures(fixtures / "replay"),
+        clock=clock,
+        vault=vault,
+        budget=budget,
+        judgments=judgments,
+    )
+    embedder = OllamaEmbedder(
+        settings.ollama_host,
+        settings.embed_model,
+        expected_dim=settings.embed_dim,
+        cache=EmbeddingCache(fixtures / "embed_cache"),
+        cache_model_id=settings.embed_cache_model_id,
+        cache_only=settings.llm_mode == "replay",
+    )
+    return ModelAdapters(
+        chat,
+        embedder,
+        SQLiteHybridSearch(database, registry, vault, embedder, clock),
+        judgments,
+        budget,
+    )
 
 
 def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:

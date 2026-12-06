@@ -7,6 +7,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, FiniteFloat, ValidationError
 
+from second_thought.infrastructure.embeddings.local_url import embedding_url
+
 
 class _EmbedResponse(BaseModel):
     embeddings: tuple[list[FiniteFloat]]
@@ -27,22 +29,7 @@ class OllamaEmbeddingProbe:
         expected_dimension: int = 768,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        try:
-            url = httpx.URL(host)
-        except httpx.InvalidURL:
-            raise ValueError("the Ollama embedding probe requires a loopback HTTP URL") from None
-        if (
-            url.scheme != "http"
-            or url.host not in {"localhost", "127.0.0.1", "::1"}
-            or url.userinfo
-            or url.raw_path not in {b"", b"/"}
-            or url.fragment
-        ):
-            raise ValueError("the Ollama embedding probe requires a loopback HTTP URL")
-        # Use a literal address so a localhost URL never goes through DNS.
-        self._url = url.copy_with(
-            host="127.0.0.1" if url.host == "localhost" else url.host, path="/api/embed"
-        )
+        self._url = embedding_url(host, model).copy_with(path="/api/embed")
         self._model = model
         self._expected_dimension = expected_dimension
         self._transport = transport

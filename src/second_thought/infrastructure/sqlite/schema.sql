@@ -322,28 +322,6 @@ CREATE TABLE IF NOT EXISTS receipts (
     prev_hash TEXT
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS llm_judgments (
-    input_hash TEXT PRIMARY KEY NOT NULL,
-    model TEXT NOT NULL,
-    prompt_id TEXT NOT NULL,
-    output_ct BLOB,
-    dek_id TEXT,
-    valid INTEGER NOT NULL,
-    repaired INTEGER NOT NULL,
-    fallback INTEGER NOT NULL,
-    mode TEXT NOT NULL,
-    latency INTEGER NOT NULL,
-    input_tokens INTEGER NOT NULL,
-    output_tokens INTEGER NOT NULL,
-    cost REAL NOT NULL
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS judgment_inputs (
-    input_hash TEXT NOT NULL REFERENCES llm_judgments(input_hash) ON DELETE CASCADE,
-    event_id TEXT NOT NULL REFERENCES events(event_id),
-    PRIMARY KEY (input_hash, event_id)
-) STRICT;
-
 CREATE TABLE IF NOT EXISTS embeddings (
     item_kind TEXT NOT NULL,
     item_id TEXT NOT NULL,
@@ -359,8 +337,7 @@ CREATE TABLE IF NOT EXISTS meta (
 ) STRICT;
 INSERT INTO meta(key, value) VALUES ('schema_version', '1') ON CONFLICT(key) DO NOTHING;
 
-COMMIT;
-
+-- S3 cascade, actions and system-of-record state
 CREATE TABLE IF NOT EXISTS action_revisions (
     revision_id INTEGER PRIMARY KEY,
     action_id TEXT NOT NULL REFERENCES actions(action_id),
@@ -392,3 +369,56 @@ CREATE TABLE IF NOT EXISTS sor_snapshots (
     body_ct BLOB NOT NULL,
     dek_id TEXT NOT NULL
 ) STRICT;
+
+-- S4 model boundary
+CREATE TABLE IF NOT EXISTS llm_judgments (
+    judgment_id TEXT PRIMARY KEY NOT NULL,
+    input_hash TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_id TEXT NOT NULL,
+    output_ct BLOB,
+    dek_id TEXT,
+    valid INTEGER NOT NULL,
+    repaired INTEGER NOT NULL,
+    fallback INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    latency INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    recorded_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS judgments_hash ON llm_judgments(input_hash);
+CREATE INDEX IF NOT EXISTS judgments_subject ON llm_judgments(subject_id, recorded_at);
+
+CREATE TABLE IF NOT EXISTS judgment_inputs (
+    judgment_id TEXT NOT NULL REFERENCES llm_judgments(judgment_id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL REFERENCES events(event_id),
+    PRIMARY KEY (judgment_id, event_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS judgment_inputs_event ON judgment_inputs(event_id);
+
+CREATE TABLE IF NOT EXISTS budget_ledger (
+    reservation_id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL,
+    utc_day TEXT NOT NULL,
+    reserved_usd TEXT NOT NULL,
+    actual_usd TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS budget_day ON budget_ledger(utc_day);
+CREATE INDEX IF NOT EXISTS budget_session ON budget_ledger(session_id);
+
+CREATE TABLE IF NOT EXISTS search_claims (
+    search_id INTEGER PRIMARY KEY,
+    claim_id TEXT NOT NULL UNIQUE REFERENCES claims(claim_id),
+    model_id TEXT NOT NULL
+) STRICT;
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_claims USING fts5(
+    body, content='', contentless_delete=1
+);
+INSERT INTO fts_claims(fts_claims, rank) VALUES ('secure-delete', 1);
+-- vec_claims is a disposable vec0 index built at the active model's dimension.
+-- End S4 model boundary
+
+COMMIT;

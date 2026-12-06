@@ -42,7 +42,11 @@ API types are generated from the backend OpenAPI schema; never hand-edit `fronte
   No structured outputs in the cloud: prompt for JSON, validate with
   Pydantic, one repair retry, then a per-prompt fallback. Modes: `live`, `replay` (committed fixtures), `offline`.
   The LLM only proposes structure and words; every confidence number and decision comes from deterministic code.
+  `REPLAY_MISS` selects `offline`, `live` or `error`. `LLM_DAILY_BUDGET_USD` defaults to 0 and
+  `LLM_SESSION_CALLS` to 40. The budget counts outbound attempts, including retries and repairs.
 - Embeddings: **local** Ollama (`/api/embed`, model `nomic-embed-text:v1.5`) or the hashing fallback. Never cloud embeddings.
+  Replay uses the versioned embedding cache and falls back to `hash:v1:384` on a miss.
+  `EMBED_CACHE_MODEL_ID` pins a replay cache to a different local model digest.
 - Time: always from the injected clock (`DEMO_NOW=2026-12-06T09:00:00+03:00` in demo mode); never `datetime.now()` in domain code.
 
 ## Tooling (latest versions)

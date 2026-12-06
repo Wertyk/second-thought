@@ -34,7 +34,27 @@ class SQLiteDatabase:
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as connection:
-            connection.executescript(Path(__file__).with_name("schema.sql").read_text())
+            schema = Path(__file__).with_name("schema.sql").read_text()
+            pragmas, _, body = schema.partition("BEGIN IMMEDIATE;")
+            connection.executescript(pragmas)
+            connection.execute("BEGIN IMMEDIATE")
+            legacy = (
+                connection.execute(
+                    "SELECT 1 FROM pragma_table_info('llm_judgments') WHERE name = 'judgment_id'"
+                ).fetchone()
+                is None
+                and connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name = 'llm_judgments'"
+                ).fetchone()
+                is not None
+            )
+            if legacy:
+                connection.execute("ALTER TABLE judgment_inputs RENAME TO legacy_judgment_inputs")
+                connection.execute("ALTER TABLE llm_judgments RENAME TO legacy_llm_judgments")
+            connection.executescript(body.strip().removesuffix("COMMIT;"))
+            if legacy:
+                _migrate_judgments(connection)
+            connection.execute("COMMIT")
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection]:
@@ -61,3 +81,22 @@ class SQLiteDatabase:
             finally:
                 # Closing an unfinished transaction rolls it back.
                 self._active.reset(token)
+
+
+def _migrate_judgments(connection: sqlite3.Connection) -> None:
+    # Old rows used their hash as the seal's row ID. Keep that ID and ciphertext.
+    connection.execute("""
+        INSERT INTO llm_judgments
+        SELECT j.input_hash, j.input_hash, coalesce(d.subject_id, (
+            SELECT min(e.subject_id) FROM legacy_judgment_inputs i
+            JOIN events e ON i.event_id = e.event_id WHERE i.input_hash = j.input_hash
+        ), ''), j.model, j.prompt_id, j.output_ct, j.dek_id, j.valid, j.repaired,
+            j.fallback, j.mode, j.latency, j.input_tokens, j.output_tokens, j.cost, coalesce((
+                SELECT max(e.recorded_at) FROM legacy_judgment_inputs i
+                JOIN events e ON i.event_id = e.event_id WHERE i.input_hash = j.input_hash
+            ), 0)
+        FROM legacy_llm_judgments j LEFT JOIN deks d ON j.dek_id = d.dek_id
+    """)
+    connection.execute("INSERT INTO judgment_inputs SELECT * FROM legacy_judgment_inputs")
+    connection.execute("DROP TABLE legacy_judgment_inputs")
+    connection.execute("DROP TABLE legacy_llm_judgments")

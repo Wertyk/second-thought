@@ -20,7 +20,7 @@ def check_sqlite() -> SQLiteCapabilities:
     version = sqlite3.sqlite_version
     try:
         with closing(sqlite3.connect(":memory:")) as connection:
-            sqlite_vec_loaded = _check_sqlite_vec(connection)
+            sqlite_vec_loaded = load_sqlite_vec(connection)
             if sqlite3.sqlite_version_info < MINIMUM_SQLITE:
                 return SQLiteCapabilities(
                     version, "SQLite 3.47 or newer is required", sqlite_vec_loaded
@@ -48,7 +48,7 @@ def _check_fts5(connection: sqlite3.Connection) -> None:
         raise sqlite3.OperationalError("deleted row is still searchable")
 
 
-def _check_sqlite_vec(connection: sqlite3.Connection) -> bool:
+def load_sqlite_vec(connection: sqlite3.Connection) -> bool:
     try:
         connection.enable_load_extension(True)
         try:

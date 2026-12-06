@@ -1,0 +1,398 @@
+"""Live, replay and offline chat behind the application model port."""
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from threading import BoundedSemaphore
+from time import perf_counter
+from typing import cast, override
+from uuid import uuid4
+
+import httpx
+
+from second_thought.application import dto
+from second_thought.application.ports.models import (
+    BudgetGuard,
+    ChatContext,
+    ChatModel,
+    ChatModelRequest,
+    ChatModelResult,
+    ReplayMiss,
+)
+from second_thought.application.ports.storage import Clock, JudgmentLog, JudgmentRecord, KeyVault
+from second_thought.domain.model.registry import Registry
+from second_thought.infrastructure.config import Settings
+from second_thought.infrastructure.llm.jsonio import ModelOutputError, parse_output
+from second_thought.infrastructure.llm.ollama_chat import (
+    ChatResult,
+    JsonObject,
+    OllamaChat,
+    OllamaChatError,
+)
+from second_thought.infrastructure.llm.postchecks import Postchecks
+from second_thought.infrastructure.llm.prompts import PROMPTS, Prompt, models
+from second_thought.infrastructure.llm.proposals import PromptInput, Proposals
+from second_thought.infrastructure.llm.replay import (
+    ReplayFixtures,
+    canonical_json,
+    replay_key,
+)
+
+_SLOTS = BoundedSemaphore(3)
+_QUEUE_TIMEOUT = 20
+_LOG = logging.getLogger(__name__)
+_MILLION = 1_000_000
+
+
+@asynccontextmanager
+async def _live_slot() -> AsyncGenerator[bool]:
+    # The limiter is shared even if callers run separate event loops in different threads.
+    try:
+        async with asyncio.timeout(_QUEUE_TIMEOUT):
+            while not _SLOTS.acquire(blocking=False):
+                await asyncio.sleep(0.02)
+    except TimeoutError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _SLOTS.release()
+
+
+@dataclass(frozen=True)
+class _Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+    cost: Decimal = Decimal(0)
+
+    def __add__(self, other: _Usage) -> _Usage:
+        return _Usage(
+            self.input_tokens + other.input_tokens,
+            self.output_tokens + other.output_tokens,
+            self.latency_ms + other.latency_ms,
+            self.cost + other.cost,
+        )
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    usage: _Usage = _Usage()
+    output: models.Output | None = None
+    validation_error: str | None = None
+    retryable: bool = False
+    budget_exhausted: bool = False
+
+
+@dataclass(frozen=True)
+class _Call:
+    prompt: Prompt
+    model: str
+    context: ChatContext
+    data: PromptInput
+    input_json: str
+    digest: str
+    cap: int
+
+
+class ModelBoundary(ChatModel):
+    def __init__(  # noqa: PLR0913
+        self,
+        settings: Settings,
+        registry: Registry,
+        fixtures: ReplayFixtures,
+        *,
+        clock: Clock,
+        vault: KeyVault,
+        budget: BudgetGuard,
+        judgments: JudgmentLog,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._settings = settings
+        self._fixtures = fixtures
+        self._clock = clock
+        self._budget = budget
+        self._judgments = judgments
+        self._transport = transport
+        self._proposals = Proposals(registry, Postchecks(registry, vault))
+
+    @override
+    async def complete(self, request: ChatModelRequest, *, context: ChatContext) -> ChatModelResult:
+        prompt = PROMPTS[request.prompt]
+        data = cast("PromptInput", prompt.input_model.model_validate(request.input))
+        inputs = data.model_dump(mode="json")
+        configured = (
+            self._settings.llm_model_judge
+            if isinstance(data, (models.JudgeInput, models.LeakJudgeInput))
+            else None
+        )
+        model = (
+            (request.model or configured or self._settings.llm_model)
+            .removesuffix(":cloud")
+            .removesuffix("-cloud")
+        )
+        call = _Call(
+            prompt,
+            model,
+            context,
+            data,
+            canonical_json(inputs),
+            replay_key(model, prompt.id, inputs),
+            min(prompt.max_tokens, request.max_output_tokens or prompt.max_tokens),
+        )
+        match self._settings.llm_mode:
+            case "replay":
+                if entry := self._fixtures.get(call.digest):
+                    attempt = self._validate(call, entry.response, _Usage())
+                    self._audit(
+                        call,
+                        "replay",
+                        attempt.usage,
+                        entry.response,
+                        valid=attempt.output is not None,
+                        fallback=attempt.output is None,
+                    )
+                    if attempt.output is not None:
+                        return _result(call, attempt.output, "replay", attempt.usage)
+                    return self._offline(call, fallback=True)
+                match self._settings.replay_miss:
+                    case "error":
+                        raise ReplayMiss(call.digest)
+                    case "live":
+                        return await self._live(call)
+                    case "offline":
+                        return self._offline(call, fallback=True)
+            case "live":
+                return await self._live(call)
+            case "offline":
+                return self._offline(call, fallback=False)
+
+    async def _live(self, call: _Call) -> ChatModelResult:
+        try:
+            client = OllamaChat(self._settings)
+        except OllamaChatError:
+            return self._offline(call, fallback=True)
+        messages: list[JsonObject] = [
+            {"role": "system", "content": call.prompt.instructions},
+            {"role": "user", "content": call.input_json},
+        ]
+        usage = _Usage()
+        repaired = retried = False
+        while True:
+            attempt = await self._dispatch(client, call, messages, repaired=repaired)
+            usage += attempt.usage
+            if attempt.output is not None:
+                return _result(call, attempt.output, "live", usage, repaired=repaired)
+            if attempt.retryable and not retried:
+                retried = True
+                continue
+            if attempt.validation_error is not None and not repaired:
+                messages[0] = {
+                    "role": "system",
+                    "content": (
+                        f"{call.prompt.instructions}\n"
+                        f"Validation failed: {attempt.validation_error}. "
+                        "Return ONLY corrected JSON."
+                    ),
+                }
+                repaired = True
+                continue
+            return self._offline(
+                call, fallback=True, usage=usage, budget_exhausted=attempt.budget_exhausted
+            )
+
+    async def _dispatch(
+        self, client: OllamaChat, call: _Call, messages: list[JsonObject], *, repaired: bool
+    ) -> _Attempt:
+        async with _live_slot() as acquired:
+            if not acquired:
+                return _Attempt()
+            # UTF-8 bytes conservatively bound ordinary input tokens; allow chat framing.
+            input_limit = len(json.dumps(messages, ensure_ascii=False).encode()) + 64
+            maximum = self._cost(input_limit, call.cap)
+            reservation = self._budget.reserve(
+                call.context.session_id, maximum, now=self._clock.now()
+            )
+            if reservation is None:
+                return _Attempt(budget_exhausted=True)
+            return await self._paid_call(
+                client,
+                call,
+                messages,
+                reservation,
+                repaired=repaired,
+                input_limit=input_limit,
+                maximum=maximum,
+            )
+
+    async def _paid_call(  # noqa: PLR0913
+        self,
+        client: OllamaChat,
+        call: _Call,
+        messages: list[JsonObject],
+        reservation: str,
+        *,
+        repaired: bool,
+        input_limit: int,
+        maximum: Decimal,
+    ) -> _Attempt:
+        started = perf_counter()
+        response: ChatResult | None = None
+        attempt = _Attempt(usage=_Usage(cost=maximum))
+        try:
+            response = await client.chat_async(
+                messages,
+                model=call.model,
+                options={"temperature": 0, "num_predict": call.cap},
+                transport=self._transport,
+            )
+            tokens_in = response.input_tokens if response.input_tokens is not None else input_limit
+            tokens_out = response.output_tokens if response.output_tokens is not None else call.cap
+            usage = _Usage(
+                tokens_in,
+                tokens_out,
+                round(response.latency_seconds * 1000),
+                self._cost(tokens_in, tokens_out),
+            )
+            attempt = _Attempt(usage=usage)
+            attempt = self._validate(call, response.text, usage)
+            return attempt
+        except OllamaChatError as error:
+            status = error.status_code or 0
+            latency = round((perf_counter() - started) * 1000)
+            retryable = error.timed_out or status == 429 or 500 <= status <= 599  # noqa: PLR2004
+            # An ambiguous failure may already have incurred spend without token counts.
+            usage = _Usage(latency_ms=latency, cost=maximum if status == 0 else Decimal(0))
+            attempt = _Attempt(usage=usage, retryable=retryable)
+            return attempt
+        finally:
+            self._budget.settle(reservation, attempt.usage.cost)
+            self._audit(
+                call,
+                "live",
+                attempt.usage,
+                response.text if response is not None else None,
+                valid=attempt.output is not None,
+                repaired=repaired,
+                fallback=attempt.output is None,
+            )
+
+    def _cost(self, input_tokens: int, output_tokens: int) -> Decimal:
+        return (
+            input_tokens * self._settings.llm_input_usd_per_million_tokens
+            + output_tokens * self._settings.llm_output_usd_per_million_tokens
+        ) / _MILLION
+
+    def _validate(self, call: _Call, text: str, usage: _Usage) -> _Attempt:
+        try:
+            output = parse_output(text, call.prompt.output_model)
+        except ModelOutputError as error:
+            return _Attempt(usage=usage, validation_error=str(error))
+        return _Attempt(usage=usage, output=self._proposals.check(output, call.data, call.context))
+
+    def _offline(
+        self,
+        call: _Call,
+        *,
+        fallback: bool,
+        usage: _Usage = _Usage(),
+        budget_exhausted: bool = False,
+    ) -> ChatModelResult:
+        proposal = self._proposals.offline(call.data, call.context)
+        output = self._proposals.check(proposal, call.data, call.context) or proposal
+        self._audit(
+            call,
+            "offline",
+            _Usage(),
+            output.model_dump_json(by_alias=True),
+            valid=not fallback,
+            fallback=fallback,
+        )
+        return _result(
+            call, output, "offline", usage, fallback=fallback, budget_exhausted=budget_exhausted
+        )
+
+    def _audit(  # noqa: PLR0913
+        self,
+        call: _Call,
+        mode: dto.LlmMode,
+        usage: _Usage,
+        text: str | None,
+        *,
+        valid: bool,
+        repaired: bool = False,
+        fallback: bool = False,
+    ) -> None:
+        self._judgments.record(
+            JudgmentRecord(
+                dto.Judgment(
+                    id=uuid4().hex,
+                    subject=call.context.subject,
+                    recorded_at=self._clock.now(),
+                    prompt=call.prompt.id,
+                    hash=call.digest,
+                    mode=mode,
+                    fallback=fallback,
+                    latency_ms=usage.latency_ms,
+                    cost_usd=float(usage.cost),
+                    valid=valid,
+                    repaired=repaired,
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                ),
+                call.model,
+                text.encode() if text is not None else None,
+                call.context.event_ids,
+            )
+        )
+        _LOG.info(
+            "%s",
+            json.dumps(
+                {
+                    "prompt": call.prompt.id,
+                    "input_hash": call.digest,
+                    "mode": mode,
+                    "latency_ms": usage.latency_ms,
+                    "input_tokens": usage.input_tokens,
+                    "output_tokens": usage.output_tokens,
+                    "cost_usd": float(usage.cost),
+                    "valid": valid,
+                    "repaired": repaired,
+                    "fallback": fallback,
+                },
+                sort_keys=True,
+            ),
+        )
+
+
+def _result(  # noqa: PLR0913
+    call: _Call,
+    output: models.Output,
+    mode: dto.LlmMode,
+    usage: _Usage,
+    *,
+    fallback: bool = False,
+    repaired: bool = False,
+    budget_exhausted: bool = False,
+) -> ChatModelResult:
+    return ChatModelResult(
+        output=output.model_dump(mode="json", by_alias=True),
+        trace=dto.LlmCall(
+            prompt=call.prompt.id,
+            hash=call.digest,
+            mode=mode,
+            fallback=fallback,
+            latency_ms=usage.latency_ms,
+            cost_usd=float(usage.cost),
+        ),
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        valid=not fallback,
+        repaired=repaired,
+        budget_exhausted=budget_exhausted,
+    )

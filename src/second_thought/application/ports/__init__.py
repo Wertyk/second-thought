@@ -1,10 +1,11 @@
 """Application-owned contracts for external dependencies."""
 
-from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder
+from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder, ReplayMiss
 from second_thought.application.ports.storage import (
     BeliefStore,
     Clock,
     EventStore,
+    HybridSearchIndex,
     JudgmentLog,
     KeyVault,
     SearchIndex,
@@ -21,8 +22,10 @@ __all__ = [
     "Clock",
     "Embedder",
     "EventStore",
+    "HybridSearchIndex",
     "JudgmentLog",
     "KeyVault",
+    "ReplayMiss",
     "SearchIndex",
     "SessionStore",
     "Signer",
