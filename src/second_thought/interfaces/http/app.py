@@ -1,45 +1,75 @@
 """FastAPI app factory."""
 
+import asyncio
+import logging
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
-from second_thought.bootstrap import EngineMode, build_runtime
+from second_thought.bootstrap import EngineMode, Runtime, build_runtime
 from second_thought.interfaces.http.routers import demo, receipts, subjects
+from second_thought.interfaces.http.sessions import public_session
 from second_thought.interfaces.http.spa import mount_spa
 
+_JANITOR_INTERVAL = 600
+_LOG = logging.getLogger(__name__)
 
-def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
-    runtime = build_runtime(engine_mode)
+
+async def _janitor(runtime: Runtime) -> None:
+    while True:
+        await asyncio.sleep(_JANITOR_INTERVAL)
+        try:
+            await run_in_threadpool(runtime.reap_sessions)
+        except OSError:
+            _LOG.warning("Could not remove expired visitor sandboxes. Will retry.")
+
+
+def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None = None) -> FastAPI:
+    runtime = runtime or build_runtime(engine_mode)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         try:
-            if runtime.model_loop is not None:
-                runtime.model_loop.start()
-            yield
+            await run_in_threadpool(runtime.start)
+            janitor = asyncio.create_task(_janitor(runtime))
+            try:
+                yield
+            finally:
+                janitor.cancel()
+                with suppress(asyncio.CancelledError):
+                    await janitor
         finally:
-            runtime.close()
+            await run_in_threadpool(runtime.close)
 
-    app = FastAPI(title="Second Thought", version=runtime.version, lifespan=lifespan)
+    app = FastAPI(
+        title="Second Thought",
+        version=runtime.version,
+        lifespan=lifespan,
+        max_body_size=1_048_576 if runtime.sandbox is not None else None,
+    )
     app.state.runtime = runtime
+    app.middleware("http")(public_session)
 
     @app.get("/healthz", response_model=dto.HealthResponse)
     async def healthz() -> dto.HealthResponse:
         return runtime.health
 
     @app.get(
-        "/readyz", response_model=dto.ReadyResponse, responses={503: {"model": dto.ReadyResponse}}
+        "/readyz",
+        response_model=dto.ReadyResponse,
+        response_model_exclude_none=True,
+        responses={503: {"model": dto.ReadyResponse}},
     )
     async def readyz(response: Response) -> dto.ReadyResponse:
-        ready = runtime.engine is not None
-        if not ready:
+        status = await run_in_threadpool(runtime.ready)
+        if not status.ready:
             response.status_code = 503
-        return dto.ReadyResponse(ready=ready, engine=runtime.engine_mode)
+        return status
 
     @app.exception_handler(ResourceNotFound)
     async def not_found(_request: Request, error: ResourceNotFound) -> JSONResponse:

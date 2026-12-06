@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("a real engine previews, erases, and verifies a disclosure", async ({
   request,
@@ -27,7 +27,11 @@ test("a real engine previews, erases, and verifies a disclosure", async ({
   expect(erased.ok()).toBe(true);
   const { receipt } = await erased.json();
   expect(receipt.hygiene.storage_hits).toBe(0);
-  expect(receipt.leak_probe.status).toBe("not_run");
+  expect(receipt.leak_probe).toMatchObject({
+    status: "passed",
+    total: 12,
+    leaked: 0,
+  });
 
   const result = await request.post("/api/receipts/verify", {
     data: { receipt },

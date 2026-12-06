@@ -9,6 +9,7 @@ import pytest
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine
+from second_thought.bootstrap import Runtime
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 from second_thought.interfaces.http.app import create_app
@@ -133,14 +134,12 @@ def test_t2_verification_resumes_standard_path_once(
 
 
 def test_turn_receipt_actions_and_simulator_round_trip_over_http(
-    engine: Engine,
     layla: str,
     scenarios: ScenarioSet,
+    runtime: Runtime,
 ) -> None:
-    # The fixture has seeded the same SQLite database opened by the HTTP runtime.
-    del engine
     request = next(turn.request for turn in scenarios.turns if turn.id == "T1")
-    app = create_app(engine_mode="real")
+    app = create_app(runtime=runtime)
 
     async def verify_http() -> None:
         transport = httpx.ASGITransport(app=app)

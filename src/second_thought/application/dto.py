@@ -80,6 +80,11 @@ class HealthResponse(_RuntimeStatus):
 class ReadyResponse(Contract):
     ready: bool
     engine: Literal["fake", "real", "unconfigured"]
+    ollama: str | None = None
+    embedder: str | None = None
+    llm_mode: HealthLlmMode | None = None
+    daily_budget_remaining_usd: float | None = None
+    active_sessions: int | None = None
 
 
 class ErrorResponse(Contract):
@@ -114,6 +119,7 @@ class MetaResponse(_RuntimeStatus):
     customers: list[Customer]
     daily_budget_remaining_usd: float
     suggestions: list[ChatSuggestion] = Field(default_factory=list)
+    live_model_paused: bool = False
 
 
 class ClockRequest(Contract):

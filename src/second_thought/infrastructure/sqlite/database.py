@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Generator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,12 +28,14 @@ def from_millis(when: int) -> datetime:
 
 
 class SQLiteDatabase:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, initialize: bool = True) -> None:
         self.path = path
         self.lock = RLock()
         self._active: ContextVar[sqlite3.Connection | None] = ContextVar(
             "ledger_connection", default=None
         )
+        if not initialize:
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as connection:
             schema = Path(__file__).with_name("schema.sql").read_text()
@@ -89,18 +91,20 @@ class SQLiteDatabase:
                 self._active.reset(token)
 
     @contextmanager
-    def transaction(self) -> Generator[None]:
+    def transaction(self, *, connection: sqlite3.Connection | None = None) -> Generator[None]:
         if self._active.get() is not None:
             yield
             return
-        with self.lock, self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            token = self._active.set(connection)
+        context = self.connection() if connection is None else nullcontext(connection)
+        with self.lock, context as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            token = self._active.set(conn)
             try:
                 yield
-                connection.execute("COMMIT")
+                conn.execute("COMMIT")
             finally:
-                # Closing an unfinished transaction rolls it back.
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 self._active.reset(token)
 
 

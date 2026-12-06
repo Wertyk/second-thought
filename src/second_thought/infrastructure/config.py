@@ -42,8 +42,14 @@ class Settings(BaseSettings):
     )
     llm_session_calls: NonNegativeInt = 40
     session_llm_budget_usd: Decimal = Decimal("0")
-    max_sessions: int = 10
-    session_ttl_minutes: int = 30
+    session_cap: PositiveInt = 150
+    session_ttl_minutes: PositiveInt = 120
+    rate_window_seconds: PositiveInt = 600
+    chat_rate_per_session: PositiveInt = 20
+    chat_rate_per_ip: PositiveInt = 20
+    write_rate_per_session: PositiveInt = 60
+    write_rate_per_ip: PositiveInt = 60
+    max_message_chars: PositiveInt = 1000
 
     @model_validator(mode="after")
     def resolve_replay_policy(self) -> Self:

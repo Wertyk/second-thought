@@ -63,7 +63,7 @@ def embed_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (httpx.ReadTimeout("Ollama probe timed out"), "ollama:unavailable", None, None),
     ],
 )
-def test_healthz_caches_one_background_startup_probe(
+def test_readyz_starts_one_background_probe_and_healthz_only_reads_it(
     monkeypatch: pytest.MonkeyPatch,
     upstream: httpx.Response | httpx.ReadTimeout,
     status: str,
@@ -98,6 +98,10 @@ def test_healthz_caches_one_background_startup_probe(
                 assert pending.status_code == 200
                 assert pending.json()["embedder"] == "ollama:pending"
                 assert "embedder_dimension" not in pending.json()
+                assert not requests
+                ready = await client.get("/readyz")
+                assert ready.status_code == 200
+                assert ready.json()["ollama"] == "pending"
             finally:
                 release_probe.set()
 
@@ -114,6 +118,9 @@ def test_healthz_caches_one_background_startup_probe(
             else:
                 assert response.json()["embedder_dimension"] == dimension
             assert (await client.get("/healthz")).json() == response.json()
+            ready = await client.get("/readyz")
+            assert ready.json()["ollama"] == status.removeprefix("ollama:")
+            assert ready.json()["embedder"] == status
 
     asyncio.run(verify_health())
 

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine
+from second_thought.bootstrap import Runtime
 from second_thought.interfaces.http.app import create_app
 
 _ORDER = "Hi, send my usual order please."
@@ -13,9 +13,8 @@ _HEALTH_RECOMMENDATION = "What health information would you use to recommend a g
 
 
 @pytest.fixture
-def replay_client(engine: Engine) -> Iterator[TestClient]:
-    # The acceptance engine fixture seeds the same database used by the HTTP runtime.
-    del engine
+def replay_client(runtime: Runtime) -> Iterator[TestClient]:
+    del runtime  # Select strict replay settings from the acceptance fixture.
     with TestClient(create_app(engine_mode="real")) as client:
         yield client
 

@@ -350,19 +350,20 @@ def test_invalidation_is_bitemporal_and_logs_clock_transitions(
 
 def test_real_http_opinions_and_inspector(database_path: Path) -> None:
     assert not database_path.exists()
-    attribute = "home_city"
+    attribute = "preferred_language"
+    subject = "C-1003"
 
     async def verify() -> None:
         transport = httpx.ASGITransport(app=create_app())
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             inserted = await client.post(
                 "/api/events",
-                json=_event(
-                    "home", attribute, "Riyadh", observed=NOW - timedelta(days=2)
-                ).model_dump(mode="json"),
+                json=_event("home", attribute, "fr", observed=NOW - timedelta(days=2))
+                .model_copy(update={"subject": subject})
+                .model_dump(mode="json"),
             )
             assert inserted.status_code == 200
-            belief = await client.get(f"/api/subjects/{LAYLA}/beliefs/{attribute}")
+            belief = await client.get(f"/api/subjects/{subject}/beliefs/{attribute}")
             assert belief.status_code == 200
             (candidate,) = dto.BeliefResponse.model_validate(belief.json()).candidates
             assert (candidate.b + candidate.d + candidate.u, candidate.p) == pytest.approx(
@@ -381,7 +382,7 @@ def test_real_http_opinions_and_inspector(database_path: Path) -> None:
             assert candidate.roots[0].channel == "whatsapp"
 
             asof = await client.get(
-                f"/api/subjects/{LAYLA}/asof",
+                f"/api/subjects/{subject}/asof",
                 params={"attribute": attribute, "valid_at": (NOW - timedelta(days=1)).isoformat()},
             )
             assert asof.status_code == 200
@@ -391,11 +392,10 @@ def test_real_http_opinions_and_inspector(database_path: Path) -> None:
             assert history.current == candidate
             assert history.changed
 
-            inspector = await client.get(f"/api/subjects/{LAYLA}/inspector")
+            inspector = await client.get(f"/api/subjects/{subject}/inspector")
             assert inspector.status_code == 200
-            assert dto.InspectorResponse.model_validate(inspector.json()).groups == {
-                "location.city": [candidate],
-            }
+            groups = dto.InspectorResponse.model_validate(inspector.json()).groups
+            assert groups["identity.language"] == [candidate]
             assert (await client.get("/api/subjects/absent/beliefs/home_city")).status_code == 404
             assert (await client.get("/api/subjects/absent/inspector")).status_code == 404
 

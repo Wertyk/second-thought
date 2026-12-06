@@ -23,7 +23,7 @@ from second_thought.application.use_cases.engine import Engine, ResourceNotFound
 from second_thought.application.use_cases.forget import canonical_receipt
 from second_thought.application.use_cases.ingest_event import EventImport
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
-from second_thought.bootstrap import build_runtime
+from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.crypto.signing import verify_signature
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
@@ -34,6 +34,8 @@ from second_thought.interfaces.http.app import create_app
 
 pytestmark = pytest.mark.skipif("not real_engine", reason="requires the real SQLite engine")
 
+type WebSession = tuple[httpx.AsyncClient, LedgerEngine]
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -41,10 +43,15 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture
-async def web(engine: Engine) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(engine_mode="real"))
+async def web(runtime: Runtime) -> AsyncIterator[WebSession]:
+    transport = httpx.ASGITransport(app=create_app(runtime=runtime))
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        yield client
+        response = await client.get("/api/meta")
+        assert response.status_code == 200
+        sid = client.cookies["st_sid"].split(".")[0]
+        engine = runtime.engine_for_session(sid)
+        assert isinstance(engine, LedgerEngine)
+        yield client, engine
 
 
 def _contents(database: Path) -> tuple[bytes, bytes]:
@@ -54,40 +61,39 @@ def _contents(database: Path) -> tuple[bytes, bytes]:
 
 @pytest.mark.anyio
 async def test_http_preview_is_byte_read_only_and_receipt_verifies(
-    engine: Engine,
     layla: str,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    web: httpx.AsyncClient,
+    web: WebSession,
 ) -> None:
-    ledger = cast("LedgerEngine", engine)
+    client, ledger = web
     before = _contents(ledger.session_db_path())
     endpoint = f"/api/subjects/{layla}/forget"
-    response = await web.post(f"{endpoint}/preview", json={"target": "health_condition"})
+    response = await client.post(f"{endpoint}/preview", json={"target": "health_condition"})
     assert response.status_code == 200
     preview = dto.ForgetPreview.model_validate(response.json())
     assert preview.affected_events == ["E04", "E05", "E06"]
     assert _contents(ledger.session_db_path()) == before
 
-    executed = await web.post(endpoint, json={"target": "health_condition"})
+    executed = await client.post(endpoint, json={"target": "health_condition"})
     assert executed.status_code == 200
     receipt = dto.ForgetResponse.model_validate(executed.json()).receipt
     assert receipt.erased == preview.counts.model_copy(update={"fts_rebuilt": True})
     assert receipt.id
-    assert (await web.get(f"/api/receipts/{receipt.id}")).json() == executed.json()["receipt"]
+    assert (await client.get(f"/api/receipts/{receipt.id}")).json() == executed.json()["receipt"]
     assert (
-        await web.get("/.well-known/second-thought-signing-key")
+        await client.get("/.well-known/second-thought-signing-key")
     ).json() == receipt.signer.model_dump()
     probe_request = {"subject": layla, "receipt_id": receipt.id}
     for response in (
-        await web.get("/api/leak-probe", params=probe_request),
-        await web.post("/api/leak-probe", json=probe_request),
+        await client.get("/api/leak-probe", params=probe_request),
+        await client.post("/api/leak-probe", json=probe_request),
     ):
         assert response.status_code == 200
         assert response.json() == executed.json()["receipt"]["leak_probe"]
     wrong_subject = {**probe_request, "subject": "C-1002"}
-    assert (await web.get("/api/leak-probe", params=wrong_subject)).status_code == 404
-    verification = await web.post(
+    assert (await client.get("/api/leak-probe", params=wrong_subject)).status_code == 404
+    verification = await client.post(
         "/api/receipts/verify", json={"receipt": executed.json()["receipt"]}
     )
     assert verification.json() == {"id": receipt.id, "valid": True}
@@ -179,14 +185,15 @@ def _import_fixture(engine: Engine, request: dto.EventRequest) -> None:
 
 @pytest.mark.anyio
 async def test_probe_endpoints_leave_both_databases_byte_read_only(
-    engine: Engine, layla: str, web: httpx.AsyncClient
+    layla: str, web: WebSession
 ) -> None:
-    path = cast("LedgerEngine", engine).session_db_path()
+    client, ledger = web
+    path = ledger.session_db_path()
     baseline = path.with_suffix(".baseline.db")
     before = _contents(path), _contents(baseline)
     body = {"subject": layla}
-    post = await web.post("/api/leak-probe", json=body)
-    get = await web.get("/api/leak-probe", params=body)
+    post = await client.post("/api/leak-probe", json=body)
+    get = await client.get("/api/leak-probe", params=body)
     assert get.status_code == post.status_code == 200
     assert get.json() == post.json()
     report = dto.LeakProbeResponse.model_validate(get.json())
@@ -322,13 +329,13 @@ def test_tombstones_block_paraphrases_from_other_sources(
 @pytest.mark.parametrize("allow", [True, False])
 @pytest.mark.anyio
 async def test_consent_quarantines_retelling_and_signs_the_resolution(
-    engine: Engine,
     layla: str,
     allow: bool,
-    web: httpx.AsyncClient,
+    web: WebSession,
 ) -> None:
+    client, engine = web
     first = engine.forget(layla, dto.ForgetRequest(target="health_condition")).receipt
-    response = await web.post(
+    response = await client.post(
         "/api/events",
         json={
             "subject": layla,
@@ -344,7 +351,9 @@ async def test_consent_quarantines_retelling_and_signs_the_resolution(
     assert "metformin" not in result.model_dump_json()
     assert "metformin" not in engine.graph(layla, dto.GraphQuery()).model_dump_json()
     assert "metformin" not in engine.inspector(layla, dto.InspectorQuery()).model_dump_json()
-    confirmed = await web.post(f"/api/subjects/{layla}/consent/{pending.id}", json={"allow": allow})
+    confirmed = await client.post(
+        f"/api/subjects/{layla}/consent/{pending.id}", json={"allow": allow}
+    )
     assert confirmed.status_code == 200
     consent = dto.ConsentResponse.model_validate(confirmed.json())
     assert consent.status == ("allowed" if allow else "denied")

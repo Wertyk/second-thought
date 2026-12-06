@@ -22,7 +22,8 @@ from second_thought.application import dto
 from second_thought.application.ports.storage import ClaimCandidate
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.ingest_event import IngestEvent
-from second_thought.application.use_cases.ledger_engine import SimClock
+from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
+from second_thought.bootstrap import build_runtime
 from second_thought.domain.services.provenance import (
     ClaimOrigin,
     ClaimSlot,
@@ -359,34 +360,46 @@ def test_seed_cli_persists_scenarios_and_reuses_event_ids(runtime_path: Path) ->
         )
 
 
-def test_real_http_ingests_scenarios(runtime_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENGINE", "real")
+@pytest.mark.usefixtures("runtime_path")
+def test_real_http_copies_seed_and_does_not_allow_trusted_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    runtime = build_runtime("real")
 
-    async def ingest_scenarios() -> None:
-        transport = httpx.ASGITransport(app=create_app())
+    async def verify() -> None:
+        transport = httpx.ASGITransport(app=create_app(runtime=runtime))
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            for request in load_scenarios().events:
-                body = request.model_dump(mode="json")
-                # A caller cannot turn the public endpoint into a trusted import.
-                if request.event_id == "E01":
-                    denied = await client.post(
-                        "/api/events", json={**body, "recorded_at": body["observed_at"]}
-                    )
-                    assert denied.status_code == 422
-                    body["meta"]["recorded_at"] = body["observed_at"]
-                result = await client.post("/api/events", json=body)
-                assert result.status_code == 200
-                parsed = dto.EventResponse.model_validate(result.json())
-                assert parsed.event.id == request.event_id
-                assert parsed.event.recorded_at == NOW
-                if request.event_id == "E16":
-                    assert [
-                        (claim.root_id, claim.basis, claim.observed_at) for claim in parsed.claims
-                    ] == [("self:C-1001", "restated", OBSERVED)]
+            event = load_scenarios().events[0]
+            seed = event.model_dump(mode="json")
+            denied = await client.post(
+                "/api/events", json={**seed, "recorded_at": seed["observed_at"]}
+            )
+            assert denied.status_code == 422
+            duplicate = await client.post("/api/events", json=seed)
+            assert duplicate.status_code == 200
+            assert (
+                dto.EventResponse.model_validate(duplicate.json()).event.recorded_at
+                == load_scenarios().imports[0].recorded_at
+            )
+            sid = client.cookies["st_sid"].split(".")[0]
+            engine = runtime.engine_for_session(sid)
+            assert isinstance(engine, LedgerEngine)
+            with closing(sqlite3.connect(engine.session_db_path())) as conn:
+                _assert_scenarios(conn)
 
-    asyncio.run(ingest_scenarios())
-    with closing(sqlite3.connect(runtime_path)) as conn:
-        _assert_scenarios(conn)
+            seed["event_id"] = "visitor-note"
+            seed["meta"]["recorded_at"] = seed["observed_at"]
+            added = await client.post("/api/events", json=seed)
+            assert added.status_code == 200
+            parsed = dto.EventResponse.model_validate(added.json())
+            assert parsed.event.id == "visitor-note"
+            assert parsed.event.recorded_at == NOW
+
+    try:
+        asyncio.run(verify())
+    finally:
+        runtime.close()
 
 
 def test_crm_writeback_log_matches_slot_value_subject_and_write_time(

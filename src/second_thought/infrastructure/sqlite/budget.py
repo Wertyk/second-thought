@@ -46,12 +46,19 @@ class SQLiteBudget(BudgetGuard):
         with self._db.connection() as conn:
             return self._remaining(conn, session_id, now.astimezone(UTC).date().isoformat())
 
+    def daily_remaining(self, *, now: datetime) -> Decimal:
+        with self._db.connection() as conn:
+            return self._daily_remaining(conn, now.astimezone(UTC).date().isoformat())
+
     def _remaining(self, conn: Connection, session_id: str, day: str) -> Decimal:
         calls = conn.execute(
             "SELECT count(*) FROM budget_ledger WHERE session_id = ?", (session_id,)
         ).fetchone()[0]
         if calls >= self._session_calls:
             return Decimal(0)
+        return self._daily_remaining(conn, day)
+
+    def _daily_remaining(self, conn: Connection, day: str) -> Decimal:
         reserved = conn.execute(
             "SELECT coalesce(actual_usd, reserved_usd) FROM budget_ledger WHERE utc_day = ?",
             (day,),

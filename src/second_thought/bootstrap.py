@@ -3,21 +3,30 @@
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
+from functools import cached_property
 from hashlib import sha256
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal, cast
+from threading import Lock
+from typing import Literal, cast, override
 
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
 from pydantic import AliasChoices, Field, SecretStr
 
 from second_thought.application import dto
 from second_thought.application.ports import Signer
-from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder
+from second_thought.application.ports.models import (
+    BudgetGuard,
+    ChatContext,
+    ChatModel,
+    ChatModelRequest,
+    ChatModelResult,
+    Embedder,
+)
 from second_thought.application.ports.storage import Clock, JudgmentLog, KeyVault
 from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.testing import FakeEngine
@@ -42,7 +51,11 @@ from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
-from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault, rotate_master_key
+from second_thought.infrastructure.crypto.key_vault import (
+    SQLiteKeyVault,
+    rotate_master_key,
+    session_master_key,
+)
 from second_thought.infrastructure.crypto.master_key import load_master_key
 from second_thought.infrastructure.crypto.signing import ReceiptSigner, verify_signature
 from second_thought.infrastructure.embeddings.cache import EmbeddingCache
@@ -76,6 +89,15 @@ from second_thought.infrastructure.registry.scenarios import (
     load_scenarios,
 )
 from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
+from second_thought.infrastructure.session.budget import SessionBudget
+from second_thought.infrastructure.session.pool import (
+    RateLimits,
+    Session,
+    SessionCapacity,
+    SessionPool,
+    new_session_id,
+)
+from second_thought.infrastructure.session.template import copy_seed
 from second_thought.infrastructure.sor.simulator import SQLiteRecordSimulator
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.budget import SQLiteBudget
@@ -90,9 +112,12 @@ from second_thought.infrastructure.sqlite.retention import RetentionPolicy, load
 __all__ = [
     "EngineMode",
     "ModelAdapters",
+    "Session",
+    "SessionCapacity",
     "build_model_adapters",
     "build_runtime",
     "check_sqlite",
+    "new_session_id",
     "write_report",
 ]
 
@@ -103,7 +128,7 @@ type EngineMode = Literal["fake", "real", "unconfigured"]
 
 class _RuntimeSettings(Settings):
     engine: EngineMode = "unconfigured"
-    embed_probe: bool = False
+    embed_probe: bool = True
     st_signing_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("SIGNING_KEY", "ST_SIGNING_KEY"),
@@ -111,16 +136,40 @@ class _RuntimeSettings(Settings):
     new_master_key: SecretStr | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass
 class Runtime:
     version: str
     llm_mode: dto.HealthLlmMode
     engine_mode: EngineMode
-    engine: Engine | None
+    engine_factory: Callable[[], Engine] | None
     embed_probe: OllamaEmbeddingProbe | None
     model_loop: ModelLoop | None = None
+    sandbox: _PublicSandbox | None = None
+
+    @cached_property
+    def engine(self) -> Engine | None:
+        """The local CLI ledger or the development fake engine."""
+        return self.engine_factory() if self.engine_factory is not None else None
+
+    def engine_for_session(self, session_id: str) -> Engine:
+        if self.sandbox is not None:
+            return self.sandbox.pool.engine_for_session(session_id)
+        if self.engine is None:
+            raise ResourceNotFound("No engine configured")
+        return self.engine
+
+    def start(self) -> None:
+        if self.sandbox is not None:
+            self.sandbox.pool.start()
+
+    def reap_sessions(self) -> None:
+        if self.sandbox is not None:
+            self.sandbox.pool.reap()
+            self.sandbox.rates.reap(self.sandbox.now().timestamp())
 
     def close(self) -> None:
+        if self.sandbox is not None:
+            self.sandbox.pool.close()
         if self.model_loop is not None:
             self.model_loop.close()
 
@@ -138,6 +187,27 @@ class Runtime:
             version=self.version,
             llm_mode=self.llm_mode,
             embedder="fake" if self.engine_mode == "fake" else "unconfigured",
+        )
+
+    def ready(self) -> dto.ReadyResponse:
+        if self.sandbox is None:
+            return dto.ReadyResponse(
+                ready=self.engine_mode != "unconfigured", engine=self.engine_mode
+            )
+        self.sandbox.probe()
+        budget = self.sandbox.budget.daily_remaining(now=self.sandbox.now())
+        mode = self.llm_mode
+        if mode == "live" and (budget <= 0 or self.sandbox.settings.llm_session_calls == 0):
+            mode = "replay"
+        health = self.health
+        return dto.ReadyResponse(
+            ready=True,
+            engine=self.engine_mode,
+            ollama=self.embed_probe.health.status if self.embed_probe else "disabled",
+            embedder=health.embedder,
+            llm_mode=mode,
+            daily_budget_remaining_usd=float(budget),
+            active_sessions=self.sandbox.pool.active_count,
         )
 
 
@@ -159,6 +229,18 @@ class _ModelRuntime:
     embed_probe: OllamaEmbeddingProbe | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _SessionChat(ChatModel):
+    primary: ModelBoundary
+    recorded: ModelBoundary
+    budget: SessionBudget
+
+    @override
+    async def complete(self, request: ChatModelRequest, *, context: ChatContext) -> ChatModelResult:
+        adapter = self.recorded if self.budget.paused() else self.primary
+        return await adapter.complete(request, context=context)
+
+
 def build_model_adapters(  # noqa: PLR0913
     settings: Settings,
     database: SQLiteDatabase,
@@ -176,24 +258,30 @@ def build_model_adapters(  # noqa: PLR0913
         session_calls=settings.llm_session_calls,
     )
     judgments = SQLiteJudgments(database, vault)
-    chat = ModelBoundary(
+    fixtures = ReplayFixtures(_catalog_directory(_FIXTURES) / "replay")
+    primary = ModelBoundary(
         settings,
         registry,
-        ReplayFixtures(_FIXTURES / "replay"),
+        fixtures,
         clock=clock,
         vault=vault,
         budget=budget,
         judgments=judgments,
         recorder=recorder,
     )
-    embedder = OllamaEmbedder(
-        settings.ollama_host,
-        settings.embed_model,
-        expected_dim=settings.embed_dim,
-        cache=EmbeddingCache(_FIXTURES / "embed_cache"),
-        cache_model_id=settings.embed_cache_model_id,
-        cache_only=settings.llm_mode == "replay",
-    )
+    chat: ChatModel = primary
+    if isinstance(budget, SessionBudget) and _can_go_live(settings):
+        recorded = ModelBoundary(
+            settings.model_copy(update={"llm_mode": "replay", "replay_miss": "offline"}),
+            registry,
+            fixtures,
+            clock=clock,
+            vault=vault,
+            budget=budget,
+            judgments=judgments,
+        )
+        chat = _SessionChat(primary, recorded, budget)
+    embedder = _embedder(settings)
     return ModelAdapters(
         chat,
         embedder,
@@ -203,22 +291,46 @@ def build_model_adapters(  # noqa: PLR0913
     )
 
 
-def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
+def _embedder(settings: Settings) -> OllamaEmbedder:
+    return OllamaEmbedder(
+        settings.ollama_host,
+        settings.embed_model,
+        expected_dim=settings.embed_dim,
+        cache=EmbeddingCache(_catalog_directory(_FIXTURES) / "embed_cache"),
+        cache_model_id=settings.embed_cache_model_id,
+        cache_only=settings.llm_mode != "live",
+    )
+
+
+def _can_go_live(settings: Settings) -> bool:
+    return settings.llm_mode == "live" or (
+        settings.llm_mode == "replay" and settings.replay_miss == "live"
+    )
+
+
+def _wall_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def build_runtime(
+    engine_mode: EngineMode | None = None, *, now: Callable[[], datetime] = _wall_now
+) -> Runtime:
     settings = _RuntimeSettings()
     app_version = version("second-thought")
     mode = engine_mode or settings.engine
-    engine: Engine | None = None
+    engine_factory: Callable[[], Engine] | None = None
     llm_mode: dto.HealthLlmMode = settings.llm_mode
     loop = None
+    sandbox = None
     embed_probe = (
         OllamaEmbeddingProbe(
             settings.ollama_host, settings.embed_model, expected_dimension=settings.embed_dim
         )
-        if settings.embed_probe
+        if settings.embed_probe and mode == "real"
         else None
     )
     if mode == "fake":
-        engine = FakeEngine(
+        engine_factory = lambda: FakeEngine(  # noqa: E731
             DemoSigner(),
             action_specs=load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR)).actions,
             version=app_version,
@@ -230,23 +342,20 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
         llm_mode = "fake"
     elif mode == "real":
         loop = ModelLoop()
-        engine = _ledger_engine(
-            settings,
-            _scenarios(),
-            app_version,
-            runtime=_ModelRuntime(settings, loop, embed_probe=embed_probe),
+        models = _ModelRuntime(settings, loop, embed_probe=embed_probe)
+        sandbox = _PublicSandbox(settings, models, app_version, now)
+        engine_factory = lambda: _ledger_engine(  # noqa: E731
+            settings, _scenarios(), app_version, runtime=models
         )
-
-    if embed_probe is not None:
-        embed_probe.start()
 
     return Runtime(
         version=app_version,
         llm_mode=llm_mode,
         engine_mode=mode,
-        engine=engine,
+        engine_factory=engine_factory,
         embed_probe=embed_probe,
         model_loop=loop,
+        sandbox=sandbox,
     )
 
 
@@ -272,6 +381,138 @@ def _suggestions(scenarios: ScenarioSet) -> list[dto.ChatSuggestion]:
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class _Seed:
+    master: bytes
+    registry: Registry
+    scenarios: ScenarioSet
+    signer: Signer
+    meta: dto.MetaResponse
+
+    @property
+    def key(self) -> bytes:
+        # The empty namespace cannot be used as a session ID.
+        return session_master_key(self.master, "")
+
+
+class _PublicSandbox:
+    def __init__(
+        self,
+        settings: _RuntimeSettings,
+        models: _ModelRuntime,
+        app_version: str,
+        now: Callable[[], datetime],
+    ) -> None:
+        self.settings = settings
+        self.now = now
+        self.rates = RateLimits(settings)
+        self.pool = SessionPool(settings, self._prepare, self._create, lambda: now().timestamp())
+        self._models = models
+        self._version = app_version
+        self._lock = Lock()
+        self._budget: SQLiteBudget | None = None
+        self._probe_started = False
+
+    @property
+    def budget(self) -> SQLiteBudget:
+        with self._lock:
+            if self._budget is None:
+                self._budget = SQLiteBudget(
+                    SQLiteDatabase(self.settings.data_dir / "global.db"),
+                    daily_usd=self.settings.llm_daily_budget_usd,
+                    session_calls=self.settings.llm_session_calls,
+                )
+            return self._budget
+
+    def probe(self) -> None:
+        with self._lock:
+            if self._models.embed_probe is not None and not self._probe_started:
+                self._models.embed_probe.start()
+                self._probe_started = True
+
+    @cached_property
+    def cookie_secret(self) -> bytes:
+        secret = self.settings.session_secret
+        if secret is not None:
+            return secret.get_secret_value().encode()
+        return load_master_key(None, Path("var/dev_session.key"), setting="SESSION_SECRET")
+
+    @cached_property
+    def _seed(self) -> _Seed:
+        settings = self.settings
+        scenarios = _scenarios()
+        registry = load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR))
+        meta = _real_meta(
+            settings,
+            registry,
+            scenarios.customers,
+            settings.demo_now or DEMO_NOW,
+            self._version,
+            _suggestions(scenarios),
+        )
+        return _Seed(_master_key(settings), registry, scenarios, _receipt_signer(settings), meta)
+
+    def _prepare(self, path: Path) -> None:
+        seed = self._seed
+        now = seed.meta.now
+        engine = _assemble_ledger(
+            path,
+            now,
+            seed.scenarios.customers,
+            seed.registry,
+            master_key=seed.key,
+            meta=seed.meta,
+            signer=seed.signer,
+            records=_records(seed.scenarios),
+        )
+        engine.import_events(seed.scenarios.imports)
+        database = SQLiteDatabase(path, initialize=False)
+        vault = SQLiteKeyVault(database, seed.key)
+        replay = self.settings.model_copy(update={"llm_mode": "replay", "replay_miss": "offline"})
+        index = SQLiteHybridSearch(
+            database, seed.registry, vault, _embedder(replay), SimClock(now), live_restrictions=True
+        )
+        self._models.loop.run(index.refresh())
+
+    def _create(self, template: Path, path: Path, sid: str) -> LedgerEngine:
+        seed = self._seed
+        key = session_master_key(seed.master, sid)
+        copy_seed(template, path, seed.key, key)
+        return _assemble_ledger(
+            path,
+            seed.meta.now,
+            seed.scenarios.customers,
+            seed.registry,
+            master_key=key,
+            meta=seed.meta,
+            signer=seed.signer,
+            runtime=_ModelRuntime(
+                self.settings,
+                self._models.loop,
+                SessionBudget(self.budget, sid, self.now),
+                embed_probe=self._models.embed_probe,
+            ),
+            seeded=True,
+        )
+
+
+def _records(scenarios: ScenarioSet) -> list[RecordSnapshot]:
+    return [
+        RecordSnapshot(seed.record, seed.observed_at, seed.effective_at)
+        for seed in scenarios.sor_records
+    ]
+
+
+def _master_key(settings: _RuntimeSettings, *, recorder: ReplayRecorder | None = None) -> bytes:
+    configured = settings.st_master_key
+    return load_master_key(
+        configured.get_secret_value() if configured is not None else None,
+        settings.data_dir / "dev_master.key"
+        if recorder is not None
+        else Path("var/dev_master.key"),
+    )
+
+
 def _ledger_engine(
     settings: _RuntimeSettings,
     scenarios: ScenarioSet,
@@ -280,13 +521,7 @@ def _ledger_engine(
     runtime: _ModelRuntime | None = None,
 ) -> LedgerEngine:
     registry = load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR))
-    configured = settings.st_master_key
-    master_key = load_master_key(
-        configured.get_secret_value() if configured is not None else None,
-        settings.data_dir / "dev_master.key"
-        if runtime is not None and runtime.recorder is not None
-        else Path("var/dev_master.key"),
-    )
+    master_key = _master_key(settings, recorder=runtime.recorder if runtime else None)
     now = settings.demo_now or DEMO_NOW
     signer = _receipt_signer(settings)
     return _assemble_ledger(
@@ -300,10 +535,7 @@ def _ledger_engine(
             settings, registry, scenarios.customers, now, app_version, _suggestions(scenarios)
         ),
         runtime=runtime,
-        records=[
-            RecordSnapshot(seed.record, seed.observed_at, seed.effective_at)
-            for seed in scenarios.sor_records
-        ],
+        records=_records(scenarios),
     )
 
 
@@ -350,6 +582,18 @@ def build_eval_engine(  # noqa: PLR0913
     )
 
 
+def _build_record_simulator(
+    database: SQLiteDatabase, vault: KeyVault, records: Sequence[RecordSnapshot]
+) -> SQLiteRecordSimulator:
+    simulator = SQLiteRecordSimulator(database, vault)
+    if records:
+        with database.transaction():
+            if not simulator.list():
+                for record in records:
+                    simulator.upsert(record)
+    return simulator
+
+
 def _assemble_ledger(  # noqa: PLR0913
     path: Path,
     now: datetime,
@@ -362,15 +606,17 @@ def _assemble_ledger(  # noqa: PLR0913
     records: Sequence[RecordSnapshot] = (),
     runtime: _ModelRuntime | None = None,
     signer: Signer | None = None,
+    seeded: bool = False,
 ) -> LedgerEngine:
-    database = SQLiteDatabase(path)
+    database = SQLiteDatabase(path, initialize=not seeded)
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
     clock = SimClock(now)
     operations = SQLiteOperations(database, store, vault, registry)
-    baseline_db = SQLiteDatabase(path.with_suffix(".baseline.db"))
+    baseline_db = SQLiteDatabase(path.with_suffix(".baseline.db"), initialize=not seeded)
     baseline = SQLiteBaseline(baseline_db, SQLiteKeyVault(baseline_db, master_key))
-    baseline.backfill(database, store)
+    if not seeded:
+        baseline.backfill(database, store)
     adapters = None
     models = None
     if runtime is not None:
@@ -408,9 +654,10 @@ def _assemble_ledger(  # noqa: PLR0913
             else None,
         )
     )
-    projection.rebuild(clock.now())
-    if policy is None:
-        search.refresh_local()
+    if not seeded:
+        projection.rebuild(clock.now())
+        if policy is None:
+            search.refresh_local()
     offline = OfflineRules(registry)
     if runtime is not None and adapters is not None and runtime.settings.llm_mode != "offline":
         models = EngineModels(
@@ -435,11 +682,7 @@ def _assemble_ledger(  # noqa: PLR0913
         models=models,
         privacy=privacy,
     )
-    simulator = SQLiteRecordSimulator(database, vault)
-    with database.transaction():
-        if records and not simulator.list():
-            for record in records:
-                simulator.upsert(record)
+    simulator = _build_record_simulator(database, vault, records)
     beliefs = ReadBeliefs(projection, clock, registry, database, customers, privacy=privacy)
     resolve = ResolveEvidence(ingest, beliefs, operations, simulator, registry, clock, database)
     gate_type = {"naive": NaiveGate, "always-verify": AlwaysVerifyGate}.get(
@@ -468,13 +711,19 @@ def _assemble_ledger(  # noqa: PLR0913
         embedder = adapters.embedder.model_id
         if runtime.embed_probe is not None:
             embedder = f"ollama:{runtime.embed_probe.health.status}"
+        budget = adapters.budget
+        if isinstance(budget, SessionBudget):
+            daily = budget.daily_remaining()
+            paused = _can_go_live(runtime.settings) and budget.paused()
+        else:
+            daily = budget.remaining("default", now=base.now)
+            paused = False
         return base.model_copy(
             update={
-                "llm_mode": runtime.settings.llm_mode,
+                "llm_mode": "replay" if paused else runtime.settings.llm_mode,
                 "embedder": embedder,
-                "daily_budget_remaining_usd": float(
-                    adapters.budget.remaining("default", now=base.now)
-                ),
+                "daily_budget_remaining_usd": float(daily),
+                "live_model_paused": paused,
             }
         )
 

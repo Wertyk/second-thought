@@ -134,6 +134,18 @@ class SQLiteKeyVault(KeyVault):
     def reference_token(self, kind: str, value: str) -> str:
         return hmac.digest(self._reference_key, f"{kind}|{value}".encode(), "sha256").hex()
 
+    def preserve_index_keys(self, source: SQLiteKeyVault) -> None:
+        """Preserve the copied slot and reference identities across envelope changes."""
+        self._value_key, self._reference_key = source._value_key, source._reference_key
+        with self._database.transaction(), self._database.connection() as conn:
+            _store_index_keys(
+                conn, "main", self._master_kek, (self._value_key, self._reference_key)
+            )
+
+
+def session_master_key(master: bytes, sid: str) -> bytes:
+    return _derive(master, b"st/sandbox/v1/" + sid.encode())
+
 
 def _subject_key(subject: str, seed: bytes) -> bytes:
     return _derive(seed, b"st/subject-kek/v1/" + subject.encode())
@@ -215,9 +227,15 @@ def _rotate_store(conn: Connection, database: str, old: bytes, new: bytes) -> in
             WHERE subject_id = ?""",  # noqa: S608
             (aes_key_wrap(new_kek, seed), subject),
         )
+    _store_index_keys(conn, database, new_kek, keys)
+    return count
+
+
+def _store_index_keys(
+    conn: Connection, database: str, kek: bytes, keys: tuple[bytes, bytes]
+) -> None:
     conn.execute(
         f"""INSERT INTO {database}.meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE
         SET value = excluded.value""",  # noqa: S608
-        (_INDEX_KEY_ROW, aes_key_wrap(new_kek, b"".join(keys)).hex()),
+        (_INDEX_KEY_ROW, aes_key_wrap(kek, b"".join(keys)).hex()),
     )
-    return count

@@ -60,7 +60,16 @@ def test_runtime_reports_engine_and_embedder_modes_over_http(
             ready = await client.get("/readyz")
             health = await client.get("/healthz")
         assert ready.status_code == status
-        assert ready.json() == {"ready": mode != "unconfigured", "engine": mode}
+        expected_ready = {"ready": mode != "unconfigured", "engine": mode}
+        if mode == "real":
+            expected_ready.update(
+                ollama="disabled",
+                embedder=embedder,
+                llm_mode=llm_mode,
+                daily_budget_remaining_usd=0,
+                active_sessions=0,
+            )
+        assert ready.json() == expected_ready
         assert health.status_code == 200
         assert health.json() == {
             "version": version("second-thought"),

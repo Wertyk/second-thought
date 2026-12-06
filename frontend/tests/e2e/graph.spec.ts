@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
 import type { components } from "@/shared/api/schema";
+import { expect, test } from "./support/test";
 
 type Schema = components["schemas"];
 

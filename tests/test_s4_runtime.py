@@ -18,6 +18,7 @@ from pydantic import JsonValue
 from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.ports.models import ReplayMiss
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.llm.prompts import models
 from second_thought.infrastructure.llm.recording import CASES, RecordCases
@@ -58,7 +59,6 @@ def test_seeded_clone_replays_through_http_with_network_disabled(
     monkeypatch.setattr(socket.socket, "connect", _deny_network)
     monkeypatch.setattr(socket.socket, "connect_ex", _deny_network)
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:1")
-    bootstrap.seed_ledger()
     t1 = next(row for row in load_scenarios().turns if row.id == "T1")
     with TestClient(create_app(engine_mode="real")) as client:
         response = client.post("/api/chat/turn", json=t1.request.model_dump(mode="json"))
@@ -120,12 +120,12 @@ def test_public_model_policy_infers_fallback_from_key_and_budget() -> None:
     )
 
 
-def test_concurrent_requests_share_model_loop_and_budget(
+def test_concurrent_visitors_share_model_loop_and_three_call_limit(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LLM_MODE", "live")
     monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "1")
-    monkeypatch.setenv("LLM_SESSION_CALLS", "4")
+    monkeypatch.setenv("LLM_SESSION_CALLS", "1")
     loops: list[asyncio.AbstractEventLoop] = []
     active = peak = 0
 
@@ -148,10 +148,14 @@ def test_concurrent_requests_share_model_loop_and_budget(
 
     monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
     with TestClient(create_app(engine_mode="real")) as client:
+        cookies = [
+            client.get("/api/meta", headers={"Cookie": ""}).cookies["st_sid"] for _ in range(4)
+        ]
 
         def ingest(index: int) -> int:
             response = client.post(
                 "/api/events",
+                headers={"Cookie": f"st_sid={cookies[index % len(cookies)]}"},
                 json={
                     "subject": "C-runtime",
                     "text": f"Synthetic note {index}",
@@ -166,7 +170,11 @@ def test_concurrent_requests_share_model_loop_and_budget(
         assert len(loops) == 4
         assert len(set(loops)) == 1
         assert peak == 3
-        assert client.get("/api/meta").json()["daily_budget_remaining_usd"] == 0
+        for cookie in cookies:
+            meta = client.get("/api/meta", headers={"Cookie": f"st_sid={cookie}"}).json()
+            assert meta["live_model_paused"]
+            assert meta["llm_mode"] == "replay"
+            assert 0 < meta["daily_budget_remaining_usd"] < 1
     assert loops[0].is_closed()
 
 
@@ -264,7 +272,6 @@ def test_unsafe_model_phrasing_uses_the_receipt_template(
 ) -> None:
     monkeypatch.setenv("LLM_MODE", "live")
     monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
-    bootstrap.seed_ledger()
     t2 = next(row for row in load_scenarios().turns if row.id == "T2")
     subject = t2.request.subject
     sentinel = "S4-private-sentinel"
@@ -287,7 +294,8 @@ def test_unsafe_model_phrasing_uses_the_receipt_template(
         return httpx.Response(200, json={"message": {"content": json.dumps(proposed)}})
 
     monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
-    with TestClient(create_app(engine_mode="real")) as client:
+    runtime = bootstrap.build_runtime("real")
+    with TestClient(create_app(runtime=runtime)) as client:
         stored = client.post(
             "/api/events",
             json={
@@ -298,7 +306,10 @@ def test_unsafe_model_phrasing_uses_the_receipt_template(
             },
         )
         assert stored.status_code == 200
-        database = SQLiteDatabase(isolated_env / "sessions" / "default.st.db")
+        sid = client.cookies["st_sid"].split(".")[0]
+        engine = runtime.engine_for_session(sid)
+        assert isinstance(engine, LedgerEngine)
+        database = SQLiteDatabase(engine.session_db_path())
         with database.connection() as conn:
             if protection == "restriction":
                 conn.execute(
@@ -362,7 +373,6 @@ def test_live_local_daemon_turn_returns_a_phrased_receipt(
         pytest.skip("Local Ollama daemon is unreachable")
     monkeypatch.setenv("LLM_MODE", "live")
     monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
-    bootstrap.seed_ledger()
     with TestClient(create_app(engine_mode="real")) as client:
         started = perf_counter()
         response = client.post(

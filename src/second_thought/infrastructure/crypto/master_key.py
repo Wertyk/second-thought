@@ -30,7 +30,9 @@ def load_master_key(
     key = dev_path.read_bytes()
     if len(key) != KEY_BYTES:
         raise ValueError("Development key file must contain 32 bytes")
-    label = "master key" if setting == "ST_MASTER_KEY" else "signing key"
+    label = {"ST_MASTER_KEY": "master key", "SESSION_SECRET": "session key"}.get(
+        setting, "signing key"
+    )
     _LOG.warning("%s is empty. Using the local development %s.", setting, label)
     return key
 

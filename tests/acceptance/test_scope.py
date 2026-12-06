@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from typing import Protocol, cast
 
 import pytest
 
@@ -88,21 +87,12 @@ def test_omars_refund_acts_on_two_independent_verified_roots(
     assert all(root.verified for root in tier.roots)
 
 
-class _SessionRuntime(Protocol):
-    def engine_for_session(self, session_id: str) -> Engine: ...
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="interface gap: engine_for_session(session_id)",
-    raises=(AttributeError, NotImplementedError),
-)
+@pytest.mark.skipif("not real_engine", reason="requires the real SQLite sandbox")
 def test_forgetting_in_one_session_leaves_the_other_unchanged(
     runtime: Runtime, layla: str, scenarios: ScenarioSet
 ) -> None:
-    sessions = cast("_SessionRuntime", runtime)
-    first = sessions.engine_for_session("visitor-a")
-    second = sessions.engine_for_session("visitor-b")
+    first = runtime.engine_for_session("visitor-a")
+    second = runtime.engine_for_session("visitor-b")
     query = dto.InspectorQuery()
     first_before = first.inspector(layla, query)
     second_before = second.inspector(layla, query).model_copy(deep=True)

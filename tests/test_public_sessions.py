@@ -1,0 +1,547 @@
+"""Public sandbox lifecycle, isolation, and model admission through the HTTP API."""
+
+import asyncio
+import sqlite3
+from base64 import b64encode
+from collections.abc import Callable, Generator, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from secrets import token_bytes
+from stat import S_IMODE
+from threading import Event
+from time import monotonic, sleep
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
+from fastapi.testclient import TestClient
+
+from second_thought.application import dto
+from second_thought.application.testing_fixtures import DEMO_NOW
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
+from second_thought.bootstrap import Runtime, build_runtime
+from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault, session_master_key
+from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.sqlite.database import SQLiteDatabase
+from second_thought.interfaces.http.app import create_app
+
+_SUBJECT = "/api/subjects/C-1001"
+_COOKIE = "st_sid"
+_NOTE = {"subject": "C-1001", "channel": "email", "text": "Synthetic visitor note"}
+_CHAT = {
+    **_NOTE,
+    "channel": "whatsapp",
+    "text": "Hi, send my usual order please.",
+    "agents": ["second_thought"],
+}
+
+
+@dataclass
+class FakeWall:
+    current: datetime = datetime(2026, 12, 6, 12, tzinfo=UTC)
+
+    def now(self) -> datetime:
+        return self.current
+
+    def advance(self, span: timedelta) -> None:
+        self.current += span
+
+
+@pytest.fixture
+def master(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> bytes:
+    key = token_bytes(32)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ST_MASTER_KEY", b64encode(key).decode())
+    monkeypatch.setenv("SESSION_SECRET", token_bytes(32).hex())
+    monkeypatch.setenv("LLM_MODE", "offline")
+    monkeypatch.setenv("LLM_ENDPOINT", "local_daemon")
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+    monkeypatch.setenv("EMBED_PROBE", "0")
+    monkeypatch.setenv("DEMO_NOW", DEMO_NOW.isoformat())
+    return key
+
+
+@pytest.fixture
+def wall() -> FakeWall:
+    return FakeWall()
+
+
+@pytest.fixture
+def runtime(master: bytes, wall: FakeWall) -> Iterator[Runtime]:
+    current = build_runtime("real", now=wall.now)
+    try:
+        yield current
+    finally:
+        current.close()
+
+
+def _sid(client: TestClient | httpx.AsyncClient | httpx.Response) -> str:
+    return str(client.cookies[_COOKIE]).split(".")[0]
+
+
+def _path(runtime: Runtime, client: TestClient | httpx.AsyncClient | httpx.Response) -> Path:
+    engine = runtime.engine_for_session(_sid(client))
+    assert isinstance(engine, LedgerEngine)
+    return engine.session_db_path()
+
+
+def _ok(response: httpx.Response) -> httpx.Response:
+    assert response.status_code == 200, response.text
+    return response
+
+
+def test_signed_cookie_slides_and_rejects_tampering(runtime: Runtime, wall: FakeWall) -> None:
+    with TestClient(create_app(runtime=runtime), base_url="https://testserver") as client:
+        response = _ok(client.get("/api/meta"))
+        cookie = response.headers["Set-Cookie"]
+        assert {"HttpOnly", "SameSite=lax", "Max-Age=7200", "Secure"} <= set(cookie.split("; "))
+        original = _sid(client)
+        first = client.cookies[_COOKIE]
+
+        for _ in range(2):
+            wall.advance(timedelta(minutes=119))
+            response = _ok(client.get("/api/meta"))
+            assert _sid(response) == original
+            assert dto.MetaResponse.model_validate(response.json()).now == DEMO_NOW
+        assert first != client.cookies[_COOKIE]
+
+        last = client.cookies[_COOKIE]
+        tampered = last[:-1] + ("0" if last[-1] != "0" else "1")
+        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={tampered}"}))
+        assert _sid(response) != original
+
+        wall.advance(timedelta(minutes=121))
+        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={last}"}))
+        assert _sid(response) != original
+
+
+def test_development_cookie_key_is_private_and_reused(
+    master: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SESSION_SECRET")
+    key = Path("var/dev_session.key")
+    with TestClient(create_app(engine_mode="real")) as client:
+        response = _ok(client.get("/api/meta"))
+        signed_cookie = response.cookies[_COOKIE]
+        assert S_IMODE(key.stat().st_mode) == 0o600
+
+    with TestClient(create_app(engine_mode="real")) as client:
+        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={signed_cookie}"}))
+        assert _sid(response) == signed_cookie.split(".")[0]
+
+
+def _seed_envelope(path: Path) -> tuple[str, bytes]:
+    with closing(sqlite3.connect(path)) as conn:
+        ref, ciphertext = conn.execute(
+            "SELECT payload_dek, payload_ct FROM events WHERE event_id = 'E04'"
+        ).fetchone()
+        return str(ref), bytes(ciphertext)
+
+
+def _dek_ids(path: Path) -> set[str]:
+    with closing(sqlite3.connect(path)) as conn:
+        return {str(row[0]) for row in conn.execute("SELECT dek_id FROM deks")}
+
+
+def _open_seed(path: Path, key: bytes, ref: str, ciphertext: bytes) -> bytes:
+    vault = SQLiteKeyVault(SQLiteDatabase(path, initialize=False), key)
+    return vault.open("C-1001", ref, {"payload_ct": ciphertext}, table="events", record_id="E04")[
+        "payload_ct"
+    ]
+
+
+def test_seed_copies_have_disjoint_keys_and_forget_scans_clean(
+    runtime: Runtime, master: bytes
+) -> None:
+    sandbox = runtime.sandbox
+    assert sandbox is not None
+    with TestClient(create_app(runtime=runtime)) as client:
+        first = _ok(client.get("/api/meta"))
+        second = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        assert "Secure" not in first.headers["Set-Cookie"].split("; ")
+
+        paths = (_path(runtime, first), _path(runtime, second), sandbox.pool.template_path)
+        keys = [session_master_key(master, sid) for sid in (_sid(first), _sid(second), "")]
+        envelopes = [_seed_envelope(path) for path in paths]
+        assert len({ref for ref, _ in envelopes}) == len({ct for _, ct in envelopes}) == 3
+        for copies in (paths, tuple(path.with_suffix(".baseline.db") for path in paths)):
+            keysets = [_dek_ids(path) for path in copies]
+            assert all(keysets)
+            assert len(set.union(*keysets)) == sum(map(len, keysets))
+
+        with pytest.raises(InvalidUnwrap):
+            _open_seed(paths[0], keys[1], *envelopes[0])
+        assert all(
+            b"diabet" in _open_seed(path, key, *envelope).lower()
+            for path, key, envelope in zip(paths, keys, envelopes, strict=True)
+        )
+
+        erased = _ok(
+            client.post(
+                f"{_SUBJECT}/forget",
+                headers={"Cookie": f"{_COOKIE}={first.cookies[_COOKIE]}"},
+                json={"target": "health_condition"},
+            )
+        )
+        receipt = dto.ForgetResponse.model_validate(erased.json()).receipt
+        assert receipt.hygiene.storage_hits == 0
+        with pytest.raises(KeyError, match="unavailable"):
+            _open_seed(paths[0], keys[0], *envelopes[0])
+        for path, key, envelope in zip(paths[1:], keys[1:], envelopes[1:], strict=True):
+            assert b"diabet" in _open_seed(path, key, *envelope).lower()
+        for file in paths[0].parent.iterdir():
+            if file.is_file():
+                raw = file.read_bytes()
+                assert b"diabet" not in raw.lower()
+                assert envelopes[0][0].encode() not in raw
+                assert envelopes[0][1] not in raw
+
+
+def test_concurrent_visitors_isolate_forget_correction_and_restriction(runtime: Runtime) -> None:
+    transport = httpx.ASGITransport(app=create_app(runtime=runtime))
+
+    async def verify() -> None:
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as first,
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as second,
+        ):
+            inspector = f"{_SUBJECT}/inspector"
+            a, b = await asyncio.gather(first.get(inspector), second.get(inspector))
+            assert _ok(a).json() == _ok(b).json()
+            assert _sid(first) != _sid(second)
+
+            for target, body in (
+                ("forget", {"target": "health_condition"}),
+                ("beliefs/preferred_name/correct", {"value": "Synthetic Visitor Name"}),
+                ("restrict", {"attribute": "preferred_language", "purpose": "support"}),
+            ):
+                changed, observed = await asyncio.gather(
+                    first.post(f"{_SUBJECT}/{target}", json=body), second.get(inspector)
+                )
+                _ok(changed)
+                assert _ok(observed).json() == b.json()
+
+            a, observed = await asyncio.gather(first.get(inspector), second.get(inspector))
+            assert _ok(observed).json() == b.json()
+            assert "diabet" not in _ok(a).text.lower()
+            assert "Synthetic Visitor Name" in a.text
+            assert a.json()["restrictions"]
+            assert not b.json()["restrictions"]
+
+    asyncio.run(verify())
+
+
+def test_reset_recreates_both_files_and_resets_clock(runtime: Runtime) -> None:
+    with TestClient(create_app(runtime=runtime)) as client:
+        before = _ok(client.get(f"{_SUBJECT}/inspector")).json()
+        old_path = _path(runtime, client)
+        old_refs = _dek_ids(old_path)
+        original = _sid(client)
+        _ok(client.post(f"{_SUBJECT}/forget", json={"target": "health_condition"}))
+        advanced = _ok(client.post("/api/clock", json={"advance_seconds": 3600}))
+        reset = _ok(client.post("/api/session/reset"))
+        assert advanced.json()["now"] != reset.json()["now"]
+        assert dto.ResetResponse.model_validate(reset.json()).now == DEMO_NOW
+        assert _sid(client) == original
+        assert not old_path.parent.exists()
+        new_path = _path(runtime, client)
+        assert new_path.is_file()
+        assert new_path.with_suffix(".baseline.db").is_file()
+        assert old_refs.isdisjoint(_dek_ids(new_path))
+        assert _ok(client.get(f"{_SUBJECT}/inspector")).json() == before
+
+
+def test_on_demand_janitor_evicts_lru_and_expires_idle_pairs(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SESSION_CAP", "2")
+    monkeypatch.setenv("SESSION_TTL_MINUTES", "2")
+    runtime = build_runtime("real", now=wall.now)
+    with TestClient(create_app(runtime=runtime)) as client:
+        a = _ok(client.get("/api/meta"))
+        path_a = _path(runtime, a)
+        wall.advance(timedelta(seconds=10))
+        b = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        path_b = _path(runtime, b)
+        wall.advance(timedelta(seconds=10))
+        _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={a.cookies[_COOKIE]}"}))
+        c = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        assert not path_b.parent.exists()
+        assert path_a.exists()
+        assert _ok(client.get("/readyz")).json()["active_sessions"] == 2
+
+        path_c = _path(runtime, c)
+        wall.advance(timedelta(minutes=2))
+        runtime.reap_sessions()
+        assert not path_a.parent.exists()
+        assert not path_c.parent.exists()
+        assert _ok(client.get("/readyz")).json()["active_sessions"] == 0
+
+
+def test_lifespan_janitor_expires_pairs_without_a_request(
+    runtime: Runtime, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("second_thought.interfaces.http.app._JANITOR_INTERVAL", 0.02)
+    with TestClient(create_app(runtime=runtime)) as client:
+        _ok(client.get("/api/meta"))
+        path = _path(runtime, client)
+        wall.advance(timedelta(hours=2))
+        deadline = monotonic() + 2
+        while path.exists() and monotonic() < deadline:
+            sleep(0.01)
+        assert not path.parent.exists()
+
+
+def test_rate_limits_chat_and_writes_per_session_and_ip(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHAT_RATE_PER_SESSION", "1")
+    monkeypatch.setenv("CHAT_RATE_PER_IP", "2")
+    monkeypatch.setenv("WRITE_RATE_PER_SESSION", "2")
+    monkeypatch.setenv("WRITE_RATE_PER_IP", "3")
+    runtime = build_runtime("real", now=wall.now)
+    app = create_app(runtime=runtime)
+
+    def visit(ip: str) -> httpx.AsyncClient:
+        transport = httpx.ASGITransport(app=app, client=(ip, 12000))
+        return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+    async def verify() -> None:
+        async with (
+            visit("192.0.2.1") as first,
+            visit("192.0.2.1") as second,
+            visit("192.0.2.1") as third,
+            visit("192.0.2.2") as another_ip,
+        ):
+            for client in (first, second, third):
+                _ok(await client.get("/api/meta"))
+            _ok(await first.post("/api/chat/turn", json=_CHAT))
+            first_cookie = first.cookies[_COOKIE]
+            same_session = await another_ip.post(
+                "/api/chat/turn", headers={"Cookie": f"{_COOKIE}={first_cookie}"}, json=_CHAT
+            )
+            assert same_session.status_code == 429
+            _ok(await second.post("/api/chat/turn", json=_CHAT))
+            limited = await third.post(
+                "/api/chat/turn", headers={"X-Forwarded-For": "192.0.2.3"}, json=_CHAT
+            )
+            assert limited.status_code == 429
+            assert limited.headers["Retry-After"] == "600"
+            dto.ErrorResponse.model_validate(limited.json())
+
+            _ok(await first.post("/api/events/batch", json={"events": [_NOTE, _NOTE]}))
+            assert (await first.post("/api/session/reset")).status_code == 429
+            _ok(await second.post("/api/events", json=_NOTE))
+            limited = await third.post("/api/events", json=_NOTE)
+            assert limited.status_code == 429
+            assert (
+                "Synthetic visitor note" not in _ok(await third.get(f"{_SUBJECT}/inspector")).text
+            )
+
+            wall.advance(timedelta(minutes=10))
+            runtime.reap_sessions()
+            _ok(await first.post("/api/session/reset"))
+            _ok(await third.post("/api/chat/turn", json=_CHAT))
+            _ok(await third.post("/api/events", json=_NOTE))
+
+    try:
+        asyncio.run(verify())
+    finally:
+        runtime.close()
+
+
+def test_length_limits_reject_oversized_chat_events_and_bodies(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAX_MESSAGE_CHARS", "4")
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        for path, body in (
+            ("/api/chat/turn", {**_CHAT, "text": "é" * 5}),
+            ("/api/events", _NOTE),
+            ("/api/events/batch", {"events": [{**_NOTE, "text": "abcd"}, _NOTE]}),
+        ):
+            denied = client.post(path, json=body)
+            assert denied.status_code == 413
+            error = dto.ErrorResponse.model_validate(denied.json())
+            assert error.detail == "Messages must be at most 4 characters."
+        assert "Synthetic visitor note" not in _ok(client.get(f"{_SUBJECT}/inspector")).text
+        accepted = client.post("/api/chat/turn", json={**_CHAT, "text": "é" * 4})
+        assert accepted.status_code == 409  # The text passes validation and reaches the engine.
+        response = client.post("/api/events", json={**_NOTE, "text": "a" * 1_048_576})
+        assert response.status_code == 413
+
+
+def test_healthz_is_io_free_and_readyz_counts_sessions(runtime: Runtime, tmp_path: Path) -> None:
+    app = create_app(runtime=runtime)
+
+    async def verify() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = _ok(await client.get("/healthz"))
+            assert "Set-Cookie" not in response.headers
+            assert not list(tmp_path.iterdir())
+            _ok(await client.get("/api/meta"))
+            status = dto.ReadyResponse.model_validate(_ok(await client.get("/readyz")).json())
+            assert status.ready
+            assert status.active_sessions == 1
+            assert status.llm_mode == "offline"
+            assert status.ollama == "disabled"
+            assert status.daily_budget_remaining_usd == 0
+
+    asyncio.run(verify())
+
+
+@pytest.fixture
+def live_model(master: bytes, monkeypatch: pytest.MonkeyPatch) -> Callable[[int], list[bytes]]:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.01")
+
+    def connect(output_tokens: int) -> list[bytes]:
+        requests: list[bytes] = []
+
+        def upstream(request: httpx.Request) -> httpx.Response:
+            requests.append(request.content)
+            return _extraction_response(output_tokens)
+
+        monkeypatch.setattr(
+            "httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream)
+        )
+        return requests
+
+    return connect
+
+
+def _extraction_response(output_tokens: int = 5) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "message": {"content": '{"claims":[]}'},
+            "prompt_eval_count": 20,
+            "eval_count": output_tokens,
+        },
+    )
+
+
+def test_visitor_call_cap_uses_replay_after_reset_without_affecting_another_visitor(
+    live_model: Callable[[int], list[bytes]], wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_SESSION_CALLS", "1")
+    requests = live_model(5)
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        _ok(client.post("/api/events", json=_NOTE))
+        assert len(requests) == 1
+        paused = _ok(client.get("/api/meta")).json()
+        assert paused["live_model_paused"]
+        assert paused["llm_mode"] == "replay"
+        assert paused["daily_budget_remaining_usd"] > 0
+        _ok(client.post("/api/clock", json={"now": "2030-01-01T00:00:00Z"}))
+        _ok(client.post("/api/session/reset"))
+        assert _ok(client.get("/api/meta")).json()["live_model_paused"]
+
+        t1 = next(turn.request for turn in load_scenarios().turns if turn.id == "T1")
+        response = _ok(client.post("/api/chat/turn", json=t1.model_dump(mode="json")))
+        second_thought = dto.ChatTurnResponse.model_validate(response.json()).second_thought
+        assert second_thought is not None
+        assert second_thought.receipt.llm
+        assert all(call.mode == "replay" for call in second_thought.receipt.llm)
+
+        assert len(requests) == 1
+        _ok(client.post("/api/events", headers={"Cookie": ""}, json=_NOTE))
+        assert len(requests) == 2
+
+
+def test_daily_budget_persists_in_global_db_and_rolls_over_at_server_midnight(
+    live_model: Callable[[int], list[bytes]],
+    wall: FakeWall,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("LLM_INPUT_USD_PER_MILLION_TOKENS", "0")
+    monkeypatch.setenv("LLM_OUTPUT_USD_PER_MILLION_TOKENS", "1")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.0009")
+    requests = live_model(900)
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        _ok(client.post("/api/events", json=_NOTE))
+        sid = _sid(client)
+        assert len(requests) == 1
+        _ok(client.post("/api/events", headers={"Cookie": ""}, json=_NOTE))
+        assert len(requests) == 1
+        status = _ok(client.get("/readyz")).json()
+        assert status["daily_budget_remaining_usd"] == 0
+        assert status["llm_mode"] == "replay"
+
+    with closing(sqlite3.connect(tmp_path / "global.db")) as db:
+        assert db.execute(
+            "SELECT session_id, utc_day, actual_usd FROM budget_ledger"
+        ).fetchall() == [
+            (sid, "2026-12-06", "0.0009"),
+        ]
+
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        assert _ok(client.get("/api/meta")).json()["live_model_paused"]
+        _ok(client.post("/api/clock", json={"now": "2030-01-01T00:00:00Z"}))
+        _ok(client.post("/api/events", json=_NOTE))
+        assert len(requests) == 1
+        wall.advance(timedelta(hours=12))
+        _ok(client.post("/api/events", json=_NOTE))
+        assert len(requests) == 2
+
+
+@contextmanager
+def _available_write_transaction(path: Path) -> Generator[sqlite3.Connection]:
+    with closing(sqlite3.connect(path, timeout=0)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+
+
+def test_session_write_waits_for_model_without_holding_a_sqlite_transaction(
+    live_model: Callable[[int], list[bytes]], wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered = Event()
+    release = Event()
+
+    async def upstream(_request: httpx.Request) -> httpx.Response:
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 5)
+        return _extraction_response()
+
+    monkeypatch.setattr(
+        "httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream)
+    )
+    runtime = build_runtime("real", now=wall.now)
+    transport = httpx.ASGITransport(app=create_app(runtime=runtime))
+
+    async def verify() -> None:
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as first,
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as second,
+            asyncio.TaskGroup() as group,
+        ):
+            _ok(await first.get("/api/meta"))
+            path = _path(runtime, first)
+            pending = group.create_task(
+                first.post("/api/events", json={**_NOTE, "event_id": "pending-write"})
+            )
+            try:
+                assert await asyncio.to_thread(entered.wait, 4)
+                with _available_write_transaction(path) as db:
+                    assert db.execute(
+                        "SELECT status FROM events WHERE event_id = 'pending-write'"
+                    ).fetchone() == ("pending_extraction",)
+                queued = group.create_task(first.post("/api/session/reset"))
+                _ok(await second.post("/api/clock", json={"advance_seconds": 1}))
+                assert not queued.done()
+                assert path.exists()
+            finally:
+                release.set()
+        _ok(pending.result())
+        _ok(queued.result())
+        assert not path.parent.exists()
+
+    try:
+        asyncio.run(verify())
+    finally:
+        runtime.close()
