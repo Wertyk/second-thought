@@ -3,6 +3,7 @@
 import json
 from collections.abc import Sequence
 from datetime import datetime
+from sqlite3 import Row
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import JsonValue
@@ -12,10 +13,13 @@ from second_thought.application.ports.storage import KeyVault
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.forget_plan import in_category
 from second_thought.domain.services.normalization import normalized_key
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 from second_thought.infrastructure.sqlite.learning import SQLiteLearning
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
+
+TERMINAL_ACTIONS = {dto.ActionState.EXECUTED, dto.ActionState.CANCELLED}
 
 
 class _ActionBody(dto.Contract):
@@ -30,6 +34,7 @@ class SQLiteOperations:
         self._db = database
         self._ledger = ledger
         self._vault = vault
+        self._registry = registry
         self.learning = SQLiteLearning(database, registry)
 
     def actions(
@@ -45,18 +50,68 @@ class SQLiteOperations:
                 ) SELECT * FROM revisions WHERE position = 1 ORDER BY revision_id""",
                 (subject, agent, to_millis(valid_at), to_millis(tx_at)),
             )
-            result = []
-            for row in rows:
-                plaintext = self._vault.open(
-                    subject,
-                    row["dek_id"],
-                    {"body_ct": row["body_ct"]},
-                    table="action_revisions",
-                    record_id=str(row["revision_id"]),
+            return [self._action_body(row) for row in rows]
+
+    def _action_body(self, row: Row) -> ActionRevision:
+        plaintext = self._vault.open(
+            row["subject_id"],
+            row["dek_id"],
+            {"body_ct": row["body_ct"]},
+            table="action_revisions",
+            record_id=str(row["revision_id"]),
+        )
+        body = _ActionBody.model_validate_json(plaintext["body_ct"])
+        return ActionRevision(body.action, row["agent"], body.values)
+
+    def action_history(self, subject: str) -> list[ActionRevision]:
+        with self._db.connection() as conn:
+            return [
+                self._action_body(row)
+                for row in conn.execute(
+                    """SELECT * FROM action_revisions WHERE subject_id = ?
+                    ORDER BY observed_at, recorded_at, revision_id""",
+                    (subject,),
                 )
-                body = _ActionBody.model_validate_json(plaintext["body_ct"])
-                result.append(ActionRevision(body.action, agent, body.values))
-            return result
+            ]
+
+    def clear_action(self, revision: ActionRevision) -> None:
+        action = revision.action
+        with self._db.connection() as conn:
+            conn.execute(
+                """DELETE FROM deks WHERE dek_id IN (
+                    SELECT dek_id FROM action_revisions WHERE action_id = ?
+                )""",
+                (action.id,),
+            )
+            conn.execute("DELETE FROM action_revisions WHERE action_id = ?", (action.id,))
+            conn.execute("DELETE FROM action_uses WHERE action_id = ?", (action.id,))
+            row = conn.execute(
+                "SELECT dek_id FROM actions WHERE action_id = ?", (action.id,)
+            ).fetchone()
+            if row and row[0]:
+                self._vault.shred(action.subject, row[0])
+            conn.execute(
+                "UPDATE actions SET params_ct = NULL, dek_id = NULL WHERE action_id = ?",
+                (action.id,),
+            )
+
+    @staticmethod
+    def paused(revision: ActionRevision, reason: str, *, erase: bool = False) -> ActionRevision:
+        return ActionRevision(
+            revision.action.model_copy(
+                update={
+                    "state": (
+                        revision.action.state
+                        if revision.action.state in TERMINAL_ACTIONS
+                        else dto.ActionState.PAUSED
+                    ),
+                    "reason": reason,
+                    **({"cause_event_id": None} if erase else {}),
+                }
+            ),
+            revision.agent,
+            {} if erase else revision.values,
+        )
 
     def save_action(
         self, revision: ActionRevision, *, observed_at: datetime, recorded_at: datetime
@@ -99,14 +154,7 @@ class SQLiteOperations:
             )
             connection.execute("DELETE FROM action_uses WHERE action_id = ?", (action.id,))
             for attr, value in revision.values.items():
-                canonical = (
-                    normalized_key(value, attribute=attr)
-                    if isinstance(value, str)
-                    else (
-                        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-                    )
-                )
-                key = self._vault.value_key(action.subject, attr, canonical.encode())
+                key = self._vault.value_key(action.subject, attr, _canonical(value, attr))
                 connection.execute(
                     """INSERT INTO action_uses(action_id, belief_id, value_key,
                     p_at_use, state_at_use)
@@ -144,10 +192,10 @@ class SQLiteOperations:
                 ((receipt.id, belief) for belief in dict.fromkeys(beliefs)),
             )
 
-    def receipt(self, receipt_id: str) -> dto.RelianceReceipt:
+    def receipt(self, receipt_id: str, *, filter_purpose: bool = True) -> dto.RelianceReceipt:
         with self._db.connection() as connection:
             row = connection.execute(
-                """SELECT d.*, e.subject_id FROM decisions d 
+                """SELECT d.*, e.subject_id, e.capture_purposes FROM decisions d
                 JOIN events e ON e.event_id = d.turn_event_id
                 JOIN deks k ON k.dek_id = d.dek_id WHERE d.decision_id = ?""",
                 (receipt_id,),
@@ -161,7 +209,49 @@ class SQLiteOperations:
                 table="decisions",
                 record_id=receipt_id,
             )
-            return dto.RelianceReceipt.model_validate_json(plaintext["body_ct"])
+            receipt = dto.RelianceReceipt.model_validate_json(plaintext["body_ct"])
+            if not filter_purpose:
+                return receipt
+            restrictions = connection.execute(
+                """SELECT category, purpose FROM restrictions
+                WHERE subject_id = ? AND lifted_at IS NULL""",
+                (row["subject_id"],),
+            ).fetchall()
+            purposes = set(json.loads(row["capture_purposes"]))
+            attributes = {item.attribute for item in receipt.relied_on}
+            attributes.update(attr for branch in receipt.branches for attr in branch.assignment)
+            attributes.update(check.attribute for check in receipt.premise_checks)
+            excluded = {
+                attr
+                for attr in attributes
+                if (spec := self._registry.attributes.get(attr)) is not None
+                if any(
+                    r["purpose"] in purposes
+                    and (r["category"] == attr or in_category(spec.category, r["category"]))
+                    for r in restrictions
+                )
+            }
+            if not excluded:
+                return receipt
+            # A decision, premise check or branch can encode the same restricted value.
+            return receipt.model_copy(
+                update={
+                    "relied_on": [],
+                    "premise_checks": [],
+                    "branches": [],
+                    "outcome_invariant": False,
+                    "verification": dto.VerificationChoice(chosen=None, cost=None, rejected=[]),
+                    "decision": dto.Decision(
+                        kind=dto.DecisionKind.REFUSE_PURPOSE,
+                        action=None,
+                        reason_code="purpose_restricted",
+                    ),
+                    "excluded": dto.Excluded(
+                        revoked=receipt.excluded.revoked,
+                        restricted=receipt.excluded.restricted + len(excluded),
+                    ),
+                }
+            )
 
     def announced_area(self, event_id: str) -> str | None:
         event = self._ledger.get(event_id)
@@ -188,3 +278,9 @@ class SQLiteOperations:
 
 def action_id(event_id: str, agent: dto.Agent, kind: str) -> str:
     return uuid5(NAMESPACE_URL, f"{event_id}/{agent}/{kind}").hex
+
+
+def _canonical(value: JsonValue, attribute: str) -> bytes:
+    if isinstance(value, str):
+        return normalized_key(value, attribute=attribute).encode()
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()

@@ -1,0 +1,219 @@
+"""Coordinate transactional erasure, physical hygiene, and signed receipts."""
+
+import json
+import re
+from collections.abc import Sequence
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+from second_thought.application import dto
+from second_thought.application.ports import Signer
+from second_thought.application.ports.privacy import PrivacyStore
+from second_thought.application.ports.storage import Clock
+from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+
+NOT_COVERED = (
+    "Pre-forget volume snapshots",
+    "Text already sent to a cloud LLM",
+    "Copies outside the system, including the demo baseline",
+    "Process memory",
+    "Block-level storage remnants",
+)
+
+
+def canonical_receipt(receipt: dto.ForgetReceipt, *, signed: bool = False) -> bytes:
+    payload = receipt.model_dump(mode="json", exclude=None if signed else {"signature"})
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
+
+
+def forget_intent(text: str) -> dto.ForgetRequest | None:
+    lower = text.casefold()
+    if not re.search(r"\bforget\b", lower):
+        return None
+    if re.search(r"\b(?:diabet\w*|t2d|blood sugar|metformin|health)\b", lower):
+        restrict = "recommendations" in lower
+        return dto.ForgetRequest(
+            target="health_condition",
+            restrict_purpose=dto.Purpose.RECOMMENDATIONS if restrict else None,
+            restrict_target="health" if restrict else None,
+        )
+    return None
+
+
+class Forget:
+    def __init__(
+        self,
+        store: PrivacyStore,
+        beliefs: ReadBeliefs,
+        clock: Clock,
+        signer: Signer,
+    ) -> None:
+        self.store = store
+        self._beliefs = beliefs
+        self._clock = clock
+        self._signer = signer
+
+    def session_db_path(self) -> Path:
+        return self.store.path
+
+    def preview(self, subject: str, request: dto.ForgetRequest) -> dto.ForgetPreview:
+        self._beliefs.require_subject(subject, all_time=True)
+        return self.store.preview(subject, request, now=self._clock.now())
+
+    def execute(self, subject: str, request: dto.ForgetRequest) -> dto.ForgetResponse:
+        self._beliefs.require_subject(subject, all_time=True)
+        with self.store.maintenance():
+            self.recover()
+            now = self._clock.now()
+            receipt_id = uuid4().hex
+            with self.store.transaction():
+                preview, tombstone, tokens = self.store.erase(subject, request, receipt_id, now)
+                restriction = None
+                paused = set(preview.paused_actions)
+                restrict_target = request.restrict_target or request.target
+                if request.restrict_purpose is not None and restrict_target is not None:
+                    applied = self.store.restrict(
+                        subject,
+                        dto.RestrictRequest(
+                            attribute=restrict_target, purpose=request.restrict_purpose
+                        ),
+                        now,
+                    )
+                    restriction = applied.restriction
+                    paused.update(applied.graph_delta.paused_actions)
+                draft = self._draft(subject, receipt_id, request, tombstone, preview.counts)
+                draft = draft.model_copy(
+                    update={
+                        "restriction": restriction,
+                        "events_shredded": preview.affected_events,
+                        "baseline_events": preview.direct_events,
+                    }
+                )
+                self.store.save_receipt(draft)
+            receipt = self._finish(draft, tokens)
+            return dto.ForgetResponse(
+                receipt=receipt, graph_delta=dto.GraphDelta(paused_actions=sorted(paused))
+            )
+
+    def _draft(
+        self,
+        subject: str,
+        receipt_id: str,
+        request: dto.ForgetRequest,
+        tombstone: dto.Tombstone,
+        counts: dto.ErasureCounts,
+    ) -> dto.ForgetReceipt:
+        now = self._clock.now()
+        return dto.ForgetReceipt(
+            id=receipt_id,
+            subject=subject,
+            issued_at=now,
+            sim_time=now,
+            request=request,
+            tombstone=tombstone,
+            erased=counts,
+            synthetic=False,
+            signer=self._signer.public_key,
+            hygiene=dto.Hygiene(fts_rebuilt=False, wal_checkpointed=False, vacuumed=False),
+            leak_probe=dto.LeakProbeResponse(
+                synthetic=False,
+                subject=subject,
+                status="not_run",
+                total=0,
+                leaked=0,
+                baseline_leaked=0,
+                positive_control=0,
+                probes=[],
+            ),
+            not_covered=list(NOT_COVERED),
+            signature="",
+        )
+
+    def _sign(self, draft: dto.ForgetReceipt) -> dto.ForgetReceipt:
+        previous = self.store.previous_receipt()
+        body = draft.model_copy(
+            update={
+                "prev_receipt_hash": sha256(canonical_receipt(previous, signed=True)).hexdigest()
+                if previous
+                else None,
+            }
+        )
+        signed = body.model_copy(update={"signature": self._signer.sign(canonical_receipt(body))})
+        self.store.save_receipt(signed)
+        return signed
+
+    def _finish(self, draft: dto.ForgetReceipt, tokens: Sequence[bytes]) -> dto.ForgetReceipt:
+        self.store.finish_baseline(draft.baseline_events)
+        hygiene = self.store.hygiene(tokens)
+        with self.store.transaction():
+            if (existing := self.store.receipt(draft.id)) is not None:
+                return existing
+            return self._sign(
+                draft.model_copy(
+                    update={
+                        "hygiene": hygiene,
+                        "erased": draft.erased.model_copy(
+                            update={"fts_rebuilt": hygiene.fts_rebuilt}
+                        ),
+                    }
+                )
+            )
+
+    def recover(self) -> None:
+        with self.store.maintenance():
+            for draft in self.store.pending_receipts():
+                # No plaintext token is persisted for a recovery after process loss.
+                self._finish(draft, ())
+
+    def signing_key(self) -> dto.SigningKey:
+        return self._signer.public_key
+
+    def verify(self, request: dto.VerifyReceiptRequest) -> dto.VerifyReceiptResponse:
+        receipt = request.receipt
+        valid = receipt.signer == self.signing_key() and self._signer.verify(
+            canonical_receipt(receipt),
+            receipt.signature,
+        )
+        return dto.VerifyReceiptResponse(id=receipt.id, valid=valid)
+
+    def restrict(self, subject: str, request: dto.RestrictRequest) -> dto.RestrictionResponse:
+        self._beliefs.require_subject(subject, all_time=True)
+        with self.store.transaction():
+            return self.store.restrict(subject, request, self._clock.now())
+
+    def lift(self, subject: str, id: str) -> dto.RestrictionResponse:
+        with self.store.transaction():
+            return self.store.lift(subject, id, self._clock.now())
+
+    def consent(self, subject: str, id: str, request: dto.ConsentRequest) -> dto.ConsentResponse:
+        with self.store.maintenance():
+            self.recover()
+            with self.store.transaction():
+                result = self.store.consent(subject, id, allow=request.allow, now=self._clock.now())
+                body = self._draft(
+                    subject,
+                    uuid4().hex,
+                    dto.ForgetRequest(target=result.request.attribute),
+                    dto.Tombstone(category=result.request.attribute, value_hmac=""),
+                    dto.ErasureCounts(
+                        events_shredded=0,
+                        claims_deleted=int(not request.allow),
+                        beliefs_revoked=0,
+                        vectors_deleted=0,
+                        summaries_rewritten=0,
+                        fts_rebuilt=False,
+                        deks_destroyed=int(not request.allow),
+                    ),
+                )
+                draft = body.model_copy(update={"operation": "consent"})
+                if request.allow:
+                    return result.model_copy(update={"receipt_id": self._sign(draft).id})
+                self.store.save_receipt(draft)
+            return result.model_copy(update={"receipt_id": self._finish(draft, ()).id})

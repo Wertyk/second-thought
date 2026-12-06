@@ -23,6 +23,12 @@ class SQLiteJudgments(JudgmentLog):
     def record(self, record: JudgmentRecord) -> None:
         entry = record.judgment
         with self._db.transaction(), self._db.connection() as conn:
+            if conn.execute(
+                """SELECT 1 FROM events WHERE status = 'shredded'
+                AND event_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps(record.input_refs),),
+            ).fetchone():
+                return
             if record.output is None:
                 ciphertext = dek_id = None
             else:

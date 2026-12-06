@@ -13,21 +13,28 @@ from second_thought.bootstrap import (
     check_sqlite,
     export_replay,
     record_replay,
+    rotate_session_master_key,
     run_evaluation,
     run_llm_smoke,
     seed_ledger,
+    verify_receipt_file,
     write_report,
 )
 from second_thought.interfaces.http.app import create_app
 
 
-def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     parser = ArgumentParser(prog="second-thought")
     commands = parser.add_subparsers(dest="command", required=True)
     selfcheck = commands.add_parser("selfcheck", help="check SQLite runtime capabilities")
     selfcheck.add_argument("--build", action="store_true", help="fail if required checks fail")
     commands.add_parser("export-openapi", help="write openapi.json from the project root")
     commands.add_parser("llm-smoke", help="measure Ollama Cloud extraction validity and latency")
+    verify = commands.add_parser("verify-receipt", help="verify a signed forgetting receipt")
+    verify.add_argument("file", type=Path)
+    commands.add_parser(
+        "rotate-master-key", help="rewrap the session keys while the server is stopped"
+    )
     commands.add_parser("seed", help="ingest the demo scenarios into the evidence ledger")
     evaluation = commands.add_parser("eval", help="run or publish offline evaluation results")
     eval_commands = evaluation.add_subparsers(dest="eval_command", required=True)
@@ -68,6 +75,22 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         except ValueError, OSError:
             print("Replay export failed. Run the scenario recorder first.", file=sys.stderr)
             return 1
+
+    if args.command == "rotate-master-key":
+        try:
+            count = rotate_session_master_key()
+        except ValueError as error:
+            parser.error(str(error))
+        print(f"Rewrapped {count} data keys.")
+        return 0
+
+    if args.command == "verify-receipt":
+        try:
+            valid = verify_receipt_file(args.file)
+        except ValueError, OSError:
+            valid = False
+        print("VALID" if valid else "INVALID")
+        return int(not valid)
 
     if args.command == "seed":
         seeded = seed_ledger()

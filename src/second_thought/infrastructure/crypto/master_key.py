@@ -13,22 +13,25 @@ KEY_BYTES = 32
 _LOG = logging.getLogger(__name__)
 
 
-def load_master_key(configured: str | None, dev_path: Path) -> bytes:
+def load_master_key(
+    configured: str | None, dev_path: Path, *, setting: str = "ST_MASTER_KEY"
+) -> bytes:
     if configured is not None and configured != "":
         try:
             key = b64decode(configured, validate=True)
         except Base64Error, ValueError:
-            raise ValueError("ST_MASTER_KEY must be a base64-encoded 32-byte key") from None
+            raise ValueError(f"{setting} must be a base64-encoded 32-byte key") from None
         if len(key) != KEY_BYTES:
-            raise ValueError("ST_MASTER_KEY must be a base64-encoded 32-byte key")
+            raise ValueError(f"{setting} must be a base64-encoded 32-byte key")
         return key
 
     if not dev_path.exists():
         _create_dev_key(dev_path)
     key = dev_path.read_bytes()
     if len(key) != KEY_BYTES:
-        raise ValueError("Development master key file must contain 32 bytes")
-    _LOG.warning("ST_MASTER_KEY is empty. Using the local development master key.")
+        raise ValueError("Development key file must contain 32 bytes")
+    label = "master key" if setting == "ST_MASTER_KEY" else "signing key"
+    _LOG.warning("%s is empty. Using the local development %s.", setting, label)
     return key
 
 

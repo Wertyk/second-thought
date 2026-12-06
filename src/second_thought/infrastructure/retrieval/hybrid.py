@@ -19,7 +19,8 @@ from second_thought.application.ports.storage import (
     SearchRequest,
 )
 from second_thought.domain.model.registry import Registry
-from second_thought.infrastructure.embeddings.embedder import HashingEmbedder
+from second_thought.domain.services.forget_plan import in_category
+from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, _hash
 from second_thought.infrastructure.embeddings.vectors import unit_vector
 from second_thought.infrastructure.sqlite.capabilities import load_sqlite_vec
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
@@ -32,8 +33,9 @@ _LIVE_CLAIMS = """
 SELECT c.*, e.capture_purposes FROM claims c
 JOIN events e ON c.event_id = e.event_id AND c.subject_id = e.subject_id
 JOIN deks ck ON c.dek_id = ck.dek_id
-JOIN deks ek ON e.payload_dek = ek.dek_id
-WHERE c.status = 'active' AND e.status <> 'shredded'
+WHERE c.status = 'active' AND (e.status = 'extracted' OR EXISTS (
+    SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
+))
 AND NOT EXISTS (
     SELECT 1 FROM beliefs b WHERE b.subject_id = c.subject_id AND b.attribute = c.attribute
     AND b.scope_kind = c.scope_kind AND b.scope_ref IS c.scope_ref
@@ -54,6 +56,7 @@ class SQLiteHybridSearch(HybridSearchIndex):
         clock: Clock,
         *,
         enable_vec: bool = True,
+        live_restrictions: bool = False,
     ) -> None:
         self._db = database
         self._registry = registry
@@ -61,6 +64,7 @@ class SQLiteHybridSearch(HybridSearchIndex):
         self._embedder = embedder
         self._clock = clock
         self._enable_vec = enable_vec
+        self._live_restrictions = live_restrictions
         self._hashing = HashingEmbedder()
 
     @override
@@ -99,10 +103,37 @@ class SQLiteHybridSearch(HybridSearchIndex):
                     self._replace(conn, docs, ids, texts)
                 return self._rank(conn, query, request, current)
 
+    def refresh_local(self, *, rebuild: bool = False) -> bool:
+        """Rebuild offline projections within the caller's write transaction."""
+        with self._db.transaction(), self._db.connection() as conn:
+            rows = self._live_rows(conn)
+            ids = [row["claim_id"] for row in rows]
+            hashing = self._hashing
+            identity = EmbeddingBatch(hashing.model_id, hashing.dim, (), True)
+            if rebuild:
+                conn.execute("INSERT INTO fts_claims(fts_claims) VALUES ('optimize')")
+                conn.execute("DROP TABLE fts_claims")
+                conn.execute(
+                    "CREATE VIRTUAL TABLE fts_claims USING fts5("
+                    "body, content='', contentless_delete=1)"
+                )
+                conn.execute("INSERT INTO fts_claims(fts_claims, rank) VALUES ('secure-delete', 1)")
+            if rebuild or not self._is_current(conn, identity, ids):
+                texts = [self._claim_text(row) for row in rows]
+                batch = EmbeddingBatch(
+                    hashing.model_id, hashing.dim, tuple(_hash(text) for text in texts), True
+                )
+                self._replace(conn, batch, ids, texts)
+            if self._enable_vec and load_sqlite_vec(conn):
+                _ensure_vec(conn, identity)
+                return True
+            return False
+
     def _live_rows(self, conn: Connection) -> list[Row]:
         tombstones: dict[str, list[Row]] = defaultdict(list)
         for t in conn.execute(
-            "SELECT subject_id, attribute, category, scope, value_hmac FROM tombstones"
+            """SELECT subject_id, attribute, category, scope, value_hmac FROM tombstones
+            WHERE blocks = '[]'"""
         ):
             tombstones[t["subject_id"]].append(t)
         return [
@@ -186,6 +217,14 @@ class SQLiteHybridSearch(HybridSearchIndex):
                         (claim_id,),
                     )
 
+    def drop_vec(self) -> None:
+        with self._db.connection() as conn:
+            if conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'vec_claims'").fetchone():
+                if not load_sqlite_vec(conn):
+                    raise RuntimeError("Cannot erase an existing vec0 index without sqlite-vec")
+                conn.execute("DROP TABLE vec_claims")
+            conn.execute("DELETE FROM meta WHERE key = 'vec_claims_model'")
+
     def _rank(
         self,
         conn: Connection,
@@ -222,8 +261,8 @@ class SQLiteHybridSearch(HybridSearchIndex):
             row[0]
             for row in conn.execute(
                 """SELECT category FROM restrictions WHERE subject_id = ? AND purpose = ?
-                AND recorded_at <= ? AND (lifted_at IS NULL OR lifted_at > ?)""",
-                (request.subject, request.purpose, now, now),
+                AND (lifted_at IS NULL OR (NOT ? AND lifted_at > ?))""",
+                (request.subject, request.purpose, self._live_restrictions, now),
             )
         ]
         return [
@@ -234,7 +273,10 @@ class SQLiteHybridSearch(HybridSearchIndex):
             and request.purpose in json.loads(row["capture_purposes"])
             and request.purpose
             in (spec := self._registry.attributes[row["attribute"]]).allowed_purposes
-            and not any(_in_category(spec.category, restriction) for restriction in restrictions)
+            and not any(
+                in_category(spec.category, restriction) or row["attribute"] == restriction
+                for restriction in restrictions
+            )
         ]
 
 
@@ -246,10 +288,6 @@ def _identity_json(batch: EmbeddingBatch) -> str:
     return json.dumps(_identity(batch))
 
 
-def _in_category(category: str, target: str) -> bool:
-    return category == target or category.startswith(f"{target}.")
-
-
 def _blocked(claim: Row, category: str, tombstone: Row) -> bool:
     return bool(
         tombstone["scope"] == "subject"
@@ -259,7 +297,7 @@ def _blocked(claim: Row, category: str, tombstone: Row) -> bool:
                 or (
                     tombstone["attribute"] is None
                     and tombstone["category"] is not None
-                    and _in_category(category, tombstone["category"])
+                    and in_category(category, tombstone["category"])
                 )
             )
             and (tombstone["value_hmac"] is None or tombstone["value_hmac"] == claim["value_key"])

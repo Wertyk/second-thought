@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Row
@@ -15,6 +15,7 @@ from second_thought.application.use_cases.read_beliefs import BaselineFact, even
 from second_thought.domain.model.registry import AttributeSpec, Registry
 from second_thought.domain.services.beliefs import Candidate, Invalidation, age_days, project_slot
 from second_thought.domain.services.cascade import Change
+from second_thought.domain.services.forget_plan import in_category
 from second_thought.domain.services.provenance import ClaimOrigin
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.sqlite.cascade import Snapshot, SQLiteCascade, country_changed
@@ -55,19 +56,23 @@ class _Projected:
 
 
 class SQLiteBeliefs:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         database: SQLiteDatabase,
         ledger: SQLiteLedger,
         registry: Registry,
         operations: SQLiteOperations,
+        baseline: SQLiteBaseline,
+        *,
+        refresh_search: Callable[[], bool] | None = None,
     ) -> None:
         self._database = database
         self._ledger = ledger
         self._registry = registry
         self._operations = operations
         self._cascade = SQLiteCascade(database, ledger, operations, registry)
-        self._baseline = SQLiteBaseline(database, ledger)
+        self._baseline = baseline
+        self._refresh_search = refresh_search
 
     def record(
         self,
@@ -78,6 +83,7 @@ class SQLiteBeliefs:
         resolution: bool = False,
         learn: bool = True,
     ) -> None:
+        self._baseline.record(event, claims)
         self._record_effects(event, [claim.origin for claim in claims], resolution=resolution)
         if resolution and learn:
             for claim in claims:
@@ -94,7 +100,8 @@ class SQLiteBeliefs:
             attributes.update(self._marks(event.id))
             for attribute in sorted(attributes):
                 self._project(event.subject, attribute, _Time(now, now), _Cause("event", event.id))
-                self._baseline.project(event.subject, attribute)
+        if claims and self._refresh_search is not None:
+            self._refresh_search()
 
     def _record_effects(
         self,
@@ -276,6 +283,11 @@ class SQLiteBeliefs:
             beliefs,
         )
 
+    @staticmethod
+    def identity_for_claim(row: Row) -> str:
+        slot = _Slot(row["subject_id"], row["attribute"], (row["scope_kind"], row["scope_ref"]))
+        return SQLiteBeliefs._identity(slot, row["value_key"])
+
     def refresh(self, now: datetime) -> None:
         """Refresh time-sensitive opinions at an injected clock tick."""
         with self._database.transaction():
@@ -302,7 +314,6 @@ class SQLiteBeliefs:
                 self._project(
                     subject, attribute, _Time(now, now), _Cause("rebuild", now.isoformat())
                 )
-                self._baseline.project(subject, attribute)
 
     def _slots(self, subject: str | None = None) -> list[tuple[str, str]]:
         with self._database.connection() as connection:
@@ -355,12 +366,15 @@ class SQLiteBeliefs:
     ) -> list[Row]:
         with self._database.connection() as connection:
             rows = connection.execute(
-                """SELECT c.*, e.rowid AS event_order, br.claim_id IS NOT NULL AS resolution
+                """SELECT c.*, e.capture_purposes, e.rowid AS event_order,
+                    br.claim_id IS NOT NULL AS resolution
                 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
                 JOIN events e ON e.event_id = c.event_id
                 LEFT JOIN belief_resolutions br USING (claim_id)
                 WHERE c.subject_id = ? AND c.attribute = ? AND c.recorded_at <= ?
-                    AND e.status = 'extracted' AND c.status = 'active'
+                    AND (e.status = 'extracted' OR EXISTS (
+                        SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
+                    )) AND c.status = 'active'
                     AND (? IS NULL OR c.event_id != ?)
                 ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
                 (subject, attribute, to_millis(time.tx_at), excluded_event, excluded_event),
@@ -406,7 +420,7 @@ class SQLiteBeliefs:
         visible = {
             row["value_key"]: row for row in rows if row["observed_at"] <= to_millis(time.valid_at)
         }
-        revoked = self._revoked(slot, spec, visible)
+        revoked: frozenset[bytes] = frozenset()
         values = {
             key: self._ledger.read_claim(row).value
             for key, row in visible.items()
@@ -515,18 +529,6 @@ class SQLiteBeliefs:
                 )
             return result
 
-    def _revoked(
-        self, slot: _Slot, spec: AttributeSpec, visible: dict[bytes, Row]
-    ) -> frozenset[bytes]:
-        with self._database.connection() as connection:
-            rows = connection.execute(
-                """SELECT value_hmac FROM tombstones WHERE subject_id = ?
-                AND (attribute = ? OR (attribute IS NULL AND category = ?))""",
-                (slot.subject, slot.attribute, spec.category),
-            ).fetchall()
-        values = {row["value_hmac"] for row in rows}
-        return frozenset(visible if None in values else visible.keys() & values)
-
     def _write_conflicts(
         self, conflicts: Sequence[tuple[str, str]], claims: dict[str, Row]
     ) -> None:
@@ -595,6 +597,27 @@ class SQLiteBeliefs:
             self._root(evidence.claim.claim_id, evidence.mass, rendered.claims)
             for evidence in candidate.roots
         ]
+        with self._database.connection() as connection:
+            restricted = {
+                row["purpose"]
+                for row in connection.execute(
+                    """SELECT category, purpose FROM restrictions
+                    WHERE subject_id = ? AND lifted_at IS NULL""",
+                    (slot.subject,),
+                )
+                if in_category(spec.category, row["category"]) or slot.attribute == row["category"]
+            }
+        captured = {
+            purpose
+            for row in rendered.claims.values()
+            if row["value_key"] == candidate.key and row["observed_at"] <= to_millis(now)
+            for purpose in json.loads(row["capture_purposes"])
+        }
+        purposes = [
+            dto.Purpose(purpose)
+            for purpose in spec.allowed_purposes
+            if purpose in captured and purpose not in restricted
+        ]
         return dto.Belief(
             id=self._identity(slot, candidate.key),
             subject=slot.subject,
@@ -615,8 +638,8 @@ class SQLiteBeliefs:
                 half_life_days=spec.half_life_days,
             ),
             flags=flags,
-            purpose_ok=bool(spec.allowed_purposes),
-            purposes=[dto.Purpose(purpose) for purpose in spec.allowed_purposes],
+            purpose_ok=bool(purposes),
+            purposes=purposes,
             would_change_my_mind=[],
         )
 

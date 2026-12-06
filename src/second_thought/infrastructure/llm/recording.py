@@ -45,9 +45,11 @@ class RecordCases(BaseModel):
     health_reimport: str
     gift_question: str
     health_recommendation: str
+    privacy_shipment_question: str
+    privacy_address_confirmation: str
 
 
-RECORD_GROUPS = 4
+RECORD_GROUPS = 6
 
 
 def record_cases(
@@ -142,11 +144,18 @@ def record_cases(
             )
             chat(engine, subject, cases.shipment_question, dto.Purpose.FULFILMENT)
 
+    def privacy_shipment(engine: LedgerEngine) -> None:
+        chat(engine, layla, cases.privacy_shipment_question, dto.Purpose.FULFILMENT)
+
+    def privacy_address(engine: LedgerEngine) -> None:
+        chat(engine, layla, cases.privacy_address_confirmation, dto.Purpose.FULFILMENT)
+
     def run(case: tuple[Callable[[LedgerEngine], None], LedgerEngine]) -> list[dto.Judgment]:
         operation, engine = case
         operation(engine)
         return engine.judgments().judgments
 
     with ThreadPoolExecutor(max_workers=3) as executor:
-        results = executor.map(run, zip((heroes, scope, stakes, echo), engines, strict=True))
+        cases_to_record = (heroes, scope, stakes, echo, privacy_shipment, privacy_address)
+        results = executor.map(run, zip(cases_to_record, engines, strict=True))
         return [row for result in results for row in result]

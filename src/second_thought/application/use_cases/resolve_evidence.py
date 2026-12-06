@@ -74,7 +74,10 @@ class ResolveEvidence:
             return dto.VerifyResponse(status="not_found", graph_delta=dto.GraphDelta())
         record = snapshot.record
         if record.timeout:
-            return dto.VerifyResponse(status="timeout", record=record, graph_delta=dto.GraphDelta())
+            visible = None if self._ingest.would_quarantine(self._record_event(record)) else record
+            return dto.VerifyResponse(
+                status="timeout", record=visible, graph_delta=dto.GraphDelta()
+            )
 
         spec = self._registry.attributes[record.attribute]
         if tool == dto.LookupTool.CRM and self._crm_is_old(record, snapshot.observed_at, now):
@@ -100,6 +103,8 @@ class ResolveEvidence:
                 idempotency_key=key,
             )
         )
+        if result.blocked_count or result.event.status == "shredded" or result.pending_consents:
+            return dto.VerifyResponse(status="not_found", graph_delta=dto.GraphDelta())
         belief = self._beliefs.belief(record.subject, record.attribute).candidates[0]
         if tool == dto.LookupTool.LOYALTY and record.attribute == "loyalty_tier":
             self._settle_refunds(record.subject, result.event.id, now)
@@ -123,7 +128,13 @@ class ResolveEvidence:
 
     def _settle_refunds(self, subject: str, event_id: str, now: datetime) -> None:
         attribute = "loyalty_tier"
-        candidates = self._beliefs.projection.current(subject, now, attribute)
+        candidates = [
+            row
+            for row in self._beliefs.projection.current(subject, now, attribute)
+            if dto.Purpose.SUPPORT in row.purposes
+        ]
+        if not candidates:
+            return
         result = self._gate.run(
             GateRequest(
                 _REFUND,
@@ -306,13 +317,36 @@ class ResolveEvidence:
                     recorded_at=now,
                 )
 
+    @staticmethod
+    def _record_event(record: dto.SoRRecord) -> dto.EventRequest:
+        return dto.EventRequest(
+            subject=record.subject,
+            channel=record.tool,
+            who=f"system:{record.tool}",
+            fields={record.attribute: record.value},
+        )
+
     def sor(self) -> dto.SoRResponse:
-        return dto.SoRResponse(records=[row.record for row in self._simulator.list()])
+        return dto.SoRResponse(
+            records=[
+                row.record
+                for row in self._simulator.list()
+                if not self._ingest.would_quarantine(self._record_event(row.record))
+            ]
+        )
 
     def set_sor(self, record: dto.SoRRecord) -> dto.SoRRecord:
         tool = self._registry.verifications[record.tool]
         if tool.resolves != "all" and record.attribute not in tool.resolves:
             raise OperationConflict("The tool does not resolve that attribute")
-        now = self._clock.now()
-        self._simulator.upsert(RecordSnapshot(record, now, now))
+        with self._uow.transaction():
+            event = self._record_event(record)
+            blocked = self._ingest.would_quarantine(event)
+            if blocked:
+                self._ingest.execute(event)
+            else:
+                now = self._clock.now()
+                self._simulator.upsert(RecordSnapshot(record, now, now))
+        if blocked:
+            raise OperationConflict("A forgetting tombstone blocks this record")
         return record

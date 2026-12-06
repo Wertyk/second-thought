@@ -12,15 +12,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, cast
 
+from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
+from pydantic import AliasChoices, Field, SecretStr
+
 from second_thought.application import dto
+from second_thought.application.ports import Signer
 from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder
-from second_thought.application.ports.storage import Clock, HybridSearchIndex, JudgmentLog, KeyVault
+from second_thought.application.ports.storage import Clock, JudgmentLog, KeyVault
 from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.testing import FakeEngine
 from second_thought.application.testing_fixtures import DEMO_NOW
 from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.decide_action import DecideAction
 from second_thought.application.use_cases.engine import Engine, ResourceNotFound
+from second_thought.application.use_cases.forget import Forget, canonical_receipt
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
@@ -33,12 +38,14 @@ from second_thought.application.use_cases.run_eval import (
     Policy,
 )
 from second_thought.domain.model.registry import Registry
+from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
-from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
+from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault, rotate_master_key
 from second_thought.infrastructure.crypto.master_key import load_master_key
+from second_thought.infrastructure.crypto.signing import ReceiptSigner, verify_signature
 from second_thought.infrastructure.embeddings.cache import EmbeddingCache
-from second_thought.infrastructure.embeddings.embedder import OllamaEmbedder
+from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, OllamaEmbedder
 from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddingProbe
 from second_thought.infrastructure.eval.artifacts import Split, read_api_results, read_calibration
 from second_thought.infrastructure.eval.report import write_report
@@ -73,6 +80,7 @@ from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.budget import SQLiteBudget
 from second_thought.infrastructure.sqlite.capabilities import check_sqlite
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
+from second_thought.infrastructure.sqlite.forgetting import SQLiteForgetting
 from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
@@ -94,6 +102,11 @@ type EngineMode = Literal["fake", "real", "unconfigured"]
 class _RuntimeSettings(Settings):
     engine: EngineMode = "unconfigured"
     embed_probe: bool = False
+    st_signing_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SIGNING_KEY", "ST_SIGNING_KEY"),
+    )
+    new_master_key: SecretStr | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +143,7 @@ class Runtime:
 class ModelAdapters:
     chat: ChatModel
     embedder: Embedder
-    search: HybridSearchIndex
+    search: SQLiteHybridSearch
     judgments: JudgmentLog
     budget: BudgetGuard
 
@@ -182,7 +195,7 @@ def build_model_adapters(  # noqa: PLR0913
     return ModelAdapters(
         chat,
         embedder,
-        SQLiteHybridSearch(database, registry, vault, embedder, clock),
+        SQLiteHybridSearch(database, registry, vault, embedder, clock, live_restrictions=True),
         judgments,
         budget,
     )
@@ -258,7 +271,7 @@ def _suggestions(scenarios: ScenarioSet) -> list[dto.ChatSuggestion]:
 
 
 def _ledger_engine(
-    settings: Settings,
+    settings: _RuntimeSettings,
     scenarios: ScenarioSet,
     app_version: str,
     *,
@@ -273,12 +286,14 @@ def _ledger_engine(
         else Path("var/dev_master.key"),
     )
     now = settings.demo_now or DEMO_NOW
+    signer = _receipt_signer(settings)
     return _assemble_ledger(
         settings.data_dir / "sessions" / "default.st.db",
         now,
         scenarios.customers,
         registry,
         master_key=master_key,
+        signer=signer,
         meta=_real_meta(
             settings, registry, scenarios.customers, now, app_version, _suggestions(scenarios)
         ),
@@ -344,15 +359,16 @@ def _assemble_ledger(  # noqa: PLR0913
     policy: Policy | None = None,
     records: Sequence[RecordSnapshot] = (),
     runtime: _ModelRuntime | None = None,
+    signer: Signer | None = None,
 ) -> LedgerEngine:
     database = SQLiteDatabase(path)
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
     clock = SimClock(now)
     operations = SQLiteOperations(database, store, vault, registry)
-    projection = SQLiteBeliefs(database, store, registry, operations)
-    projection.rebuild(clock.now())
-    offline = OfflineRules(registry)
+    baseline_db = SQLiteDatabase(path.with_suffix(".baseline.db"))
+    baseline = SQLiteBaseline(baseline_db, SQLiteKeyVault(baseline_db, master_key))
+    baseline.backfill(database, store)
     adapters = None
     models = None
     if runtime is not None:
@@ -365,17 +381,38 @@ def _assemble_ledger(  # noqa: PLR0913
             budget=runtime.budget,
             recorder=runtime.recorder,
         )
-        if runtime.settings.llm_mode != "offline":
-            models = EngineModels(
-                adapters.chat,
-                runtime.loop,
-                offline,
-                registry=registry,
-                projection=projection,
-                clock=clock,
-                evidence=ModelEvidence(database, store, operations, registry, vault),
-                checks=Postchecks(registry, vault),
-            )
+    search = (
+        adapters.search
+        if adapters is not None
+        else SQLiteHybridSearch(
+            database, registry, vault, HashingEmbedder(), clock, live_restrictions=True
+        )
+    )
+    projection = SQLiteBeliefs(
+        database,
+        store,
+        registry,
+        operations,
+        baseline,
+        refresh_search=search.refresh_local if policy is None else None,
+    )
+    privacy = SQLiteForgetting(database, store, vault, registry, projection, operations)
+    privacy.attach_indexes(search, baseline)
+    projection.rebuild(clock.now())
+    if policy is None:
+        search.refresh_local()
+    offline = OfflineRules(registry)
+    if runtime is not None and adapters is not None and runtime.settings.llm_mode != "offline":
+        models = EngineModels(
+            adapters.chat,
+            runtime.loop,
+            offline,
+            registry=registry,
+            projection=projection,
+            clock=clock,
+            evidence=ModelEvidence(database, store, operations, registry, vault),
+            checks=Postchecks(registry, vault),
+        )
     ingest_type = IngestEvent if policy is None else EvalIngest
     ingest = ingest_type(
         store,
@@ -386,13 +423,16 @@ def _assemble_ledger(  # noqa: PLR0913
         registry=registry,
         projection=projection,
         models=models,
+        privacy=privacy,
     )
     simulator = SQLiteRecordSimulator(database, vault)
     with database.transaction():
         if records and not simulator.list():
             for record in records:
                 simulator.upsert(record)
-    beliefs = ReadBeliefs(projection, clock, registry, database, customers)
+    beliefs = ReadBeliefs(projection, clock, registry, database, customers, privacy=privacy)
+    forget = Forget(privacy, beliefs, clock, signer or DemoSigner())
+    forget.recover()
     resolve = ResolveEvidence(ingest, beliefs, operations, simulator, registry, clock, database)
     gate_type = {"naive": NaiveGate, "always-verify": AlwaysVerifyGate}.get(
         policy or "", DecideAction
@@ -434,11 +474,15 @@ def _assemble_ledger(  # noqa: PLR0913
         turns,
         resolve,
         operations,
-        meta,
+        meta.model_copy(update={"signing_key": forget.signing_key()}),
+        privacy=forget,
+        search=search if policy is None else None,
         eval_results=read_api_results if policy is None else None,
         eval_calibration=read_calibration if policy is None else None,
         runtime_meta=runtime_meta if adapters is not None else None,
-        judgment_log=adapters.judgments if adapters is not None else None,
+        judgment_log=adapters.judgments
+        if adapters is not None
+        else SQLiteJudgments(database, vault),
     )
 
 
@@ -461,7 +505,7 @@ def run_evaluation(
 
 def seed_ledger() -> dto.BatchEventResponse:
     scenarios = _scenarios()
-    engine = _ledger_engine(Settings(), scenarios, version("second-thought"))
+    engine = _ledger_engine(_RuntimeSettings(), scenarios, version("second-thought"))
     return engine.import_events(scenarios.imports)
 
 
@@ -504,7 +548,7 @@ def record_replay(budget_usd: Decimal) -> int:
         engines = []
         try:
             for index in range(RECORD_GROUPS):
-                settings = Settings(
+                settings = _RuntimeSettings(
                     llm_mode="live",
                     llm_endpoint="local_daemon",
                     ollama_api_key=None,
@@ -538,3 +582,37 @@ def export_replay() -> int:
     )
     print(f"Exported {count} replay fixtures.")
     return 0
+
+
+def _receipt_signer(settings: _RuntimeSettings) -> ReceiptSigner:
+    secret = settings.st_signing_key
+    return ReceiptSigner(
+        secret.get_secret_value() if secret is not None else None, Path("var/dev_signing.key")
+    )
+
+
+def verify_receipt_file(path: Path) -> bool:
+    receipt = dto.ForgetReceipt.model_validate_json(path.read_bytes())
+    return verify_signature(receipt.signer, canonical_receipt(receipt), receipt.signature)
+
+
+def rotate_session_master_key() -> int:
+    settings = _RuntimeSettings()
+    path = settings.data_dir / "sessions" / "default.st.db"
+    if not path.is_file():
+        raise ValueError("The session database is unavailable")
+    if settings.new_master_key is None:
+        raise ValueError("Set NEW_MASTER_KEY to the replacement base64 master key")
+    new = load_master_key(
+        settings.new_master_key.get_secret_value(),
+        Path("var/dev_master.key"),
+        setting="NEW_MASTER_KEY",
+    )
+    old = load_master_key(
+        settings.st_master_key.get_secret_value() if settings.st_master_key is not None else None,
+        Path("var/dev_master.key"),
+    )
+    try:
+        return rotate_master_key(SQLiteDatabase(path), path.with_suffix(".baseline.db"), old, new)
+    except InvalidUnwrap:
+        raise ValueError("The current master key does not open the session keys") from None

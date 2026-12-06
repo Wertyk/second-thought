@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[{\"attribute\":\"delivery_address\",\"value\":\"Building 89 zqaddresssentinel\",\"evidence_quote\":\"My new address is Building 89 zqaddresssentinel\",\"basis\":\"stated\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"now\",\"expression\":\"new\"}}],\"premises\":[],\"forget_target\":null,\"restrict_target\":null}"
+}

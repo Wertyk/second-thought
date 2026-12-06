@@ -144,7 +144,7 @@ def test_schema_pragmas_and_event_shredding(
         assert shredded["shredded_at"] == to_millis(NOW)
         assert shredded["shred_receipt_id"] == "receipt-test"
         assert shredded["observed_at"] == row["observed_at"]
-        assert shredded["payload_dek"] == row["payload_dek"]
+        assert shredded["payload_dek"] == ""
         assert conn.execute("SELECT count(*) FROM deks").fetchone()[0] == 1
 
     with pytest.raises(KeyError, match="Record key is unavailable"):

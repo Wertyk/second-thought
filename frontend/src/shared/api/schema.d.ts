@@ -797,6 +797,8 @@ export interface components {
         /** ConsentResponse */
         ConsentResponse: {
             graph_delta: components["schemas"]["GraphDelta"];
+            /** Receipt Id */
+            receipt_id?: string | null;
             request: components["schemas"]["PendingConsent"];
             /**
              * Status
@@ -831,11 +833,31 @@ export interface components {
         DecisionKind: "ACT" | "ACT_DESPITE_DOUBT" | "ASK" | "VERIFY" | "ESCALATE" | "REFUSE_PURPOSE";
         /** ErasureCounts */
         ErasureCounts: {
+            /** @default 0 */
+            actions_flagged: components["schemas"]["Count"];
+            /** @default 0 */
+            actions_paused: components["schemas"]["Count"];
+            /** @default 0 */
+            beliefs_recomputed: components["schemas"]["Count"];
             beliefs_revoked: components["schemas"]["Count"];
             claims_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            decisions_shredded: components["schemas"]["Count"];
+            /** @default 0 */
+            deks_destroyed: components["schemas"]["Count"];
+            /** @default 0 */
+            derived_claims_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            edges_deleted: components["schemas"]["Count"];
             events_shredded: components["schemas"]["Count"];
+            /** @default 0 */
+            fts_docs_deleted: components["schemas"]["Count"];
             /** Fts Rebuilt */
             fts_rebuilt: boolean;
+            /** @default 0 */
+            judgments_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            siblings_redacted: components["schemas"]["Count"];
             summaries_rewritten: components["schemas"]["Count"];
             vectors_deleted: components["schemas"]["Count"];
         };
@@ -991,6 +1013,8 @@ export interface components {
             /** Conflicts */
             conflicts: components["schemas"]["Conflict"][];
             event: components["schemas"]["Event"];
+            /** Pending Consents */
+            pending_consents?: components["schemas"]["PendingConsent"][];
         };
         /** EvidenceRoot */
         EvidenceRoot: {
@@ -1035,6 +1059,10 @@ export interface components {
             /** Affected Events */
             affected_events: string[];
             counts: components["schemas"]["ErasureCounts"];
+            /** Direct Events */
+            direct_events?: string[];
+            /** Flagged Actions */
+            flagged_actions?: string[];
             /** @default 0 */
             judgments_deleted: components["schemas"]["Count"];
             /** Paused Actions */
@@ -1045,7 +1073,11 @@ export interface components {
         };
         /** ForgetReceipt */
         ForgetReceipt: {
+            /** Baseline Events */
+            baseline_events?: string[];
             erased: components["schemas"]["ErasureCounts"];
+            /** Events Shredded */
+            events_shredded?: string[];
             hygiene: components["schemas"]["Hygiene"];
             /** Id */
             id: string;
@@ -1057,8 +1089,20 @@ export interface components {
             leak_probe: components["schemas"]["LeakProbeResponse"];
             /** Not Covered */
             not_covered: string[];
+            /**
+             * Operation
+             * @default forget
+             * @enum {string}
+             */
+            operation: "forget" | "consent";
             /** Prev Receipt Hash */
             prev_receipt_hash?: string | null;
+            /**
+             * Receipt Version
+             * @default 1
+             * @constant
+             */
+            receipt_version: 1;
             request: components["schemas"]["ForgetRequest"];
             restriction?: components["schemas"]["Restriction"] | null;
             /**
@@ -1067,6 +1111,8 @@ export interface components {
              */
             signature: string;
             signer: components["schemas"]["SigningKey"];
+            /** Sim Time */
+            sim_time?: string | null;
             /** Subject */
             subject: string;
             /** Synthetic */
@@ -1087,6 +1133,7 @@ export interface components {
              */
             kind: "fact" | "event" | "category" | "subject";
             restrict_purpose?: components["schemas"]["Purpose"] | null;
+            restrict_target?: components["schemas"]["NonEmpty"] | null;
             target?: components["schemas"]["NonEmpty"] | null;
         };
         /** ForgetResponse */
@@ -1205,9 +1252,21 @@ export interface components {
         Hygiene: {
             /** Fts Rebuilt */
             fts_rebuilt: boolean;
+            /**
+             * Secure Delete
+             * @default false
+             */
+            secure_delete: boolean;
             storage_hits?: components["schemas"]["Count"] | null;
             /** Vacuumed */
             vacuumed: boolean;
+            /**
+             * Vec Rebuilt
+             * @default false
+             */
+            vec_rebuilt: boolean;
+            /** @default 0 */
+            wal_bytes_after: components["schemas"]["Count"];
             /** Wal Checkpointed */
             wal_checkpointed: boolean;
         };
@@ -1282,7 +1341,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "passed" | "failed" | "inconclusive";
+            status: "passed" | "failed" | "inconclusive" | "not_run";
             storage_hits?: components["schemas"]["Count"] | null;
             /** Subject */
             subject: string;
@@ -1350,6 +1409,8 @@ export interface components {
             attribute: string;
             /** Id */
             id: string;
+            /** Prompt */
+            prompt?: string | null;
             /**
              * Requested At
              * Format: date-time
@@ -1561,8 +1622,18 @@ export interface components {
         };
         /** Tombstone */
         Tombstone: {
+            /** Blocks */
+            blocks?: string[];
             /** Category */
             category: string;
+            /** Consent Required For */
+            consent_required_for?: string[];
+            /** Id */
+            id?: string | null;
+            /** Scope */
+            scope?: ("attribute" | "category" | "subject" | "event") | null;
+            /** Slot Hmac */
+            slot_hmac?: string | null;
             /** Value Hmac */
             value_hmac: string;
         };

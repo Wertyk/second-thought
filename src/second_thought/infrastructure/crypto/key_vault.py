@@ -2,7 +2,9 @@
 
 import hmac
 from collections.abc import Mapping
+from pathlib import Path
 from secrets import token_bytes
+from sqlite3 import Connection
 from typing import override
 from urllib.parse import quote
 from uuid import uuid4
@@ -36,10 +38,14 @@ class SQLiteKeyVault(KeyVault):
         self._master_kek = _derive(master_key, b"st/kek/v1")
         self._value_key = _derive(master_key, b"st/value-key/v1")
         self._reference_key = _derive(master_key, b"st/ledger-reference/v1")
+        with database.connection() as conn:
+            keys = _stored_index_keys(conn, "main", self._master_kek)
+        if keys is not None:
+            self._value_key, self._reference_key = keys
 
     def _subject_kek(self, subject: str, wrapped_seed: bytes) -> bytes:
         seed = aes_key_unwrap(self._master_kek, wrapped_seed)
-        return _derive(seed, b"st/subject-kek/v1/" + subject.encode())
+        return _subject_key(subject, seed)
 
     @override
     def seal(
@@ -127,3 +133,91 @@ class SQLiteKeyVault(KeyVault):
 
     def reference_token(self, kind: str, value: str) -> str:
         return hmac.digest(self._reference_key, f"{kind}|{value}".encode(), "sha256").hex()
+
+
+def _subject_key(subject: str, seed: bytes) -> bytes:
+    return _derive(seed, b"st/subject-kek/v1/" + subject.encode())
+
+
+_INDEX_KEY_ROW = "wrapped_index_keys"
+
+
+def _stored_index_keys(
+    conn: Connection,
+    database: str,
+    master_kek: bytes,
+) -> tuple[bytes, bytes] | None:
+    row = conn.execute(
+        f"SELECT value FROM {database}.meta WHERE key = ?",  # noqa: S608
+        (_INDEX_KEY_ROW,),
+    ).fetchone()
+    if row is None:
+        return None
+    joined = aes_key_unwrap(master_kek, bytes.fromhex(row[0]))
+    return joined[:KEY_BYTES], joined[KEY_BYTES:]
+
+
+def rotate_master_key(database: SQLiteDatabase, baseline_path: Path, old: bytes, new: bytes) -> int:
+    """Rotate both stores offline, preserving keyed slot and idempotency identities."""
+    if old == new:
+        raise ValueError("The replacement master key must differ from the current key")
+    if len(new) != KEY_BYTES:
+        raise ValueError("The replacement master key must contain 32 bytes")
+    with database.lock, database.connection() as conn:
+        names = ["main"]
+        if baseline_path.is_file():
+            conn.execute("ATTACH DATABASE ? AS baseline", (str(baseline_path),))
+            names.append("baseline")
+        try:
+            # SQLite's multi-file commit uses a super-journal outside WAL mode.
+            for name in names:
+                conn.execute(f"PRAGMA {name}.journal_mode = DELETE")
+                conn.execute(f"PRAGMA {name}.synchronous = FULL")
+                conn.execute(f"PRAGMA {name}.secure_delete = ON")
+            conn.execute("BEGIN EXCLUSIVE")
+            count = sum(_rotate_store(conn, name, old, new) for name in names)
+            conn.execute("COMMIT")
+        finally:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            for name in names:
+                conn.execute(f"PRAGMA {name}.journal_mode = WAL")
+        return count
+
+
+def _rotate_store(conn: Connection, database: str, old: bytes, new: bytes) -> int:
+    # SQL identifiers come exclusively from the hard-coded names in rotate_master_key.
+    old_kek, new_kek = (_derive(key, b"st/kek/v1") for key in (old, new))
+    keys = _stored_index_keys(conn, database, old_kek) or (
+        _derive(old, b"st/value-key/v1"),
+        _derive(old, b"st/ledger-reference/v1"),
+    )
+    count = 0
+    subjects = conn.execute(f"SELECT subject_id, wrapped FROM {database}.subject_keys").fetchall()  # noqa: S608
+    for subject, wrapped in subjects:
+        old_subject = _subject_key(subject, aes_key_unwrap(old_kek, wrapped))
+        seed = token_bytes(KEY_BYTES)
+        new_subject = _subject_key(subject, seed)
+        keys_in_use = conn.execute(
+            f"SELECT dek_id, wrapped FROM {database}.deks WHERE subject_id = ?",  # noqa: S608
+            (subject,),
+        ).fetchall()
+        conn.executemany(
+            f"UPDATE {database}.deks SET wrapped = ? WHERE dek_id = ?",  # noqa: S608
+            (
+                (aes_key_wrap(new_subject, aes_key_unwrap(old_subject, data)), dek_id)
+                for dek_id, data in keys_in_use
+            ),
+        )
+        count += len(keys_in_use)
+        conn.execute(
+            f"""UPDATE {database}.subject_keys SET wrapped = ?, master_version = master_version + 1
+            WHERE subject_id = ?""",  # noqa: S608
+            (aes_key_wrap(new_kek, seed), subject),
+        )
+    conn.execute(
+        f"""INSERT INTO {database}.meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE
+        SET value = excluded.value""",  # noqa: S608
+        (_INDEX_KEY_ROW, aes_key_wrap(new_kek, b"".join(keys)).hex()),
+    )
+    return count

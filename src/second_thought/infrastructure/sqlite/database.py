@@ -6,6 +6,7 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import RLock
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _PRAGMAS = """
@@ -29,6 +30,7 @@ def from_millis(when: int) -> datetime:
 class SQLiteDatabase:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.lock = RLock()
         self._active: ContextVar[sqlite3.Connection | None] = ContextVar(
             "ledger_connection", default=None
         )
@@ -51,7 +53,12 @@ class SQLiteDatabase:
             if legacy:
                 connection.execute("ALTER TABLE judgment_inputs RENAME TO legacy_judgment_inputs")
                 connection.execute("ALTER TABLE llm_judgments RENAME TO legacy_llm_judgments")
-            connection.executescript(body.strip().removesuffix("COMMIT;"))
+            statement = ""
+            for line in body.strip().removesuffix("COMMIT;").splitlines(keepends=True):
+                statement += line
+                if sqlite3.complete_statement(statement):
+                    connection.execute(statement)
+                    statement = ""
             if legacy:
                 _migrate_judgments(connection)
             connection.execute("COMMIT")
@@ -68,11 +75,25 @@ class SQLiteDatabase:
             yield connection
 
     @contextmanager
+    def snapshot(self) -> Generator[sqlite3.Connection]:
+        current = self._active.get()
+        if current is not None:
+            yield current
+            return
+        with self.connection() as connection:
+            connection.execute("BEGIN")
+            token = self._active.set(connection)
+            try:
+                yield connection
+            finally:
+                self._active.reset(token)
+
+    @contextmanager
     def transaction(self) -> Generator[None]:
         if self._active.get() is not None:
             yield
             return
-        with self.connection() as connection:
+        with self.lock, self.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             token = self._active.set(connection)
             try:

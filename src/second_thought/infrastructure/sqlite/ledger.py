@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from sqlite3 import Row
 from typing import override
+from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -143,7 +144,7 @@ class SQLiteLedger(EventStore):
             )
 
     @override
-    def append_claims(self, claims: Sequence[LedgerClaim]) -> None:
+    def append_claims(self, claims: Sequence[LedgerClaim], *, status: str = "active") -> None:
         with self._database.transaction(), self._database.connection() as connection:
             for claim in claims:
                 origin = claim.origin
@@ -163,7 +164,7 @@ class SQLiteLedger(EventStore):
                         valid_from, valid_from_hi, valid_to, future_dated, observed_at,
                         recorded_at, status, extractor
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, 'active', ?)""",
+                        ?, ?, ?, ?)""",
                     (
                         origin.claim_id,
                         claim.event_id,
@@ -192,6 +193,7 @@ class SQLiteLedger(EventStore):
                         ),
                         to_millis(provenance.observed_at),
                         to_millis(claim.recorded_at),
+                        status,
                         claim.extractor,
                     ),
                 )
@@ -212,7 +214,7 @@ class SQLiteLedger(EventStore):
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT c.* FROM claims c JOIN deks d ON c.dek_id = d.dek_id
-                WHERE c.event_id = ? ORDER BY c.attribute, c.claim_id""",
+                WHERE c.event_id = ? AND c.status = 'active' ORDER BY c.attribute, c.claim_id""",
                 (event_id,),
             )
             return [self.read_claim(row) for row in rows]
@@ -245,6 +247,7 @@ class SQLiteLedger(EventStore):
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT e.* FROM events e WHERE e.subject_id = ? AND e.recorded_at <= ?
+                AND e.status <> 'pending_extraction'
                 AND (? IS NULL OR EXISTS (
                     SELECT 1 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
                     WHERE c.event_id = e.event_id AND c.attribute = ? AND c.status = 'active'
@@ -296,6 +299,39 @@ class SQLiteLedger(EventStore):
             )
             return [claim_origin(row) for row in rows]
 
+    def redact_evidence(self, claim_id: str, receipt_id: str, now: datetime) -> None:
+        """Preserve an independent claim under a new key and a content-free origin."""
+        with self._database.connection() as conn:
+            row = conn.execute("SELECT * FROM claims WHERE claim_id = ?", (claim_id,)).fetchone()
+            if row is None:
+                return
+            subject = row["subject_id"]
+            value = self._vault.open(
+                subject,
+                row["dek_id"],
+                {"value_ct": row["value_ct"]},
+                table="claims",
+                record_id=claim_id,
+            )
+            retained = self._vault.seal(subject, claim_id, value, table="claims")
+            anchor = uuid4().hex
+            conn.execute(
+                """INSERT INTO events(event_id, subject_id, channel, speaker_role, speaker_ref,
+                verification, observed_at, recorded_at, capture_purposes, payload_ct, payload_dek,
+                status, shredded_at, shred_receipt_id)
+                SELECT ?, subject_id, 'redacted', speaker_role, speaker_ref, verification,
+                observed_at, recorded_at, capture_purposes, NULL, '', 'shredded', ?, ?
+                FROM events WHERE event_id = ?""",
+                (anchor, to_millis(now), receipt_id, row["event_id"]),
+            )
+            conn.execute(
+                "UPDATE claims SET event_id = ?, dek_id = ?, value_ct = ?, quote_ct = NULL "
+                "WHERE claim_id = ?",
+                (anchor, retained.dek_id, retained.ciphertexts["value_ct"], claim_id),
+            )
+            conn.execute("INSERT OR IGNORE INTO redacted_evidence VALUES (?)", (claim_id,))
+            self._vault.shred(subject, row["dek_id"])
+
     @override
     def clear_payload(self, event_id: str, *, receipt_id: str, shredded_at: datetime) -> None:
         with self._database.transaction(), self._database.connection() as connection:
@@ -307,7 +343,8 @@ class SQLiteLedger(EventStore):
             if row is not None:
                 self._vault.shred(row["subject_id"] or "", row["payload_dek"])
                 connection.execute(
-                    """UPDATE events SET payload_ct = NULL, status = 'shredded', shredded_at = ?,
+                    """UPDATE events SET payload_ct = NULL, payload_dek = '',
+                        status = 'shredded', shredded_at = ?,
                         shred_receipt_id = ? WHERE event_id = ?""",
                     (to_millis(shredded_at), receipt_id, event_id),
                 )

@@ -212,7 +212,10 @@ def test_multivalued_denials_and_rule_discount() -> None:
 
 
 def _projection_rows(path: Path) -> tuple[list[tuple[object, ...]], list[tuple[object, ...]]]:
-    with closing(sqlite3.connect(path)) as db:
+    with (
+        closing(sqlite3.connect(path)) as db,
+        closing(sqlite3.connect(path.with_suffix(".baseline.db"))) as baseline,
+    ):
         return (
             cast(
                 "list[tuple[object, ...]]",
@@ -220,8 +223,9 @@ def _projection_rows(path: Path) -> tuple[list[tuple[object, ...]], list[tuple[o
             ),
             cast(
                 "list[tuple[object, ...]]",
-                db.execute(
-                    "SELECT * FROM baseline_facts ORDER BY subject_id, attribute"
+                baseline.execute(
+                    """SELECT subject_id, attribute, event_id, value_key FROM baseline_documents
+                    WHERE attribute IS NOT NULL ORDER BY document_id"""
                 ).fetchall(),
             ),
         )
@@ -282,7 +286,6 @@ def test_asof_prefix_and_incremental_projection_match_rebuild(
         assert incremental[1]
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("DELETE FROM beliefs")
-            db.execute("DELETE FROM baseline_facts")
         environment.setenv("DEMO_NOW", (NOW + timedelta(seconds=len(values))).isoformat())
         rebuilt = build_runtime("real").engine
         assert isinstance(rebuilt, LedgerEngine)

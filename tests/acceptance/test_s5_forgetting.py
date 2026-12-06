@@ -1,0 +1,611 @@
+"""S5 acceptance against the public real engine and its on-disk database."""
+
+import json
+import os
+import sqlite3
+from base64 import b64decode, b64encode
+from collections.abc import AsyncIterator
+from contextlib import closing
+from datetime import timedelta
+from hashlib import sha256
+from pathlib import Path
+from secrets import token_bytes
+from typing import cast
+
+import httpx
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from second_thought.application import dto
+from second_thought.application.ports.storage import JudgmentRecord
+from second_thought.application.use_cases.engine import Engine, ResourceNotFound
+from second_thought.application.use_cases.forget import canonical_receipt
+from second_thought.application.use_cases.ingest_event import EventImport
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
+from second_thought.bootstrap import build_runtime
+from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
+from second_thought.infrastructure.crypto.signing import verify_signature
+from second_thought.infrastructure.registry.scenarios import ScenarioSet
+from second_thought.infrastructure.sqlite.database import SQLiteDatabase
+from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
+from second_thought.interfaces.cli.main import main
+from second_thought.interfaces.http.app import create_app
+
+pytestmark = pytest.mark.skipif("not real_engine", reason="requires the real SQLite engine")
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+async def web(engine: Engine) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=create_app(engine_mode="real"))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield client
+
+
+def _contents(database: Path) -> tuple[bytes, bytes]:
+    wal = database.with_name(f"{database.name}-wal")
+    return database.read_bytes(), wal.read_bytes() if wal.exists() else b""
+
+
+@pytest.mark.anyio
+async def test_http_preview_is_byte_read_only_and_receipt_verifies(
+    engine: Engine,
+    layla: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    web: httpx.AsyncClient,
+) -> None:
+    ledger = cast("LedgerEngine", engine)
+    before = _contents(ledger.session_db_path())
+    endpoint = f"/api/subjects/{layla}/forget"
+    response = await web.post(f"{endpoint}/preview", json={"target": "health_condition"})
+    assert response.status_code == 200
+    preview = dto.ForgetPreview.model_validate(response.json())
+    assert preview.affected_events == ["E04", "E05", "E06"]
+    assert _contents(ledger.session_db_path()) == before
+
+    executed = await web.post(endpoint, json={"target": "health_condition"})
+    assert executed.status_code == 200
+    receipt = dto.ForgetResponse.model_validate(executed.json()).receipt
+    assert receipt.erased == preview.counts.model_copy(update={"fts_rebuilt": True})
+    assert receipt.id
+    assert (await web.get(f"/api/receipts/{receipt.id}")).json() == executed.json()["receipt"]
+    assert (
+        await web.get("/.well-known/second-thought-signing-key")
+    ).json() == receipt.signer.model_dump()
+    verification = await web.post(
+        "/api/receipts/verify", json={"receipt": executed.json()["receipt"]}
+    )
+    assert verification.json() == {"id": receipt.id, "valid": True}
+
+    local_file = tmp_path / "receipt.json"
+    local_file.write_text(receipt.model_dump_json())
+    assert main(["verify-receipt", str(local_file)]) == 0
+    assert capsys.readouterr().out.strip() == "VALID"
+    local_file.write_text(receipt.model_copy(update={"events_shredded": []}).model_dump_json())
+    assert main(["verify-receipt", str(local_file)]) == 1
+    assert capsys.readouterr().out.strip() == "INVALID"
+
+
+def test_subject_forget_erases_future_claims_and_revisions_after_rewind(
+    engine: Engine,
+    layla: str,
+    scenarios: ScenarioSet,
+) -> None:
+    db = cast("LedgerEngine", engine).session_db_path()
+    with closing(sqlite3.connect(db)) as conn:
+        old_claim_ids = {
+            row[0]
+            for row in conn.execute(
+                "SELECT claim_id FROM claims WHERE subject_id = ?",
+                (layla,),
+            )
+        }
+        old_beliefs = {
+            row[0]
+            for row in conn.execute(
+                "SELECT belief_id FROM beliefs WHERE subject_id = ?",
+                (layla,),
+            )
+        }
+    assert old_claim_ids
+    assert old_beliefs
+    engine.clock(dto.ClockRequest(now=scenarios.demo_now - timedelta(days=365)))
+    request = dto.ForgetRequest(kind="subject")
+    preview = engine.forget_preview(layla, request)
+    assert preview.counts.claims_deleted == len(old_claim_ids)
+    actual = engine.forget(layla, request).receipt
+    assert actual.events_shredded == preview.affected_events
+    engine.clock(dto.ClockRequest(now=scenarios.demo_now))
+    inspector = engine.inspector(layla, dto.InspectorQuery())
+    assert not inspector.groups
+    assert {row.id for row in inspector.events if row.status == "shredded"} == set(
+        actual.events_shredded
+    )
+    graph = engine.graph(layla, dto.GraphQuery())
+    assert not any(node.data.type in {"claim", "belief"} for node in graph.nodes)
+    assert {row.id for row in graph.timeline if row.status == "shredded"} == set(
+        actual.events_shredded
+    )
+    for attribute in preview.affected_attributes:
+        historic = engine.as_of(layla, dto.AsOfQuery(attribute=attribute))
+        assert historic.belief is historic.current is None
+    with closing(sqlite3.connect(db)) as conn:
+        assert not conn.execute("SELECT 1 FROM claims WHERE subject_id = ?", (layla,)).fetchone()
+        assert not conn.execute("SELECT 1 FROM beliefs WHERE subject_id = ?", (layla,)).fetchone()
+        assert not old_beliefs.intersection(
+            row[0] for row in conn.execute("SELECT belief_id FROM belief_events")
+        )
+
+
+@pytest.mark.parametrize(("erase", "survives"), [("O02", "O03"), ("O03", "O02")])
+def test_omar_keeps_exactly_the_other_independent_tier_root(
+    engine: Engine,
+    scenarios: ScenarioSet,
+    erase: str,
+    survives: str,
+) -> None:
+    omar = next(row.subject for row in scenarios.events if row.event_id == erase)
+    assert omar is not None
+    receipt = engine.forget(omar, dto.ForgetRequest(kind="event", target=erase)).receipt
+    assert receipt.erased.beliefs_recomputed >= 1
+    (belief,) = engine.belief(omar, "loyalty_tier").candidates
+    assert belief.value == "gold"
+    assert belief.independent_roots == belief.mentions == len(belief.roots) == 1
+    assert belief.roots[0].event_id == survives
+
+
+def _import_fixture(engine: Engine, request: dto.EventRequest) -> None:
+    cast("LedgerEngine", engine).import_events([EventImport(request, engine.meta().now)])
+
+
+def test_filtered_inspector_checks_capture_for_text_and_derived_events(engine: Engine) -> None:
+    subject = "s5-purpose-inspector"
+    for id, purposes, parents, source_ref in (
+        ("captured-other", [dto.Purpose.SUPPORT], [], None),
+        ("unrelated-public", [dto.Purpose.MARKETING], [], None),
+        ("derived-other", [dto.Purpose.SUPPORT], ["captured-other"], None),
+        ("derived-broader", [dto.Purpose.MARKETING], [], "captured-other"),
+    ):
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                event_id=id,
+                subject=subject,
+                channel="summary" if parents or source_ref else "whatsapp",
+                text="Synthetic message without structured facts",
+                purposes=purposes,
+                derived_from=parents,
+                source_ref=source_ref,
+            ),
+        )
+    filtered = engine.inspector(subject, dto.InspectorQuery(purpose=dto.Purpose.MARKETING))
+    assert [row.id for row in filtered.events] == ["unrelated-public"]
+    assert len(engine.inspector(subject, dto.InspectorQuery()).events) == 4
+
+
+@pytest.mark.parametrize(
+    ("channel", "who"),
+    [
+        ("crm_import", "system:crm"),
+        ("operator_note", "third_party:synthetic"),
+        ("summary", "agent:synthetic"),
+        ("agent_inference", "agent:synthetic"),
+    ],
+)
+@pytest.mark.parametrize("phrase", ["T2D", "blood sugar", "metformin"])
+def test_tombstones_block_paraphrases_from_other_sources(
+    engine: Engine,
+    layla: str,
+    channel: str,
+    who: str,
+    phrase: str,
+) -> None:
+    engine.forget(layla, dto.ForgetRequest(kind="category", target="health"))
+    response = engine.ingest(
+        dto.EventRequest(
+            subject=layla,
+            channel=channel,
+            who=who,
+            text=f"Notes: {phrase}",
+        )
+    )
+    assert response.blocked_count == 1
+    assert not response.claims
+    assert not response.pending_consents
+    assert phrase.casefold() not in response.model_dump_json().casefold()
+    db = cast("LedgerEngine", engine).session_db_path()
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM blocked_writes WHERE event_id = ?",
+            (response.event.id,),
+        ).fetchone() == (1,)
+        assert (
+            phrase.casefold()
+            not in repr(conn.execute("SELECT * FROM blocked_writes").fetchall()).casefold()
+        )
+
+
+@pytest.mark.parametrize("allow", [True, False])
+@pytest.mark.anyio
+async def test_consent_quarantines_retelling_and_signs_the_resolution(
+    engine: Engine,
+    layla: str,
+    allow: bool,
+    web: httpx.AsyncClient,
+) -> None:
+    first = engine.forget(layla, dto.ForgetRequest(target="health_condition")).receipt
+    response = await web.post(
+        "/api/events",
+        json={
+            "subject": layla,
+            "channel": "whatsapp",
+            "text": "I take metformin",
+        },
+    )
+    assert response.status_code == 200
+    result = dto.EventResponse.model_validate(response.json())
+    (pending,) = result.pending_consents
+    assert pending.prompt is not None
+    assert not result.claims
+    assert "metformin" not in result.model_dump_json()
+    assert "metformin" not in engine.graph(layla, dto.GraphQuery()).model_dump_json()
+    assert "metformin" not in engine.inspector(layla, dto.InspectorQuery()).model_dump_json()
+    confirmed = await web.post(f"/api/subjects/{layla}/consent/{pending.id}", json={"allow": allow})
+    assert confirmed.status_code == 200
+    consent = dto.ConsentResponse.model_validate(confirmed.json())
+    assert consent.status == ("allowed" if allow else "denied")
+    assert consent.receipt_id is not None
+    receipt = engine.receipt(consent.receipt_id)
+    assert isinstance(receipt, dto.ForgetReceipt)
+    assert receipt.operation == "consent"
+    assert receipt.prev_receipt_hash == sha256(canonical_receipt(first, signed=True)).hexdigest()
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+    if allow:
+        assert {row.value for row in engine.belief(layla, "health_condition").candidates} == {
+            "metformin"
+        }
+        reimport = engine.ingest(
+            dto.EventRequest(
+                subject=layla,
+                channel="crm_import",
+                fields={"health_condition": "diabetic"},
+            )
+        )
+        assert reimport.blocked_count == 1
+    else:
+        with pytest.raises(ResourceNotFound):
+            engine.belief(layla, "health_condition")
+    assert not engine.inspector(layla, dto.InspectorQuery()).pending_consents
+
+
+def test_restrict_pauses_current_action_and_redacts_historical_receipt(
+    engine: Engine,
+    layla: str,
+) -> None:
+    fulfilment = dto.Purpose.FULFILMENT
+    before = engine.chat_turn(
+        dto.ChatTurnRequest(
+            subject=layla,
+            channel="whatsapp",
+            text="Send my usual order",
+            purpose=fulfilment,
+            agents=[dto.Agent.SECOND_THOUGHT],
+        )
+    ).second_thought
+    assert before is not None
+    assert any(
+        row.attribute in {"home_city", "delivery_address"} for row in before.receipt.relied_on
+    )
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=layla,
+            channel="whatsapp",
+            text="Schedule this fixture's next delivery.",
+            purposes=[fulfilment],
+            meta={
+                "action": {
+                    "id": "s5-restrict-plan",
+                    "kind": "schedule_delivery",
+                    "runs": [(engine.meta().now + timedelta(days=1)).isoformat()],
+                }
+            },
+        ),
+    )
+    assert any(
+        row.id == "s5-restrict-plan" and row.state == dto.ActionState.ACTIVE
+        for row in engine.actions(layla).actions
+    )
+    result = engine.restrict(layla, dto.RestrictRequest(attribute="location", purpose=fulfilment))
+    assert result.active
+    assert "s5-restrict-plan" in result.graph_delta.paused_actions
+    assert any(row.state == dto.ActionState.PAUSED for row in engine.actions(layla).actions)
+    receipt = engine.receipt(before.receipt.id)
+    assert isinstance(receipt, dto.RelianceReceipt)
+    assert receipt.excluded.restricted > 0
+    assert not receipt.relied_on
+    assert not receipt.branches
+    assert not receipt.premise_checks
+    support = engine.inspector(layla, dto.InspectorQuery(purpose=dto.Purpose.SUPPORT))
+    fulfil = engine.inspector(layla, dto.InspectorQuery(purpose=fulfilment))
+    assert "location.city" in support.groups
+    assert "location.city" not in fulfil.groups
+    engine.lift_restriction(layla, result.restriction.id)
+    assert "location.city" in engine.inspector(layla, dto.InspectorQuery(purpose=fulfilment)).groups
+    assert engine.receipt(before.receipt.id) == before.receipt
+
+
+def test_closure_erases_judgment_and_leaves_baseline_descendants(
+    engine: Engine,
+    layla: str,
+) -> None:
+    ledger = cast("LedgerEngine", engine)
+    db = SQLiteDatabase(ledger.session_db_path())
+    vault = SQLiteKeyVault(db, b64decode(os.environ["ST_MASTER_KEY"]))
+    judgments = SQLiteJudgments(db, vault)
+    judgment = dto.Judgment(
+        id="synthetic-linked-judgment",
+        hash="synthetic-input-hash",
+        subject=layla,
+        prompt="extract_claims@v1",
+        model="offline",
+        mode="offline",
+        latency_ms=0,
+        input_tokens=0,
+        output_tokens=0,
+        cost_usd=0,
+        valid=True,
+        repaired=False,
+        fallback=False,
+        recorded_at=engine.meta().now,
+    )
+    judgments.record(JudgmentRecord(judgment, "offline", b"zqjudgment", ("E05",)))
+    assert ledger.judgments(layla).judgments == [judgment]
+    request = dto.ForgetRequest(target="health_condition")
+    assert engine.forget_preview(layla, request).judgments_deleted == 1
+    receipt = engine.forget(layla, request).receipt
+    assert receipt.erased.judgments_deleted == 1
+    revoked = engine.inspector(layla, dto.InspectorQuery()).revoked
+    assert any(
+        row.category == "health.condition" and row.receipt_id == receipt.id for row in revoked
+    )
+    assert not ledger.judgments(layla).judgments
+    judgments.record(JudgmentRecord(judgment, "offline", b"zqjudgment", ("E05",)))
+    assert not ledger.judgments(layla).judgments
+    with closing(sqlite3.connect(db.path.with_suffix(".baseline.db"))) as conn:
+        ids = {row[0] for row in conn.execute("SELECT event_id FROM baseline_documents")}
+    assert {"E05", "E06"} <= ids
+    assert "E04" not in ids
+    assert b"zqjudgment" not in db.path.read_bytes()
+
+
+def test_master_key_rotation_rewraps_live_keys_and_preserves_tombstones(
+    engine: Engine,
+    layla: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine.forget(layla, dto.ForgetRequest(target="health_condition"))
+    path = cast("LedgerEngine", engine).session_db_path()
+    with closing(sqlite3.connect(path)) as conn:
+        old = dict(conn.execute("SELECT dek_id, wrapped FROM deks"))
+    assert old
+    new = b64encode(token_bytes(32)).decode()
+    monkeypatch.setenv("NEW_MASTER_KEY", new)
+    assert main(["rotate-master-key"]) == 0
+    with closing(sqlite3.connect(path)) as conn:
+        current = dict(conn.execute("SELECT dek_id, wrapped FROM deks"))
+    assert current.keys() == old.keys()
+    assert all(current[key] != old[key] for key in old)
+    monkeypatch.setenv("ST_MASTER_KEY", new)
+    reopened = build_runtime("real").engine
+    assert reopened is not None
+    assert reopened.belief(layla, "home_city").candidates
+    blocked = reopened.ingest(
+        dto.EventRequest(subject=layla, channel="crm_import", text="Notes: diabetic")
+    )
+    assert blocked.blocked_count == 1
+
+
+def _field_paths(payload: object, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    if isinstance(payload, dict) and payload:
+        return [
+            path for key, value in payload.items() for path in _field_paths(value, (*prefix, key))
+        ]
+    return [prefix]
+
+
+@given(data=st.data())
+@settings(
+    max_examples=150,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+def test_signature_covers_every_top_level_field(
+    engine: Engine,
+    layla: str,
+    data: st.DataObject,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipt-property.json"
+    if not path.exists():
+        path.write_text(
+            engine.forget(
+                layla,
+                dto.ForgetRequest(
+                    target="health_condition",
+                    restrict_purpose=dto.Purpose.RECOMMENDATIONS,
+                ),
+            ).receipt.model_dump_json()
+        )
+    receipt = dto.ForgetReceipt.model_validate_json(path.read_bytes())
+    payload = receipt.model_dump(mode="json", exclude={"signature"})
+    route = data.draw(st.sampled_from(_field_paths(payload)))
+    current = payload
+    for component in route[:-1]:
+        current = current[component]
+    original = current[route[-1]]
+    current[route[-1]] = None if original is not None else "synthetic-modification"
+    mutated = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode()
+    assert mutated != canonical_receipt(receipt)
+    assert not verify_signature(receipt.signer, mutated, receipt.signature)
+
+
+def test_erasure_rolls_back_if_a_delete_fails(engine: Engine, layla: str) -> None:
+    db = cast("LedgerEngine", engine).session_db_path()
+    request = dto.ForgetRequest(target="health_condition")
+    before = engine.forget_preview(layla, request)
+    with closing(sqlite3.connect(db, autocommit=True)) as conn:
+        conn.execute("""
+            CREATE TRIGGER reject_claim_delete BEFORE DELETE ON claims
+            WHEN OLD.attribute = 'health_condition'
+            BEGIN SELECT RAISE(ABORT, 'synthetic rollback'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="synthetic rollback"):
+            engine.forget(layla, request)
+        assert not conn.execute("SELECT 1 FROM tombstones").fetchall()
+        assert not conn.execute("SELECT 1 FROM receipts").fetchall()
+        conn.execute("DROP TRIGGER reject_claim_delete")
+    assert engine.forget_preview(layla, request) == before
+    assert engine.belief(layla, "health_condition").candidates
+    assert engine.forget(layla, request).receipt.erased == before.counts.model_copy(
+        update={"fts_rebuilt": True},
+    )
+
+
+def test_committed_erasure_recovers_hygiene_and_receipt_after_interrupt(
+    engine: Engine,
+    layla: str,
+) -> None:
+    db = cast("LedgerEngine", engine).session_db_path()
+    request = dto.ForgetRequest(target="health_condition")
+    with closing(sqlite3.connect(db, autocommit=True)) as conn:
+        conn.execute("""
+            CREATE TRIGGER reject_receipt_signing BEFORE UPDATE ON receipts
+            WHEN NEW.signature <> ''
+            BEGIN SELECT RAISE(ABORT, 'synthetic signing interrupt'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="synthetic signing interrupt"):
+            engine.forget(layla, request)
+        (id,) = conn.execute("SELECT receipt_id FROM receipts WHERE kind = 'pending'").fetchone()
+        conn.execute("DROP TRIGGER reject_receipt_signing")
+    recovered = build_runtime("real").engine
+    assert recovered is not None
+    receipt = recovered.receipt(id)
+    assert isinstance(receipt, dto.ForgetReceipt)
+    assert receipt.hygiene.vacuumed
+    assert receipt.hygiene.storage_hits is None
+    assert recovered.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+    with pytest.raises(ResourceNotFound):
+        recovered.belief(layla, "health_condition")
+
+
+def test_forget_erases_reliance_receipt_and_sanitizes_paused_action(
+    engine: Engine, layla: str
+) -> None:
+    sentinel = "zqaddresssentinel"
+    purpose = dto.Purpose.FULFILMENT
+    actual = engine.chat_turn(
+        dto.ChatTurnRequest(
+            subject=layla,
+            channel="whatsapp",
+            text=f"My new address is Building 89 {sentinel}",
+            purpose=purpose,
+            agents=[dto.Agent.SECOND_THOUGHT],
+        )
+    ).second_thought
+    assert actual is not None
+    assert sentinel in actual.receipt.model_dump_json()
+    result = engine.forget(layla, dto.ForgetRequest(target="delivery_address"))
+    assert result.receipt.erased.decisions_shredded >= 1
+    assert result.receipt.erased.actions_paused >= 1
+    with pytest.raises(ResourceNotFound):
+        engine.receipt(actual.receipt.id)
+    outputs = (
+        engine.actions(layla).model_dump_json(),
+        engine.graph(layla, dto.GraphQuery()).model_dump_json(),
+        engine.inspector(layla, dto.InspectorQuery()).model_dump_json(),
+        result.model_dump_json(),
+    )
+    assert all(sentinel not in output for output in outputs)
+    assert all(
+        sentinel.encode() not in data
+        for data in _contents(cast("LedgerEngine", engine).session_db_path())
+    )
+
+
+def test_combined_preview_counts_actions_paused_by_the_restriction(
+    engine: Engine, layla: str
+) -> None:
+    purpose = dto.Purpose.FULFILMENT
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=layla,
+            channel="whatsapp",
+            text="Schedule this fixture's next delivery.",
+            purposes=[purpose],
+            meta={
+                "action": {
+                    "id": "s5-combined-plan",
+                    "kind": "schedule_delivery",
+                    "runs": [(engine.meta().now + timedelta(days=1)).isoformat()],
+                }
+            },
+        ),
+    )
+    request = dto.ForgetRequest(
+        target="health_condition",
+        restrict_target="location",
+        restrict_purpose=purpose,
+    )
+    preview = engine.forget_preview(layla, request)
+    assert "s5-combined-plan" in preview.paused_actions
+    actual = engine.forget(layla, request)
+    assert actual.graph_delta.paused_actions == preview.paused_actions
+    assert actual.receipt.erased.actions_paused == preview.counts.actions_paused
+
+
+# This synthetic seed gives the retained preferred-language HMAC a T2D byte sequence.
+@pytest.mark.parametrize(
+    "master_key",
+    [sha256(b"opaque-scan-collision-fixture" + (348_281).to_bytes(4)).digest()],
+    ids=["opaque-hmac"],
+)
+@pytest.mark.parametrize("source", ["opaque-only", "metadata", "sealed-event"])
+def test_storage_scan_distinguishes_opaque_hmac_matches_from_plaintext(
+    engine: Engine, layla: str, source: str
+) -> None:
+    db = cast("LedgerEngine", engine).session_db_path()
+    with closing(sqlite3.connect(db)) as conn, conn:
+        claim_id, digest = conn.execute(
+            "SELECT claim_id, value_key FROM claims WHERE subject_id = ? AND attribute = ?",
+            (layla, "preferred_language"),
+        ).fetchone()
+        assert b"t2d" in digest.lower()
+        if source == "metadata":
+            # Put a clear-text hit in the same row as the opaque hit.
+            conn.execute("UPDATE claims SET extractor = 'T2D' WHERE claim_id = ?", (claim_id,))
+    if source == "sealed-event":
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                subject="C-scan-probe",
+                channel="agent_reply",
+                text="T2D appeared in a synthetic reply.",
+            ),
+        )
+
+    receipt = engine.forget(layla, dto.ForgetRequest(target="health_condition")).receipt
+    assert receipt.hygiene.storage_hits == int(source != "opaque-only")
+    database, wal = _contents(db)
+    # The digest survives in the claim, its index, and the belief projection.
+    assert database.count(digest) == 3
+    assert b"diabet" not in (database + wal).lower()

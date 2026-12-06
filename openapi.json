@@ -815,6 +815,17 @@
           "graph_delta": {
             "$ref": "#/components/schemas/GraphDelta"
           },
+          "receipt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Id"
+          },
           "request": {
             "$ref": "#/components/schemas/PendingConsent"
           },
@@ -916,18 +927,58 @@
       "ErasureCounts": {
         "additionalProperties": false,
         "properties": {
+          "actions_flagged": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "actions_paused": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "beliefs_recomputed": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
           "beliefs_revoked": {
             "$ref": "#/components/schemas/Count"
           },
           "claims_deleted": {
             "$ref": "#/components/schemas/Count"
           },
+          "decisions_shredded": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "deks_destroyed": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "derived_claims_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "edges_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
           "events_shredded": {
             "$ref": "#/components/schemas/Count"
+          },
+          "fts_docs_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
           },
           "fts_rebuilt": {
             "title": "Fts Rebuilt",
             "type": "boolean"
+          },
+          "judgments_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "siblings_redacted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
           },
           "summaries_rewritten": {
             "$ref": "#/components/schemas/Count"
@@ -1445,6 +1496,13 @@
           },
           "event": {
             "$ref": "#/components/schemas/Event"
+          },
+          "pending_consents": {
+            "items": {
+              "$ref": "#/components/schemas/PendingConsent"
+            },
+            "title": "Pending Consents",
+            "type": "array"
           }
         },
         "required": [
@@ -1565,6 +1623,20 @@
           "counts": {
             "$ref": "#/components/schemas/ErasureCounts"
           },
+          "direct_events": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Direct Events",
+            "type": "array"
+          },
+          "flagged_actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flagged Actions",
+            "type": "array"
+          },
           "judgments_deleted": {
             "$ref": "#/components/schemas/Count",
             "default": 0
@@ -1598,8 +1670,22 @@
       "ForgetReceipt": {
         "additionalProperties": false,
         "properties": {
+          "baseline_events": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Baseline Events",
+            "type": "array"
+          },
           "erased": {
             "$ref": "#/components/schemas/ErasureCounts"
+          },
+          "events_shredded": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Events Shredded",
+            "type": "array"
           },
           "hygiene": {
             "$ref": "#/components/schemas/Hygiene"
@@ -1623,6 +1709,15 @@
             "title": "Not Covered",
             "type": "array"
           },
+          "operation": {
+            "default": "forget",
+            "enum": [
+              "forget",
+              "consent"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
           "prev_receipt_hash": {
             "anyOf": [
               {
@@ -1633,6 +1728,12 @@
               }
             ],
             "title": "Prev Receipt Hash"
+          },
+          "receipt_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Receipt Version",
+            "type": "integer"
           },
           "request": {
             "$ref": "#/components/schemas/ForgetRequest"
@@ -1654,6 +1755,18 @@
           },
           "signer": {
             "$ref": "#/components/schemas/SigningKey"
+          },
+          "sim_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Time"
           },
           "subject": {
             "title": "Subject",
@@ -1708,6 +1821,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Purpose"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restrict_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
               },
               {
                 "type": "null"
@@ -2115,6 +2238,11 @@
             "title": "Fts Rebuilt",
             "type": "boolean"
           },
+          "secure_delete": {
+            "default": false,
+            "title": "Secure Delete",
+            "type": "boolean"
+          },
           "storage_hits": {
             "anyOf": [
               {
@@ -2128,6 +2256,15 @@
           "vacuumed": {
             "title": "Vacuumed",
             "type": "boolean"
+          },
+          "vec_rebuilt": {
+            "default": false,
+            "title": "Vec Rebuilt",
+            "type": "boolean"
+          },
+          "wal_bytes_after": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
           },
           "wal_checkpointed": {
             "title": "Wal Checkpointed",
@@ -2339,7 +2476,8 @@
             "enum": [
               "passed",
               "failed",
-              "inconclusive"
+              "inconclusive",
+              "not_run"
             ],
             "title": "Status",
             "type": "string"
@@ -2535,6 +2673,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
           },
           "requested_at": {
             "format": "date-time",
@@ -3138,9 +3287,62 @@
       "Tombstone": {
         "additionalProperties": false,
         "properties": {
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
           "category": {
             "title": "Category",
             "type": "string"
+          },
+          "consent_required_for": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Consent Required For",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "attribute",
+                  "category",
+                  "subject",
+                  "event"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "slot_hmac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Hmac"
           },
           "value_hmac": {
             "title": "Value Hmac",

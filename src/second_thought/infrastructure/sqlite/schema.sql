@@ -272,6 +272,55 @@ CREATE TABLE IF NOT EXISTS outcomes (
     resolved_by TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS embeddings (
+    item_kind TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vec BLOB NOT NULL,
+    PRIMARY KEY (item_kind, item_id, model_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+) STRICT;
+INSERT INTO meta(key, value) VALUES ('schema_version', '1') ON CONFLICT(key) DO NOTHING;
+
+-- S3 cascade, actions and system-of-record state
+CREATE TABLE IF NOT EXISTS action_revisions (
+    revision_id INTEGER PRIMARY KEY,
+    action_id TEXT NOT NULL REFERENCES actions(action_id),
+    agent TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    body_ct BLOB NOT NULL,
+    dek_id TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS action_revisions_subject
+    ON action_revisions(subject_id, agent, recorded_at, observed_at);
+
+CREATE TABLE IF NOT EXISTS belief_resolutions (
+    claim_id TEXT PRIMARY KEY REFERENCES claims(claim_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS cascade_processed (
+    event_id TEXT PRIMARY KEY REFERENCES events(event_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS sor_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    attribute TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    effective_at INTEGER NOT NULL,
+    body_ct BLOB NOT NULL,
+    dek_id TEXT NOT NULL
+) STRICT;
+
+-- S5 forgetting
 CREATE TABLE IF NOT EXISTS tombstones (
     tombstone_id TEXT PRIMARY KEY NOT NULL,
     subject_id TEXT NOT NULL,
@@ -322,53 +371,45 @@ CREATE TABLE IF NOT EXISTS receipts (
     prev_hash TEXT
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS embeddings (
-    item_kind TEXT NOT NULL,
-    item_id TEXT NOT NULL,
-    model_id TEXT NOT NULL,
-    dim INTEGER NOT NULL,
-    vec BLOB NOT NULL,
-    PRIMARY KEY (item_kind, item_id, model_id)
+CREATE TABLE IF NOT EXISTS redacted_evidence (
+    claim_id TEXT PRIMARY KEY REFERENCES claims(claim_id) ON DELETE CASCADE
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS tombstone_exceptions (
+    tombstone_id TEXT NOT NULL REFERENCES tombstones(tombstone_id),
+    attribute TEXT NOT NULL,
+    value_key BLOB NOT NULL,
+    PRIMARY KEY (tombstone_id, attribute, value_key)
 ) STRICT;
-INSERT INTO meta(key, value) VALUES ('schema_version', '1') ON CONFLICT(key) DO NOTHING;
 
--- S3 cascade, actions and system-of-record state
-CREATE TABLE IF NOT EXISTS action_revisions (
-    revision_id INTEGER PRIMARY KEY,
-    action_id TEXT NOT NULL REFERENCES actions(action_id),
-    agent TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS baseline_documents (
+    document_id INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL,
     subject_id TEXT NOT NULL,
-    observed_at INTEGER NOT NULL,
+    attribute TEXT,
+    value_key BLOB,
     recorded_at INTEGER NOT NULL,
     body_ct BLOB NOT NULL,
     dek_id TEXT NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS action_revisions_subject
-    ON action_revisions(subject_id, agent, recorded_at, observed_at);
+CREATE INDEX IF NOT EXISTS baseline_document_slot
+    ON baseline_documents(subject_id, attribute, recorded_at);
 
-CREATE TABLE IF NOT EXISTS belief_resolutions (
-    claim_id TEXT PRIMARY KEY REFERENCES claims(claim_id)
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS cascade_processed (
-    event_id TEXT PRIMARY KEY REFERENCES events(event_id)
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS sor_snapshots (
-    snapshot_id TEXT PRIMARY KEY,
-    subject_id TEXT NOT NULL,
-    tool TEXT NOT NULL,
-    attribute TEXT NOT NULL,
-    observed_at INTEGER NOT NULL,
-    effective_at INTEGER NOT NULL,
-    body_ct BLOB NOT NULL,
-    dek_id TEXT NOT NULL
-) STRICT;
+-- A shredded event keeps its ledger identity, but no key reference.
+DROP TRIGGER IF EXISTS events_keep_provenance;
+CREATE TRIGGER events_keep_provenance
+BEFORE UPDATE OF event_id, subject_id, channel, speaker_role, speaker_ref, verification,
+    observed_at, recorded_at, capture_purposes, meta, idempotency_key ON events
+BEGIN
+    SELECT RAISE(ABORT, 'event provenance is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS events_keep_payload_key
+BEFORE UPDATE OF payload_dek ON events
+WHEN NOT (NEW.status = 'shredded' AND OLD.status <> 'shredded' AND NEW.payload_dek = '')
+BEGIN
+    SELECT RAISE(ABORT, 'event key can only be cleared by shredding');
+END;
+-- End S5 forgetting
 
 -- S4 model boundary
 CREATE TABLE IF NOT EXISTS llm_judgments (

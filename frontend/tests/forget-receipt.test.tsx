@@ -27,10 +27,31 @@ vi.mock("@/shared/api/client", async (importOriginal) => {
   };
 });
 
+const emptyErasure: ForgetReceipt["erased"] = {
+  actions_flagged: 0,
+  actions_paused: 0,
+  beliefs_recomputed: 0,
+  beliefs_revoked: 0,
+  claims_deleted: 0,
+  decisions_shredded: 0,
+  deks_destroyed: 0,
+  derived_claims_deleted: 0,
+  edges_deleted: 0,
+  events_shredded: 0,
+  fts_docs_deleted: 0,
+  fts_rebuilt: false,
+  judgments_deleted: 0,
+  siblings_redacted: 0,
+  summaries_rewritten: 0,
+  vectors_deleted: 0,
+};
+
 const receipt: ForgetReceipt = {
   id: "R-test",
   subject: "C-test",
   type: "forget",
+  operation: "forget",
+  receipt_version: 1,
   synthetic: true,
   issued_at: "2026-12-06T09:00:00+03:00",
   request: {
@@ -39,6 +60,8 @@ const receipt: ForgetReceipt = {
     restrict_purpose: "recommendations",
   },
   erased: {
+    ...emptyErasure,
+    deks_destroyed: 1,
     events_shredded: 1,
     claims_deleted: 2,
     beliefs_revoked: 2,
@@ -51,6 +74,9 @@ const receipt: ForgetReceipt = {
     wal_checkpointed: true,
     vacuumed: true,
     storage_hits: 0,
+    secure_delete: true,
+    vec_rebuilt: true,
+    wal_bytes_after: 0,
   },
   tombstone: { category: "sample_preference", value_hmac: "synthetic-hmac" },
   restriction: {
@@ -131,15 +157,15 @@ test("shows recorded erasure counts and cascades in receipt order", () => {
 test("skips absent cascade steps and shows checkpointing on its own", () => {
   renderReceipt({
     ...receipt,
-    erased: {
-      events_shredded: 0,
-      claims_deleted: 0,
-      beliefs_revoked: 0,
-      vectors_deleted: 0,
-      summaries_rewritten: 0,
+    erased: emptyErasure,
+    hygiene: {
       fts_rebuilt: false,
+      wal_checkpointed: true,
+      vacuumed: false,
+      secure_delete: true,
+      vec_rebuilt: false,
+      wal_bytes_after: 0,
     },
-    hygiene: { fts_rebuilt: false, wal_checkpointed: true, vacuumed: false },
     restriction: null,
   });
   expect(cascade()).toEqual(["WAL checkpoint", "Tombstone written"]);
@@ -181,12 +207,10 @@ test.each([
   ["inconclusive", "Inconclusive"],
   ["not_run", "Not run"],
 ] as const)("shows %s without claiming zero leaks", (status, verdict) => {
-  // not_run can arrive from a newer engine than the generated contract.
-  const report: unknown = { ...receipt.leak_probe, status };
   renderReceipt({
     ...receipt,
     hygiene: { ...receipt.hygiene, storage_hits: null },
-    leak_probe: report as ForgetReceipt["leak_probe"],
+    leak_probe: { ...receipt.leak_probe, status },
   });
   const table = within(
     screen.getByRole("table", { name: "Leak-probe results" }),

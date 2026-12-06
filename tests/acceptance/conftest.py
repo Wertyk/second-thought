@@ -46,8 +46,13 @@ def scenarios() -> ScenarioSet:
 
 
 @pytest.fixture
+def master_key() -> bytes:
+    return token_bytes(32)
+
+
+@pytest.fixture
 def runtime(
-    scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, master_key: bytes
 ) -> Generator[Runtime]:
     mode = _engine_mode()
     monkeypatch.setenv("LLM_MODE", "replay")
@@ -56,7 +61,7 @@ def runtime(
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ENGINE", raising=False)
     if mode == "real":
-        monkeypatch.setenv("ST_MASTER_KEY", b64encode(token_bytes(32)).decode())
+        monkeypatch.setenv("ST_MASTER_KEY", b64encode(master_key).decode())
     with _require_setup("build_runtime"):
         current = build_runtime(mode)
     try:

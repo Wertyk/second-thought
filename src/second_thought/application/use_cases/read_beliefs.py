@@ -1,15 +1,17 @@
 """Read current and historical beliefs through the same ledger projection."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from pydantic import JsonValue
 
 from second_thought.application import dto
+from second_thought.application.ports.privacy import PrivacyReads
 from second_thought.application.ports.storage import Clock, LedgerClaim, LedgerEvent, UnitOfWork
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.forget_plan import in_category
 
 
 class Projection(Protocol):
@@ -84,18 +86,21 @@ def _select(beliefs: Sequence[dto.Belief]) -> dto.Belief | None:
 
 
 class ReadBeliefs:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         projection: Projection,
         clock: Clock,
         registry: Registry,
         uow: UnitOfWork,
         customers: Sequence[dto.Customer],
+        *,
+        privacy: PrivacyReads | None = None,
     ) -> None:
         self.projection = projection
         self._clock = clock
         self._registry = registry
         self._uow = uow
+        self._privacy = privacy
         self._customers = {customer.id: customer for customer in customers}
 
     def _attribute(self, attribute: str) -> None:
@@ -107,8 +112,9 @@ class ReadBeliefs:
             raise ResourceNotFound(f"Unknown subject {subject}")
         return self._customers.get(subject) or dto.Customer(id=subject, name=subject)
 
-    def require_subject(self, subject: str) -> None:
-        self._customer(subject, self.projection.events(subject, self._clock.now()))
+    def require_subject(self, subject: str, *, all_time: bool = False) -> None:
+        cutoff = datetime.max.replace(tzinfo=UTC) if all_time else self._clock.now()
+        self._customer(subject, self.projection.events(subject, cutoff))
 
     def belief(self, subject: str, attribute: str) -> dto.BeliefResponse:
         self._attribute(attribute)
@@ -133,13 +139,34 @@ class ReadBeliefs:
                     query.purpose is None or query.purpose in belief.purposes
                 ):
                     groups.setdefault(belief.category, []).append(belief)
+            policies = self._privacy
+            if (purpose := query.purpose) is not None:
+                events = [
+                    event
+                    for event in events
+                    if purpose in event.purposes
+                    and (policies is None or policies.event_visible(event.id, purpose))
+                ]
+            revoked = policies.revoked(subject) if policies else []
+            restrictions = policies.restrictions(subject) if policies else []
+            pending = policies.pending(subject) if policies else []
         return dto.InspectorResponse(
             customer=customer,
             groups=groups,
-            revoked=[],
-            restrictions=[],
-            pending_consents=[],
-            events=events if query.purpose is None else [],
+            revoked=revoked,
+            restrictions=restrictions,
+            pending_consents=pending,
+            events=events,
+        )
+
+    def restricted(self, subject: str, attribute: str, purpose: dto.Purpose) -> bool:
+        spec = self._registry.attributes.get(attribute)
+        if self._privacy is None or spec is None:
+            return False
+        return any(
+            row.purpose == purpose
+            and (row.attribute == attribute or in_category(spec.category, row.attribute))
+            for row in self._privacy.restrictions(subject)
         )
 
     def graph(self, subject: str, query: dto.GraphQuery) -> dto.GraphResponse:

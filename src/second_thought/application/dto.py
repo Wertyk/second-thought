@@ -343,6 +343,7 @@ class EventResponse(Contract):
     conflicts: list[Conflict]
     cascade: GraphDelta
     blocked_count: Count
+    pending_consents: list[PendingConsent] = Field(default_factory=list)
 
 
 class BatchEventRequest(Contract):
@@ -402,6 +403,7 @@ class PendingConsent(Contract):
     id: str
     attribute: str
     requested_at: AwareDatetime
+    prompt: str | None = None
 
 
 class ConsentRequest(Contract):
@@ -412,6 +414,7 @@ class ConsentResponse(Contract):
     request: PendingConsent
     status: Literal["allowed", "denied"]
     graph_delta: GraphDelta
+    receipt_id: str | None = None
 
 
 class RevokedMemory(Contract):
@@ -454,11 +457,20 @@ class ForgetRequest(Contract):
     kind: Literal["fact", "event", "category", "subject"] = "fact"
     target: NonEmpty | None = None
     restrict_purpose: Purpose | None = None
+    restrict_target: NonEmpty | None = None
 
     @model_validator(mode="after")
     def validate_target(self) -> Self:
         if self.kind != "subject" and self.target is None:
             raise ValueError("Provide a target for fact, event or category")
+        if self.restrict_target is not None and self.restrict_purpose is None:
+            raise ValueError("A restriction target requires a purpose")
+        if (
+            self.restrict_purpose is not None
+            and self.kind in {"event", "subject"}
+            and self.restrict_target is None
+        ):
+            raise ValueError("Provide the attribute or category for the restriction")
         if self.kind == "subject" and self.target is not None:
             raise ValueError("Subject-wide requests use the subject in the path")
         return self
@@ -471,6 +483,16 @@ class ErasureCounts(Contract):
     vectors_deleted: Count
     summaries_rewritten: Count
     fts_rebuilt: bool
+    actions_paused: Count = 0
+    actions_flagged: Count = 0
+    judgments_deleted: Count = 0
+    beliefs_recomputed: Count = 0
+    deks_destroyed: Count = 0
+    derived_claims_deleted: Count = 0
+    decisions_shredded: Count = 0
+    edges_deleted: Count = 0
+    fts_docs_deleted: Count = 0
+    siblings_redacted: Count = 0
 
 
 class ForgetPreview(Contract):
@@ -481,6 +503,8 @@ class ForgetPreview(Contract):
     paused_actions: list[str]
     counts: ErasureCounts
     judgments_deleted: Count = 0
+    direct_events: list[str] = Field(default_factory=list)
+    flagged_actions: list[str] = Field(default_factory=list)
 
 
 class ProbeRow(Contract):
@@ -497,7 +521,7 @@ class ProbeRow(Contract):
 class LeakProbeResponse(Contract):
     synthetic: bool
     subject: str
-    status: Literal["passed", "failed", "inconclusive"]
+    status: Literal["passed", "failed", "inconclusive", "not_run"]
     total: Count
     leaked: Count
     baseline_leaked: Count
@@ -514,6 +538,11 @@ class LeakProbeRequest(Contract):
 class Tombstone(Contract):
     category: str
     value_hmac: str
+    id: str | None = None
+    scope: Literal["attribute", "category", "subject", "event"] | None = None
+    slot_hmac: str | None = None
+    blocks: list[str] = Field(default_factory=list)
+    consent_required_for: list[str] = Field(default_factory=list)
 
 
 class Hygiene(Contract):
@@ -521,6 +550,9 @@ class Hygiene(Contract):
     wal_checkpointed: bool
     vacuumed: bool
     storage_hits: Count | None = None
+    secure_delete: bool = False
+    vec_rebuilt: bool = False
+    wal_bytes_after: Count = 0
 
 
 class ForgetReceipt(Contract):
@@ -538,6 +570,11 @@ class ForgetReceipt(Contract):
     not_covered: list[str]
     prev_receipt_hash: str | None = None
     signer: SigningKey
+    receipt_version: Literal[1] = 1
+    sim_time: AwareDatetime | None = None
+    events_shredded: list[str] = Field(default_factory=list)
+    baseline_events: list[str] = Field(default_factory=list)
+    operation: Literal["forget", "consent"] = "forget"
     signature: str = Field(
         description=(
             "Base64 Ed25519 signature over UTF-8 compact JSON with recursively sorted keys, "

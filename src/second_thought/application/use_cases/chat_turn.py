@@ -44,6 +44,7 @@ class _Context:
     turn: dto.Event
     scope: str
     now: datetime
+    purpose: dto.Purpose
     order_age: int | None = None
 
     @property
@@ -89,19 +90,35 @@ class ChatTurn:
 
     def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
         now = self._clock.now()
-        interpreted = self._models.interpret(request, now) if self._models else None
-        intent = interpreted.intent if interpreted else self._understanding.understand(request.text)
+        message = dto.EventRequest(
+            subject=request.subject, channel=request.channel, text=request.text
+        )
+        quarantine = self._ingest.would_quarantine(message)
+        interpreted = (
+            self._models.interpret(request, now) if self._models and not quarantine else None
+        )
+        template = self._understanding.understand(request.text)
+        explicit_address = (
+            template is not None
+            and template.kind == "address"
+            and (
+                request.text.strip()
+                .casefold()
+                .startswith(
+                    ("my address is ", "my new address is ", "i live at ", "i moved to "),
+                )
+            )
+        )
+        intent = template if explicit_address or interpreted is None else interpreted.intent
+        if quarantine:
+            intent = TurnIntent("smalltalk")
         if intent is None:
             raise OperationConflict("This intent is unavailable in the current engine slice")
-        purpose = self._gate.effective_purpose(_ACTIONS.get(intent.kind), request.purpose)
+        action = "ship_order" if intent.kind == "address" else _ACTIONS.get(intent.kind)
+        purpose = self._gate.effective_purpose(action, request.purpose)
         traces = [interpreted.trace] if interpreted else []
         captured = self._ingest.record_turn(
-            dto.EventRequest(
-                subject=request.subject,
-                channel=request.channel,
-                text=request.text,
-                purposes=[purpose],
-            ),
+            message.model_copy(update={"purposes": [purpose]}),
             traces,
             capture=intent.kind == "smalltalk",
         )
@@ -117,6 +134,7 @@ class ChatTurn:
                 captured.event,
                 order[1] if order else request.subject,
                 now,
+                purpose,
                 (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
             )
             baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
@@ -129,9 +147,10 @@ class ChatTurn:
         )
 
     def _conversation(self, context: _Context) -> _Turn:
-        purpose = self._gate.effective_purpose(None, context.request.purpose)
+        purpose = context.purpose
         restricted = sum(
             purpose not in self._registry.attributes[attribute].allowed_purposes
+            or self._beliefs.restricted(context.subject, attribute, purpose)
             for attribute in context.intent.attributes
             if attribute in self._registry.attributes
         )
@@ -157,16 +176,109 @@ class ChatTurn:
             )
         else:
             answer = "I don't have confirmed details to answer that. How else can I help?"
-        return _Turn(_simple(None, dto.DecisionKind.ASK, "conversation"), answer, facts, checks)
+        return _Turn(
+            _simple(None, dto.DecisionKind.ASK, "conversation"),
+            answer,
+            facts,
+            checks,
+            excluded=dto.Excluded(restricted=restricted),
+        )
 
-    def _run(self, context: _Context) -> _Turn:
+    def privacy_turn(
+        self,
+        request: dto.ChatTurnRequest,
+        *,
+        preview: dto.ForgetPreview | None = None,
+    ) -> dto.ChatTurnResponse:
+        purpose = self._gate.effective_purpose(None, request.purpose)
+        if preview is None:
+            inspector = self._beliefs.inspector(request.subject, dto.InspectorQuery())
+            excluded = dto.Excluded(
+                revoked=len(inspector.revoked),
+                restricted=sum(
+                    purpose not in row.purposes
+                    for group in inspector.groups.values()
+                    for row in group
+                ),
+            )
+            return self._record_safe_reply(
+                request,
+                "For Eid, try a gift box with dates, coffee, and a handwritten card.",
+                excluded=excluded,
+            )
+        decision = dto.Decision(
+            kind=dto.DecisionKind.ASK,
+            action=None,
+            reason_code="confirm_forget",
+        )
+        return dto.ChatTurnResponse(
+            second_thought=dto.TurnResult(
+                reply="Review the records affected and confirm if you want to forget them.",
+                decision=decision,
+                graph_delta=dto.GraphDelta(),
+                forget_preview=preview,
+                receipt=dto.RelianceReceipt(
+                    id=uuid5(NAMESPACE_URL, f"{request.subject}/forget-preview").hex,
+                    decision=decision,
+                    purpose=purpose,
+                    relied_on=[],
+                    premise_checks=[],
+                    branches=[],
+                    outcome_invariant=False,
+                    verification=dto.VerificationChoice(chosen=None, cost=None, rejected=[]),
+                    excluded=dto.Excluded(),
+                    llm=[],
+                ),
+            )
+        )
+
+    def _record_safe_reply(
+        self,
+        request: dto.ChatTurnRequest,
+        reply: str,
+        *,
+        excluded: dto.Excluded,
+    ) -> dto.ChatTurnResponse:
+        now = self._clock.now()
+        purpose = self._gate.effective_purpose(None, request.purpose)
+        with self._uow.transaction():
+            event = self._ingest.record_message(
+                dto.EventRequest(
+                    subject=request.subject,
+                    channel=request.channel,
+                    text=request.text,
+                    purposes=[purpose],
+                )
+            ).event
+            context = _Context(
+                request, TurnIntent("smalltalk"), event, request.subject, now, purpose
+            )
+            turn = _Turn(
+                _simple(None, dto.DecisionKind.ACT, "generic_recommendation"),
+                reply,
+                excluded=excluded,
+            )
+            return dto.ChatTurnResponse(
+                second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, turn, [], phrase=False)
+            )
+
+    def _run(self, context: _Context) -> _Turn:  # noqa: PLR0911
         intent = context.intent
+        if context.turn.status == "shredded" and intent.kind == "smalltalk":
+            pending = self._beliefs.inspector(
+                context.subject, dto.InspectorQuery()
+            ).pending_consents
+            reply = next((row.prompt for row in pending if row.prompt is not None), None)
+            return _Turn(
+                _simple(None, dto.DecisionKind.ASK, "privacy_quarantine"),
+                reply or "I can help with a different request.",
+            )
         if intent.kind in {"question", "smalltalk"}:
             return self._conversation(context)
         if intent.kind == "address":
             return self._address(context)
         action = _ACTIONS[intent.kind]
-        purpose = self._gate.effective_purpose(action, context.request.purpose)
+        purpose = context.purpose
         if not self._gate.purpose_allowed(action, purpose):
             return _refuse_purpose(action, len(self._registry.actions[action].slots))
         if intent.kind == "return" and context.order_age is None:
@@ -174,7 +286,11 @@ class ChatTurn:
                 _simple(action, dto.DecisionKind.ASK, "order_not_found"),
                 "Which order would you like to return?",
             )
-        rows = self._slots(context, action)
+        candidates = self._slots(context, action)
+        rows = self._permitted(context, candidates)
+        excluded = dto.Excluded(
+            restricted=sum(len(candidates[attr]) - len(rows[attr]) for attr in rows),
+        )
         checks = self._premises(context, rows)
         # New premises can be remembered as tentative assertions. Resolve and
         # verify decisions still use the independently supported candidates.
@@ -203,11 +319,14 @@ class ChatTurn:
                 reply = _premise_prefix(checks) + move
                 relied.extend(cities)
         self._apply_action(context, dto.Agent.SECOND_THOUGHT, gate, updated)
-        return _Turn(gate, reply, relied, checks, delta)
+        return _Turn(gate, reply, relied, checks, delta, excluded)
 
     def _address(self, context: _Context) -> _Turn:
-        purpose = self._gate.effective_purpose(None, context.request.purpose)
-        if purpose not in {dto.Purpose.FULFILMENT, dto.Purpose.SUPPORT}:
+        if (
+            context.purpose not in self._registry.attributes[_ADDRESS].allowed_purposes
+            or self._beliefs.restricted(context.subject, _ADDRESS, context.purpose)
+            or context.turn.status == "shredded"
+        ):
             return _Turn(
                 _simple(None, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
                 "I can't use an address for this purpose.",
@@ -256,6 +375,16 @@ class ChatTurn:
             for slot in slots
         }
 
+    @staticmethod
+    def _permitted(
+        context: _Context,
+        rows: Mapping[str, Sequence[dto.Belief]],
+    ) -> dict[str, list[dto.Belief]]:
+        return {
+            slot: [row for row in candidates if context.purpose in row.purposes]
+            for slot, candidates in rows.items()
+        }
+
     def _run_lookups(
         self,
         context: _Context,
@@ -272,6 +401,7 @@ class ChatTurn:
                 not isinstance(choice, str)
                 or choice not in dto.LookupTool
                 or gate.lookup_attribute is None
+                or self._beliefs.restricted(context.scope, gate.lookup_attribute, context.purpose)
             ):
                 break
             tool = dto.LookupTool(choice)
@@ -288,7 +418,7 @@ class ChatTurn:
             )
             blocked[tool] = f"Lookup already attempted ({verification.status})"
             delta = verification.graph_delta
-            rows = self._slots(context, action)
+            rows = self._permitted(context, self._slots(context, action))
             gate = self._gate.run(self._gate_request(context, action, rows, blocked))
         if selected is not None and gate.decision.kind in _ACT:
             gate = replace(
@@ -338,6 +468,13 @@ class ChatTurn:
     ) -> list[dto.PremiseCheck]:
         checks = []
         for slot, value in context.intent.premises.items():
+            spec = self._registry.attributes.get(slot)
+            if (
+                spec is None
+                or context.purpose not in spec.allowed_purposes
+                or self._beliefs.restricted(context.scope, slot, context.purpose)
+            ):
+                continue
             candidates = rows.get(slot, ())
             top = next(iter(factual(candidates)), None)
             match = next((row for row in candidates if _same(row.value, value)), None)
@@ -392,7 +529,11 @@ class ChatTurn:
         cause = next((flag.event_id for flag in address.flags if flag.code == "invalidation"), None)
         if cause is None:
             return None, dto.GraphDelta(), []
-        city = self._beliefs.projection.current(context.subject, context.now, "home_city")
+        city = [
+            row
+            for row in self._beliefs.projection.current(context.subject, context.now, "home_city")
+            if context.purpose in row.purposes
+        ]
         announced = [row for row in city if any(flag.code == "announced" for flag in row.flags)]
         if not announced:
             return None, dto.GraphDelta(), []
@@ -400,7 +541,8 @@ class ChatTurn:
         affected = [
             row
             for row in all_rows
-            if any(flag.event_id == cause and flag.code == "invalidation" for flag in row.flags)
+            if context.purpose in row.purposes
+            and any(flag.event_id == cause and flag.code == "invalidation" for flag in row.flags)
         ]
         paused = [
             row.action.id
@@ -640,12 +782,22 @@ class ChatTurn:
         )
 
     def _save(
-        self, context: _Context, agent: dto.Agent, turn: _Turn | None, traces: list[dto.LlmCall]
+        self,
+        context: _Context,
+        agent: dto.Agent,
+        turn: _Turn | None,
+        traces: list[dto.LlmCall],
+        *,
+        phrase: bool = True,
     ) -> dto.TurnResult | None:
         if turn is None:
             return None
         gate = turn.gate
-        purpose = self._gate.effective_purpose(gate.decision.action, context.request.purpose)
+        purpose = (
+            context.purpose
+            if gate.decision.action is None
+            else self._gate.effective_purpose(gate.decision.action, context.request.purpose)
+        )
         receipt = dto.RelianceReceipt(
             id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
             decision=gate.decision,
@@ -658,7 +810,12 @@ class ChatTurn:
             relied_on=[_receipt_row(row, gate) for row in turn.relied_on],
             llm=traces,
         )
-        if self._models is not None and agent == dto.Agent.SECOND_THOUGHT:
+        if (
+            phrase
+            and self._models is not None
+            and agent == dto.Agent.SECOND_THOUGHT
+            and context.turn.status != "shredded"
+        ):
             turn.reply, trace = self._models.phrase(
                 context.request, context.turn.id, receipt, turn.reply
             )

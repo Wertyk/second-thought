@@ -108,3 +108,31 @@ The verified nofiller SHA-256 is
 `6f70485c6c8368f28ce7125aa5d5adca21cc170838b66d023578f99c84cb1bce`.
 The [adapter notes](eval/meme/README.md) describe the input annotations, scoring,
 and replay workflow.
+
+## What forget means here
+
+A forget request destroys record keys and removes dependent claims, raw payloads, summaries,
+decisions, and model judgments from the live session. It rebuilds search indexes, checkpoints
+the WAL, and vacuums SQLite. The receipt counts matches from a raw database and WAL scan for
+terms of at least six bytes. Shorter terms are checked in stored text, including decrypted
+live records and search documents. The scans are smoke tests. The rebuilt indexes and destroyed
+keys provide the structural checks.
+A tombstone blocks re-import and re-inference. An explicit re-telling requires consent.
+A restriction limits use for a purpose while leaving the evidence available for other allowed purposes.
+
+Verify a downloaded receipt with `uv run --locked second-thought verify-receipt receipt.json`.
+Compare its signer to the deployment key at `/.well-known/second-thought-signing-key` to
+establish who signed it. The receipt includes the previous receipt's hash. In S5 part 1 its
+leak-probe status is `not_run`.
+
+The receipt lists copies outside this guarantee:
+
+- Volume snapshots taken before a forget can still contain the wrapped keys. Scheduled snapshots
+  are disabled in this deployment. With the server stopped, supply the existing key through
+  `ST_MASTER_KEY` and the replacement through `NEW_MASTER_KEY`, then run
+  `uv run --locked second-thought rotate-master-key`. Configure the server with the replacement
+  and retire the old key. Production needs a KMS with key backups separate from data backups.
+- Text already sent to a cloud LLM is subject to the provider's retention policy.
+- External copies include chat transcripts, operator screenshots, and the isolated demo baseline.
+- Process memory may temporarily retain plaintext.
+- Block-level storage remnants are outside SQLite's control.

@@ -11,6 +11,7 @@ from pydantic import JsonValue
 
 from second_thought.application import dto
 from second_thought.application.ports.models import ReplayMiss
+from second_thought.application.ports.privacy import PrivacyWrites
 from second_thought.application.ports.storage import (
     ClaimCandidate,
     ClaimExtractor,
@@ -94,6 +95,7 @@ class IngestEvent:
         registry: Registry,
         projection: Projection | None = None,
         models: EventModels | None = None,
+        privacy: PrivacyWrites | None = None,
     ) -> None:
         self._store = store
         self._uow = uow
@@ -104,6 +106,7 @@ class IngestEvent:
         self._projection = projection
         self._models = models
         self._extractions = tuple(Lock() for _ in range(64))
+        self._privacy = privacy
 
     def execute(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._execute(request, imported_at=None)
@@ -117,6 +120,21 @@ class IngestEvent:
         if self._models is None:
             return self.record_message(request)
         return self._execute(request, imported_at=None, traces=traces, capture=capture)
+
+    def would_quarantine(self, request: dto.EventRequest) -> bool:
+        if self._privacy is None:
+            return False
+        now = self._clock.now()
+        return self._privacy.preflight(
+            LedgerEvent(
+                "",
+                request.subject,
+                request.observed_at or now,
+                now,
+                "pending_extraction",
+                request,
+            )
+        )
 
     def resolve(self, request: dto.EventRequest, *, learn: bool = True) -> dto.EventResponse:
         if not request.fields or any(
@@ -183,6 +201,8 @@ class IngestEvent:
         traces: list[dto.LlmCall] | None = None,
         capture: bool = True,
     ) -> dto.EventResponse:
+        if self._privacy is not None and self._privacy.preflight(event):
+            models = None
         candidates: Sequence[ClaimCandidate] = ()
         succeeded = True
         extractor = self._extractor.name
@@ -205,8 +225,10 @@ class IngestEvent:
             except Exception:
                 # Extractor errors can contain private payloads.
                 succeeded = False
-        with self._uow.transaction():
-            claims = self._prepare_claims(event, candidates, extractor) if capture else []
+        claims = []
+        if capture and models is not None:
+            with self._uow.transaction():
+                claims = self._prepare_claims(event, candidates, extractor)
         if claims and models is not None:
             accepted, trace = models.judge(event, claims)
             conflicts = tuple(accepted)
@@ -218,13 +240,26 @@ class IngestEvent:
             if current is None:
                 raise ResourceNotFound("The recorded event is unavailable")
             if current.status == "pending_extraction":
-                self._store.append_claims(claims)
-                if conflicts and models is not None:
+                prepared = candidates
+                if capture and self._privacy is not None:
+                    prepared = self._privacy.explicit_candidates(current, candidates)
+                accepted = self._prepare_claims(current, prepared, extractor) if capture else []
+                if self._privacy is not None:
+                    current, accepted = self._privacy.screen(current, accepted)
+                self._store.append_claims(accepted)
+                if (
+                    conflicts
+                    and models is not None
+                    and current.request is not None
+                    and claims == accepted
+                ):
                     models.apply(current, conflicts)
                 self._store.finish_extraction(event.id, succeeded=succeeded)
+                if current.request is None:
+                    return self._response(current)
                 if self._projection is not None:
                     self._projection.record(
-                        current, claims, self._clock.now(), resolution=resolution, learn=learn
+                        current, accepted, self._clock.now(), resolution=resolution, learn=learn
                     )
             return self._response(current)
 
@@ -371,7 +406,8 @@ class IngestEvent:
             cascade=self._projection.delta(event, self._clock.now())
             if self._projection is not None
             else dto.GraphDelta(),
-            blocked_count=0,
+            blocked_count=self._privacy.blocked_count(event.id) if self._privacy else 0,
+            pending_consents=self._privacy.pending_for(event.id) if self._privacy else [],
         )
 
 

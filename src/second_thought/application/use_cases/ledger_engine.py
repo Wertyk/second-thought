@@ -2,13 +2,20 @@
 
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Never
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import JudgmentLog
+from second_thought.application.ports.storage import (
+    HybridSearchIndex,
+    HybridSearchResult,
+    JudgmentLog,
+    SearchRequest,
+)
 from second_thought.application.ports.turns import Operations
 from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.forget import Forget, forget_intent
 from second_thought.application.use_cases.ingest_event import EventImport, IngestEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
@@ -38,6 +45,8 @@ class LedgerEngine:
         operations: Operations,
         meta: dto.MetaResponse,
         *,
+        privacy: Forget,
+        search: HybridSearchIndex | None = None,
         eval_results: Callable[[], dto.EvalResultsResponse] | None = None,
         eval_calibration: Callable[[], list[dto.CalibrationSeries]] | None = None,
         runtime_meta: Callable[[dto.MetaResponse], dto.MetaResponse] | None = None,
@@ -54,6 +63,8 @@ class LedgerEngine:
         self._eval_calibration = eval_calibration
         self._runtime_meta = runtime_meta
         self._judgment_log = judgment_log
+        self._privacy = privacy
+        self._search = search
 
     def meta(self) -> dto.MetaResponse:
         meta = self._meta.model_copy(update={"now": self._clock.now()})
@@ -63,14 +74,16 @@ class LedgerEngine:
         return self._ingest_event.execute(request)
 
     def ingest_batch(self, request: dto.BatchEventRequest) -> dto.BatchEventResponse:
+        results = [self.ingest(event) for event in request.events]
         return dto.BatchEventResponse(
-            results=[self.ingest(event) for event in request.events], blocked_count=0
+            results=results, blocked_count=sum(row.blocked_count for row in results)
         )
 
     def import_events(self, entries: Sequence[EventImport]) -> dto.BatchEventResponse:
         """Replay a trusted stream without advancing the simulation clock."""
+        results = [self._ingest_event.import_event(entry) for entry in entries]
         return dto.BatchEventResponse(
-            results=[self._ingest_event.import_event(entry) for entry in entries], blocked_count=0
+            results=results, blocked_count=sum(row.blocked_count for row in results)
         )
 
     def clock(self, request: dto.ClockRequest) -> dto.ClockResponse:
@@ -100,6 +113,14 @@ class LedgerEngine:
         return self._beliefs.projection.baseline(subject, attribute)
 
     def chat_turn(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        if dto.Agent.SECOND_THOUGHT in request.agents:
+            if intent := forget_intent(request.text):
+                preview = self.forget_preview(request.subject, intent)
+                return self._turns.privacy_turn(request, preview=preview)
+            if request.purpose == dto.Purpose.RECOMMENDATIONS and (
+                "eid gift" in request.text.casefold()
+            ):
+                return self._turns.privacy_turn(request)
         return self._turns.execute(request)
 
     def actions(
@@ -143,8 +164,40 @@ class LedgerEngine:
         self._beliefs.require_subject(subject)
         return self._resolve.feedback(subject, attribute, request.value, confirmation=False)
 
-    def receipt(self, receipt_id: str) -> dto.RelianceReceipt:
-        return self._operations.receipt(receipt_id)
+    def receipt(self, receipt_id: str) -> dto.Receipt:
+        self._privacy.recover()
+        return self._privacy.store.receipt(receipt_id) or self._operations.receipt(receipt_id)
+
+    def session_db_path(self) -> Path:
+        return self._privacy.session_db_path()
+
+    async def search(self, request: SearchRequest) -> HybridSearchResult:
+        if self._search is None:
+            raise OperationConflict("Search is unavailable")
+        return await self._search.search(request)
+
+    def forget_preview(self, subject: str, request: dto.ForgetRequest) -> dto.ForgetPreview:
+        return self._privacy.preview(subject, request)
+
+    def forget(self, subject: str, request: dto.ForgetRequest) -> dto.ForgetResponse:
+        return self._privacy.execute(subject, request)
+
+    def restrict(self, subject: str, request: dto.RestrictRequest) -> dto.RestrictionResponse:
+        return self._privacy.restrict(subject, request)
+
+    def lift_restriction(self, subject: str, restriction_id: str) -> dto.RestrictionResponse:
+        return self._privacy.lift(subject, restriction_id)
+
+    def consent(
+        self, subject: str, request_id: str, request: dto.ConsentRequest
+    ) -> dto.ConsentResponse:
+        return self._privacy.consent(subject, request_id, request)
+
+    def signing_key(self) -> dto.SigningKey:
+        return self._privacy.signing_key()
+
+    def verify_receipt(self, request: dto.VerifyReceiptRequest) -> dto.VerifyReceiptResponse:
+        return self._privacy.verify(request)
 
     def calibration(self) -> dto.CalibrationResponse:
         session = self._operations.calibration(self._clock.now())
@@ -174,6 +227,5 @@ class LedgerEngine:
         return dto.JudgmentsResponse(judgments=list(self._judgment_log.list(subject=subject)))
 
     reset = _unavailable
-    forget_preview = forget = restrict = lift_restriction = consent = _unavailable
     resume = cancel = _unavailable
-    verify_receipt = signing_key = leak_probe = _unavailable
+    leak_probe = _unavailable

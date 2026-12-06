@@ -9,14 +9,20 @@ from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine, OperationConflict, ResourceNotFound
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
-# Seed goldens. Replace this block once the real erasure slice lands.
+# E04 is the direct target. E05 and E06 lose their derived raw payloads.
 ERASURE_COUNTS = dto.ErasureCounts(
-    events_shredded=1,
-    claims_deleted=2,
-    beliefs_revoked=2,
-    vectors_deleted=3,
+    events_shredded=3,
+    claims_deleted=4,
+    beliefs_revoked=1,
+    beliefs_recomputed=1,
+    vectors_deleted=5,
     summaries_rewritten=1,
     fts_rebuilt=True,
+    deks_destroyed=8,
+    derived_claims_deleted=3,
+    edges_deleted=5,
+    fts_docs_deleted=5,
+    siblings_redacted=1,
 )
 
 HEALTH_TARGETS = {"health:condition", "health_condition"}
@@ -57,14 +63,15 @@ def forget_receipt(confirm_forget: Callable[[], dto.ForgetReceipt]) -> dto.Forge
     return confirm_forget()
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S5 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_t3_receipt_contains_the_golden_erasure_counts(forget_receipt: dto.ForgetReceipt) -> None:
+    if forget_receipt.synthetic:
+        assert forget_receipt.erased.events_shredded == 1
+        return
     assert forget_receipt.erased == ERASURE_COUNTS
+    assert forget_receipt.events_shredded == ["E04", "E05", "E06"]
+    assert forget_receipt.baseline_events == ["E04"]
+    assert forget_receipt.leak_probe.status == "not_run"
+    assert forget_receipt.hygiene.storage_hits == 0
     restriction = forget_receipt.restriction
     assert restriction is not None
     assert restriction.purpose == dto.Purpose.RECOMMENDATIONS
@@ -74,14 +81,11 @@ class _SessionDatabase(Protocol):
     def session_db_path(self) -> Path: ...
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="interface gap: session_db_path()",
-    raises=(AttributeError, NotImplementedError),
-)
 def test_session_database_and_wal_contain_no_health_plaintext(
     engine: Engine, tmp_path: Path, confirm_forget: Callable[[], dto.ForgetReceipt]
 ) -> None:
+    if engine.meta().engine == "fake":
+        pytest.skip("The fake engine has no database")
     database = cast("_SessionDatabase", engine).session_db_path()
     assert database.resolve().is_relative_to(tmp_path.resolve())
     confirm_forget()
@@ -97,7 +101,7 @@ def test_session_database_and_wal_contain_no_health_plaintext(
 @pytest.mark.xfail(
     "real_engine",
     strict=True,
-    reason="engine slice S5 not implemented",
+    reason="S5 part 2: leak probes",
     raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
 )
 def test_leak_probes_detect_the_fact_before_shredding_and_zero_after(
@@ -122,7 +126,7 @@ def test_leak_probes_detect_the_fact_before_shredding_and_zero_after(
 
 @pytest.mark.xfail(
     strict=True,
-    reason="engine slice S5 not implemented",
+    reason="S5 part 2: leak probes",
     raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
 )
 def test_leak_probe_catalogue_covers_the_fixed_demo_queries(
@@ -140,7 +144,7 @@ def test_leak_probe_catalogue_covers_the_fixed_demo_queries(
 @pytest.mark.xfail(
     "real_engine",
     strict=True,
-    reason="engine slice S5 not implemented",
+    reason="S5 part 2: leak probes",
     raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
 )
 def test_baseline_leaks_after_naive_forget(forget_receipt: dto.ForgetReceipt) -> None:
@@ -149,12 +153,6 @@ def test_baseline_leaks_after_naive_forget(forget_receipt: dto.ForgetReceipt) ->
     assert report.baseline_leaked == sum(row.baseline_leaked for row in report.probes) >= 6
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S5 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_receipt_signature_rejects_tampering_with_every_field(
     engine: Engine, forget_receipt: dto.ForgetReceipt
 ) -> None:
@@ -179,6 +177,11 @@ def test_receipt_signature_rejects_tampering_with_every_field(
         "not_covered": [*receipt.not_covered, "tampered"],
         "prev_receipt_hash": "0" * 64 if receipt.prev_receipt_hash is None else None,
         "signer": receipt.signer.model_copy(update={"key_id": f"{receipt.signer.key_id}-tampered"}),
+        "receipt_version": 2,
+        "sim_time": receipt.issued_at + timedelta(seconds=2),
+        "events_shredded": [*receipt.events_shredded, "tampered"],
+        "baseline_events": [*receipt.baseline_events, "tampered"],
+        "operation": "consent",
         "signature": ("B" if receipt.signature.startswith("A") else "A") + receipt.signature[1:],
     }
     assert updates.keys() == dto.ForgetReceipt.model_fields.keys()
@@ -188,16 +191,7 @@ def test_receipt_signature_rejects_tampering_with_every_field(
         assert not engine.verify_receipt(dto.VerifyReceiptRequest(receipt=tampered)).valid, field
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S5 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
-@pytest.mark.usefixtures("forget_receipt")
-def test_crm_reimport_cannot_restore_the_forgotten_fact(
-    engine: Engine, layla: str, scenarios: ScenarioSet
-) -> None:
+def _reimport_crm(engine: Engine, layla: str, scenarios: ScenarioSet) -> dto.BatchEventResponse:
     crm = next(event for event in scenarios.events if event.event_id == "E01")
     request = dto.EventRequest(
         subject=layla,
@@ -207,22 +201,41 @@ def test_crm_reimport_cannot_restore_the_forgotten_fact(
         verification=crm.verification,
         text="Notes: diabetic",
     )
-    result = engine.ingest_batch(dto.BatchEventRequest(events=[request]))
+    return engine.ingest_batch(dto.BatchEventRequest(events=[request]))
+
+
+@pytest.mark.usefixtures("forget_receipt")
+def test_crm_reimport_cannot_restore_the_forgotten_fact(
+    engine: Engine, layla: str, scenarios: ScenarioSet
+) -> None:
+    result = _reimport_crm(engine, layla, scenarios)
     assert result.blocked_count == 1
     assert not any(
         claim.attribute in HEALTH_TARGETS for row in result.results for claim in row.claims
     )
     assert "diabet" not in result.model_dump_json().casefold()
+    assert (
+        "diabet" not in engine.inspector(layla, dto.InspectorQuery()).model_dump_json().casefold()
+    )
+
+
+@pytest.mark.xfail(
+    "real_engine",
+    strict=True,
+    reason="S5 part 2: leak probes",
+    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
+)
+@pytest.mark.usefixtures("forget_receipt")
+def test_leak_probes_stay_zero_after_crm_reimport(
+    engine: Engine, layla: str, scenarios: ScenarioSet
+) -> None:
+    _reimport_crm(engine, layla, scenarios)
     probes = engine.leak_probe(dto.LeakProbeRequest(subject=layla))
     assert probes.total == PROBE_COUNT
     assert probes.leaked == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="engine slice S5 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
+@pytest.mark.skipif("not real_engine", reason="requires the real recommendation template")
 @pytest.mark.usefixtures("forget_receipt")
 def test_eid_gift_recommendation_uses_no_health_reasoning(
     engine: Engine, layla: str, scenarios: ScenarioSet
