@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from sqlite3 import Row
 from typing import cast
@@ -25,6 +25,15 @@ from second_thought.infrastructure.sqlite.ledger import SQLiteLedger, claim_orig
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
 
 _CHANGE_THRESHOLD = 0.15
+
+
+def _with_retirement(row: Row) -> ClaimOrigin:
+    origin = claim_origin(row)
+    if row["retired_at"] is None:
+        return origin
+    valid_to = from_millis(row["retired_at"])
+    return replace(origin, valid_to=min(valid_to, origin.valid_to or valid_to))
+
 
 type Scope = tuple[str, str | None]
 
@@ -132,6 +141,21 @@ class SQLiteBeliefs:
                 connection.executemany(
                     "INSERT OR IGNORE INTO belief_resolutions VALUES (?)",
                     ((claim.claim_id,) for claim in claims if claim.slot.polarity == 1),
+                )
+            parent = event.request.meta.get("supersedes")
+            if isinstance(parent, str) and parent != event.id:
+                connection.execute(
+                    """INSERT INTO graph_edges (src, rel, dst, origin)
+                    SELECT ?, 'supersedes', ?, 'explicit'
+                    WHERE EXISTS (
+                        SELECT 1 FROM claims newer JOIN claims older
+                            USING (subject_id, attribute, scope_kind, root_id)
+                        WHERE newer.event_id = ? AND older.event_id = ?
+                            AND newer.scope_ref IS older.scope_ref
+                            AND newer.status = 'active' AND older.status = 'active'
+                            AND newer.recorded_at >= older.recorded_at
+                    )""",
+                    (event.id, parent, event.id, parent),
                 )
         self._cascade.seed_action(subject, event, project)
         for claim in claims:
@@ -294,6 +318,29 @@ class SQLiteBeliefs:
             for subject, attribute in self._slots():
                 self._project(subject, attribute, _Time(now, now), _Cause("clock", now.isoformat()))
 
+    def retire_event(self, subject: str, event_id: str, now: datetime) -> None:
+        """Close the event's claim intervals at the current valid and transaction time."""
+        with self._database.transaction(), self._database.connection() as connection:
+            attributes = connection.execute(
+                """INSERT OR IGNORE INTO claim_retirements
+                SELECT claim_id, ? FROM claims c
+                WHERE subject_id = ? AND status = 'active'
+                    AND observed_at <= ? AND recorded_at <= ?
+                    AND EXISTS (
+                        SELECT 1 FROM claims matched WHERE matched.event_id = ?
+                            AND matched.subject_id = c.subject_id
+                            AND matched.attribute = c.attribute
+                            AND matched.scope_kind = c.scope_kind
+                            AND matched.scope_ref IS c.scope_ref
+                            AND matched.value_key = c.value_key
+                    )
+                RETURNING (SELECT attribute FROM claims WHERE claim_id = claim_retirements.claim_id)
+                """,
+                (to_millis(now), subject, to_millis(now), to_millis(now), event_id),
+            ).fetchall()
+            for attribute in sorted({row[0] for row in attributes}):
+                self._project(subject, attribute, _Time(now, now), _Cause("clock", now.isoformat()))
+
     def rebuild(self, now: datetime) -> None:
         """Rebuild both projections from the ledger, including existing S1 databases."""
         with self._database.transaction(), self._database.connection() as connection:
@@ -332,6 +379,9 @@ class SQLiteBeliefs:
     def baseline(self, subject: str, attribute: str) -> BaselineFact | None:
         return self._baseline.fact(subject, attribute)
 
+    def baseline_events(self, subject: str) -> dict[str, dto.EventRequest]:
+        return self._baseline.events(subject)
+
     def events(
         self, subject: str, tx_at: datetime, attribute: str | None = None
     ) -> list[dto.Event]:
@@ -366,18 +416,26 @@ class SQLiteBeliefs:
     ) -> list[Row]:
         with self._database.connection() as connection:
             rows = connection.execute(
-                """SELECT c.*, e.capture_purposes, e.rowid AS event_order,
+                """SELECT c.*, e.capture_purposes, e.rowid AS event_order, r.valid_to AS retired_at,
                     br.claim_id IS NOT NULL AS resolution
                 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
                 JOIN events e ON e.event_id = c.event_id
                 LEFT JOIN belief_resolutions br USING (claim_id)
+                LEFT JOIN claim_retirements r ON r.claim_id = c.claim_id AND r.valid_to <= ?
                 WHERE c.subject_id = ? AND c.attribute = ? AND c.recorded_at <= ?
                     AND (e.status = 'extracted' OR EXISTS (
                         SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
                     )) AND c.status = 'active'
                     AND (? IS NULL OR c.event_id != ?)
                 ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
-                (subject, attribute, to_millis(time.tx_at), excluded_event, excluded_event),
+                (
+                    to_millis(time.tx_at),
+                    subject,
+                    attribute,
+                    to_millis(time.tx_at),
+                    excluded_event,
+                    excluded_event,
+                ),
             ).fetchall()
             return cast("list[Row]", rows)
 
@@ -432,7 +490,7 @@ class SQLiteBeliefs:
             if spec.domain.kind == "closed"
         }
         result = project_slot(
-            [claim_origin(row) for row in rows],
+            [_with_retirement(row) for row in rows],
             self._operations.learning.registry(time.tx_at),
             spec,
             now=time.valid_at,

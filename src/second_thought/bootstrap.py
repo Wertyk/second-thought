@@ -491,6 +491,7 @@ def _assemble_ledger(  # noqa: PLR0913
         eval_results=read_api_results if policy is None else None,
         eval_calibration=read_calibration if policy is None else None,
         runtime_meta=runtime_meta if adapters is not None else None,
+        retire_event=projection.retire_event if policy is not None else None,
         judgment_log=adapters.judgments
         if adapters is not None
         else SQLiteJudgments(database, vault),

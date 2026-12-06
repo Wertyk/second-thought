@@ -42,6 +42,35 @@ Pending probes per policy
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->
 
+### ForgetEval
+
+<!-- FORGETEVAL:START -->
+Tests use the authors' scorer at Lethe revision `b6053b7bdacc78a91b9ea4bb25f32edad278c495` (MIT).
+
+| Configuration | Second Thought | Naive |
+| --- | ---: | ---: |
+| Deterministic combined | 1136/1385 (0 N/A) | 671/1385 (0 N/A) |
+| Deterministic template | 896/1000 (0 N/A) | 498/1000 (0 N/A) |
+| Deterministic adversarial | 240/385 (0 N/A) | 173/385 (0 N/A) |
+| LLM at mutation adversarial | 262/385 (0 N/A) | 195/385 (0 N/A) |
+
+The mutation run used 0 live attempts and 141 replay hits. The adapter accepted targets for 141 requests. Recording the fixtures took 80 live attempts and 95,577 tokens at an estimated USD 0.03535.
+
+#### Where it breaks
+
+Every decay case calls release. Second Thought closes the event's validity interval. The naive baseline keeps the raw document visible with the same mention-based confidence.
+
+The template cases purge_api_key and purge_many_similar request a prefix of the stored key. Purge matches the complete canonical identifier token, including its suffix, so those requests leave the stored keys recallable.
+
+- **Supersession** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. Both policies can replace a fact in the same slot. The scorer checks recalled text, which both policies can update through the new write.
+- **Drift** ties in deterministic template. Most drift cases chain writes to one slot and check the final value. Same-root succession and last-write-wins both handle those chains.
+- **Purge** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. The purge cases set up directly inscribed documents. Both policies use the same matcher to select them. The derived-copy regression test exercises the difference in erasure.
+
+For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook. These are counts on the benchmark under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
+
+[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T155521Z-8a0e2c23.json)
+<!-- FORGETEVAL:END -->
+
 ### MEME
 
 <!-- MEME:START -->

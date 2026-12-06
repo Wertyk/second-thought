@@ -14,12 +14,20 @@ from pydantic import TypeAdapter
 from second_thought.application import dto
 from second_thought.application.use_cases.run_eval import EXECUTION, POLICIES
 from second_thought.infrastructure.eval import artifacts
-from second_thought.infrastructure.eval.artifacts import RESULTS, read_latest, save_run
+from second_thought.infrastructure.eval.artifacts import (
+    FORGETEVAL_RESULTS,
+    FORGETEVAL_VARIANTS,
+    RESULTS,
+    read_latest,
+    save_run,
+)
 from second_thought.infrastructure.eval.report import write_report
 from second_thought.interfaces.http.app import create_app
 
 with pytest.MonkeyPatch.context() as imports:
     imports.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from eval.forgeteval.runner import Outcome, summarize
+    from eval.forgeteval.vendor import LETHE_SHA
     from eval.metrics import CalibrationPoint, CaseOutcome, calibration
     from eval.probes import S4, S5
     from eval.runner import EMBEDDER, MODEL, SEED, claim_final_run, evaluate, load_dev
@@ -281,6 +289,77 @@ def test_report_and_real_routes_use_same_dev_artifact(
         assert latency["value"] is None
         assert latency["denominator"] == 0
         assert any("pending probes" in item for item in suite["limitations"])
+
+    asyncio.run(verify())
+
+
+def test_forgeteval_report_and_api_share_the_published_run(
+    published_dev_artifact: Path, real_eval_transport: httpx.ASGITransport, tmp_path: Path
+) -> None:
+    own = read_latest(published_dev_artifact.parent)
+    sample = {
+        policy: {
+            "summary": {
+                name: group.model_dump(mode="json")
+                for name, group in summarize(
+                    [
+                        Outcome("synthetic-control", "purge", "prefix_collision", "pass"),
+                        Outcome("synthetic-miss", "purge", "prefix_collision", "fail"),
+                    ]
+                ).items()
+            },
+            "failing_case_ids": ["synthetic-miss"],
+        }
+        for policy in ("second-thought", "naive")
+    }
+    published = save_run(
+        {
+            **own.model_dump(mode="json"),
+            "suite": "forgeteval",
+            "lethe_sha": LETHE_SHA,
+            "summary": {name: policy["summary"] for name, policy in sample.items()},
+            "forgeteval_variants": {variant: sample for variant in FORGETEVAL_VARIANTS},
+        },
+        tmp_path / FORGETEVAL_RESULTS,
+        "dev",
+    )
+    readme = tmp_path / "README.md"
+    readme.write_text("# Test README\n")
+    assert write_report(tmp_path) == 0
+    rendered = readme.read_text()
+    assert "## ForgetEval" in rendered
+    assert LETHE_SHA in rendered
+    assert "1/2 (0 N/A)" in rendered
+    assert "244/385" in rendered
+    assert "Where it breaks" in rendered
+    assert "purge_api_key and purge_many_similar" in rendered
+    assert "**Purge** ties" in rendered
+    assert published.name in rendered
+    assert write_report(tmp_path) == 0
+    assert readme.read_text() == rendered
+
+    async def verify() -> None:
+        async with httpx.AsyncClient(
+            transport=real_eval_transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/api/eval/results")
+        assert response.status_code == 200
+        suites = [row for row in response.json()["suites"] if row["name"] == "forgeteval"]
+        assert [row["split"] for row in suites] == list(FORGETEVAL_VARIANTS.values())
+        assert all(row["failing_case_ids"] == ["synthetic-miss"] for row in suites)
+        assert all(any(LETHE_SHA in note for note in row["limitations"]) for row in suites)
+        assert any(
+            "purge_api_key and purge_many_similar" in note for note in suites[0]["limitations"]
+        )
+        assert all(
+            any("Every decay case calls release" in note for note in row["limitations"])
+            for row in suites
+        )
+        assert {
+            (metric["category"], metric["numerator"], metric["denominator"])
+            for metric in suites[0]["metrics"]
+            if metric["name"] == "forgeteval_pass_rate"
+        } == {("overall", 1, 2), ("family/purge", 1, 2), ("category/prefix_collision", 1, 2)}
 
     asyncio.run(verify())
 

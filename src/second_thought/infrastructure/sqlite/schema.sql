@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS belief_events (
     sim_t INTEGER NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS claim_retirements (
+    claim_id TEXT PRIMARY KEY NOT NULL REFERENCES claims(claim_id) ON DELETE CASCADE,
+    valid_to INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS invalidations (
     invalidation_id TEXT PRIMARY KEY NOT NULL,
     subject_id TEXT NOT NULL,

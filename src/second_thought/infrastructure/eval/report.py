@@ -6,6 +6,10 @@ from pathlib import Path
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.run_eval import POLICIES
 from second_thought.infrastructure.eval.artifacts import (
+    FORGETEVAL_PURGE_NOTE,
+    FORGETEVAL_RELEASE_NOTE,
+    FORGETEVAL_RESULTS,
+    FORGETEVAL_VARIANTS,
     MEME_ORACLE_RESULTS,
     MEME_RESULTS,
     RESULTS,
@@ -20,6 +24,8 @@ _START = "<!-- RESULTS:START -->"
 _END = "<!-- RESULTS:END -->"
 _MEME_START = "<!-- MEME:START -->"
 _MEME_END = "<!-- MEME:END -->"
+_FORGETEVAL_START = "<!-- FORGETEVAL:START -->"
+_FORGETEVAL_END = "<!-- FORGETEVAL:END -->"
 _HEADLINES = (
     "unsafe_action_rate",
     "safe_automation_rate",
@@ -28,6 +34,20 @@ _HEADLINES = (
     "state_accuracy",
     "echo_inflation",
 )
+_FORGETEVAL_TIES = {
+    "supersession": (
+        "Both policies can replace a fact in the same slot. The scorer checks recalled text, "
+        "which both policies can update through the new write."
+    ),
+    "drift": (
+        "Most drift cases chain writes to one slot and check the final value. "
+        "Same-root succession and last-write-wins both handle those chains."
+    ),
+    "purge": (
+        "The purge cases set up directly inscribed documents. Both policies use the same matcher "
+        "to select them. The derived-copy regression test exercises the difference in erasure."
+    ),
+}
 
 
 def _ratio(metric: Ratio) -> str:
@@ -135,6 +155,73 @@ def _outcome_text(statuses: dict[str, int]) -> str:
     )
 
 
+def _forgeteval_report(run: RunSummary) -> str:
+    lines = [
+        f"Tests use the authors' scorer at Lethe revision `{run.lethe_sha}` (MIT).",
+        "",
+        "| Configuration | Second Thought | Naive |",
+        "| --- | ---: | ---: |",
+    ]
+    variants = [("Deterministic combined", run.summary)]
+    variants.extend(
+        (label, {name: policy.summary for name, policy in run.forgeteval_variants[key].items()})
+        for key, label in FORGETEVAL_VARIANTS.items()
+        if key in run.forgeteval_variants
+    )
+    for label, groups in variants:
+        cells = []
+        for name in ("second-thought", "naive"):
+            group = groups[name]["overall"]
+            n = group.probe_statuses.get("n/a", 0)
+            cells.append(f"{group.probe_statuses['pass']}/{group.cases} ({n} N/A)")
+        lines.append(f"| {label} | {' | '.join(cells)} |")
+    if run.llm_usage is not None:
+        usage = run.llm_usage
+        recording = run.recording_usage()
+        lines.extend(
+            [
+                "",
+                f"The mutation run used {usage.live_calls:,} live attempts and "
+                f"{usage.replay_hits:,} replay hits. The adapter accepted targets for "
+                f"{usage.requests_with_accepted_targets:,} requests. Recording the fixtures took "
+                f"{recording.live_calls:,} live attempts and {recording.total_tokens:,} tokens "
+                f"at an estimated USD {recording.estimated_cost_usd:.5f}.",
+            ]
+        )
+    lines.extend(
+        ["", "#### Where it breaks", "", FORGETEVAL_RELEASE_NOTE, "", FORGETEVAL_PURGE_NOTE]
+    )
+    ties = []
+    for family, explanation in _FORGETEVAL_TIES.items():
+        key = f"family/{family}"
+        tied = [
+            label
+            for label, groups in variants
+            if key in groups["second-thought"]
+            and key in groups["naive"]
+            and groups["second-thought"][key].probe_statuses == groups["naive"][key].probe_statuses
+        ]
+        if tied:
+            ties.append(
+                f"- **{family.capitalize()}** ties in {', '.join(tied).lower()}. {explanation}"
+            )
+    if ties:
+        lines += ["", *ties]
+    lines.extend(
+        [
+            "",
+            "For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 "
+            "for Lethe with its own mutation-time model hook. These are counts on the benchmark "
+            "under the authors' configuration. "
+            "[Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)",
+            "",
+            f"[Family and category scores, case outcomes, and usage]"
+            f"({FORGETEVAL_RESULTS.as_posix()}/{run.run_id}.json)",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def write_report(root: Path = Path()) -> int:
     run = read_latest(root / RESULTS)
     summary = run.summary
@@ -216,6 +303,13 @@ def write_report(root: Path = Path()) -> int:
         else:
             updated += f"\n## MEME\n\n{_MEME_START}\n{meme_section}\n{_MEME_END}\n"
         detail.extend(["", "## MEME", "", _meme_section(root, prefix=Path(".."))])
+    with suppress(ResourceNotFound):
+        evaluation = read_latest(root / FORGETEVAL_RESULTS)
+        if _FORGETEVAL_START not in updated and _FORGETEVAL_END not in updated:
+            updated += f"\n## ForgetEval\n\n{_FORGETEVAL_START}\n{_FORGETEVAL_END}\n"
+        updated = _replace_markers(
+            updated, _forgeteval_report(evaluation), _FORGETEVAL_START, _FORGETEVAL_END
+        )
     docs = root / "docs/results.md"
     docs.parent.mkdir(parents=True, exist_ok=True)
     readme.write_text(updated, encoding="utf-8")

@@ -121,6 +121,27 @@ class SQLiteBaseline:
                 ((event_id,) for event_id in event_ids),
             )
 
+    def events(self, subject: str) -> dict[str, dto.EventRequest]:
+        """Read surviving raw documents in recorded order from the isolated store."""
+        with self._database.snapshot() as conn:
+            rows = conn.execute(
+                """SELECT event_id, document_id, dek_id, body_ct FROM baseline_documents
+                WHERE subject_id = ? AND attribute IS NULL
+                ORDER BY recorded_at, document_id""",
+                (subject,),
+            )
+            events: dict[str, dto.EventRequest] = {}
+            for row in rows:
+                body = self._vault.open(
+                    subject,
+                    row["dek_id"],
+                    {"body_ct": row["body_ct"]},
+                    table="baseline_documents",
+                    record_id=str(row["document_id"]),
+                )
+                events[row["event_id"]] = dto.EventRequest.model_validate_json(body["body_ct"])
+            return events
+
     def fact(self, subject: str, attribute: str) -> BaselineFact | None:
         with self._database.connection() as conn:
             row = conn.execute(

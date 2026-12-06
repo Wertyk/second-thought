@@ -51,6 +51,7 @@ class LedgerEngine:
         eval_calibration: Callable[[], list[dto.CalibrationSeries]] | None = None,
         runtime_meta: Callable[[dto.MetaResponse], dto.MetaResponse] | None = None,
         judgment_log: JudgmentLog | None = None,
+        retire_event: Callable[[str, str, datetime], None] | None = None,
     ) -> None:
         self._ingest_event = ingest_event
         self._clock = clock
@@ -65,6 +66,7 @@ class LedgerEngine:
         self._judgment_log = judgment_log
         self._privacy = privacy
         self._search = search
+        self._retire_event = retire_event
 
     def meta(self) -> dto.MetaResponse:
         meta = self._meta.model_copy(update={"now": self._clock.now()})
@@ -115,6 +117,17 @@ class LedgerEngine:
 
     def baseline_fact(self, subject: str, attribute: str) -> BaselineFact | None:
         return self._beliefs.projection.baseline(subject, attribute)
+
+    def baseline_events(self, subject: str) -> dict[str, dto.EventRequest]:
+        return self._beliefs.projection.baseline_events(subject)
+
+    def retire_event(self, subject: str, event_id: str) -> None:
+        if self._retire_event is None:
+            raise OperationConflict("Event retirement is unavailable")
+        self._retire_event(subject, event_id, self._clock.now())
+
+    def forget_baseline_events(self, event_ids: Sequence[str]) -> None:
+        self._privacy.store.finish_baseline(event_ids)
 
     def chat_turn(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
         if dto.Agent.SECOND_THOUGHT in request.agents:

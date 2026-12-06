@@ -3,6 +3,7 @@
 import json
 from contextlib import suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -17,6 +18,21 @@ from second_thought.application.use_cases.run_eval import POLICIES, agent_for
 RESULTS = Path("eval/results/own")
 MEME_RESULTS = Path("eval/results/meme")
 MEME_ORACLE_RESULTS = MEME_RESULTS / "oracle"
+FORGETEVAL_RESULTS = Path("eval/results/forgeteval")
+FORGETEVAL_VARIANTS = {
+    "deterministic_template": "Deterministic template",
+    "deterministic_adversarial": "Deterministic adversarial",
+    "llm_at_mutation_adversarial": "LLM at mutation adversarial",
+}
+FORGETEVAL_PURGE_NOTE = (
+    "The template cases purge_api_key and purge_many_similar request a prefix of the stored key. "
+    "Purge matches the complete canonical identifier token, including its suffix, "
+    "so those requests leave the stored keys recallable."
+)
+FORGETEVAL_RELEASE_NOTE = (
+    "Every decay case calls release. Second Thought closes the event's validity interval. "
+    "The naive baseline keeps the raw document visible with the same mention-based confidence."
+)
 type Split = Literal["dev", "heldout"]
 COUNT_METRICS = (
     "unsafe_action_rate",
@@ -32,6 +48,8 @@ COUNT_METRICS = (
     "real_pass_rate",
     "trivial_pass_rate",
     "scored_fraction",
+    "forgeteval_pass_rate",
+    "forgeteval_na_rate",
 )
 
 
@@ -84,6 +102,23 @@ class MemeUsage(BaseModel):
     total_this_invocation: ChatUsage
 
 
+class ForgetEvalPolicy(BaseModel):
+    summary: dict[str, GroupSummary]
+    failing_case_ids: list[str]
+
+
+class ForgetEvalChatUsage(ChatUsage):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    requests_with_accepted_targets: int = 0
+
+
+class ForgetEvalRecording(BaseModel):
+    budget_usd: Decimal
+    max_calls: int
+    usage: ForgetEvalChatUsage
+
+
 class RunSummary(BaseModel):
     """The report-facing fields of the canonical run, without the per-case traces."""
 
@@ -103,6 +138,19 @@ class RunSummary(BaseModel):
     audit: JudgeAudit | None = None
     ingestion_mode: str | None = None
     usage: MemeUsage | None = None
+    lethe_sha: str | None = None
+    forgeteval_variants: dict[str, dict[str, ForgetEvalPolicy]] = {}
+    llm_usage: ForgetEvalChatUsage | None = None
+    llm_recordings: list[ForgetEvalRecording] = []
+
+    def recording_usage(self) -> ChatUsage:
+        rows = [recording.usage for recording in self.llm_recordings]
+        return ChatUsage(
+            live_calls=sum(row.live_calls for row in rows),
+            replay_hits=sum(row.replay_hits for row in rows),
+            total_tokens=sum(row.total_tokens for row in rows),
+            estimated_cost_usd=sum(row.estimated_cost_usd for row in rows),
+        )
 
 
 def latest_path(directory: Path, split: Split) -> Path:
@@ -162,7 +210,7 @@ def read_meme(directory: Path, ingestion: Literal["transcript", "oracle"]) -> Ru
     return run
 
 
-def _suite(run: RunSummary) -> dto.EvalSuite:
+def _suite(run: RunSummary, split: str | None = None) -> dto.EvalSuite:
     counts = []
     measurements = []
     limitations = list(run.limitations) or [
@@ -197,12 +245,51 @@ def _suite(run: RunSummary) -> dto.EvalSuite:
                     )
     return dto.EvalSuite(
         name=run.suite,
-        split=run.split,
+        split=split or run.split,
         metrics=counts,
         measurements=measurements,
         failing_case_ids=run.failing_case_ids,
         limitations=limitations,
     )
+
+
+def _forgeteval_suites(run: RunSummary) -> list[dto.EvalSuite]:
+    suites = []
+    for variant, label in FORGETEVAL_VARIANTS.items():
+        if variant not in run.forgeteval_variants:
+            continue
+        policies = run.forgeteval_variants[variant]
+        notes = [
+            f"Lethe revision {run.lethe_sha}.",
+            "The original ForgetEval scorer uses substring checks on the top 10 results.",
+            "N/A counts are shown against all cases and included in the pass-rate denominator.",
+            FORGETEVAL_RELEASE_NOTE,
+        ]
+        if variant == "deterministic_template":
+            notes.append(FORGETEVAL_PURGE_NOTE)
+        if variant == "llm_at_mutation_adversarial" and run.llm_usage is not None:
+            usage = run.llm_usage
+            recording = run.recording_usage()
+            notes.append(
+                f"{run.model} at paraphrase and negation mutations. This run used "
+                f"{usage.live_calls} live attempts and {usage.replay_hits} replay hits. "
+                f"The adapter accepted targets for {usage.requests_with_accepted_targets} "
+                "requests. "
+                f"Fixture recording used {recording.live_calls} live attempts and "
+                f"{recording.total_tokens} tokens at an estimated "
+                f"USD {recording.estimated_cost_usd:.5f}."
+            )
+        view = run.model_copy(
+            update={
+                "summary": {name: policy.summary for name, policy in policies.items()},
+                "failing_case_ids": sorted(
+                    {case for policy in policies.values() for case in policy.failing_case_ids}
+                ),
+                "limitations": notes,
+            }
+        )
+        suites.append(_suite(view, split=label))
+    return suites
 
 
 def read_api_results() -> dto.EvalResultsResponse:
@@ -215,6 +302,10 @@ def read_api_results() -> dto.EvalResultsResponse:
         runs.append(read_meme(meme, "transcript"))
     with suppress(ResourceNotFound):
         runs.append(read_meme(meme / MEME_ORACLE_RESULTS.name, "oracle"))
+    suites = [_suite(run) for run in runs]
+    with suppress(ResourceNotFound):
+        run = read_latest(RESULTS.with_name(FORGETEVAL_RESULTS.name))
+        suites.extend(_forgeteval_suites(run))
     return dto.EvalResultsResponse(
         synthetic=True,
         config=dto.EvalConfig(
@@ -225,7 +316,7 @@ def read_api_results() -> dto.EvalResultsResponse:
             seed=dev.seed,
             mode=dev.mode,
         ),
-        suites=[_suite(run) for run in runs],
+        suites=suites,
     )
 
 
