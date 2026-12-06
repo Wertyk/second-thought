@@ -15,6 +15,7 @@ from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.crypto.master_key import load_master_key
+from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddingProbe
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
@@ -29,18 +30,39 @@ type EngineMode = Literal["fake", "real", "unconfigured"]
 
 class _RuntimeSettings(Settings):
     engine: EngineMode = "unconfigured"
+    embed_probe: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Runtime:
-    health: dto.HealthResponse
+    version: str
+    llm_mode: dto.HealthLlmMode
     engine: Engine | None
+    embed_probe: OllamaEmbeddingProbe | None
+
+    @property
+    def health(self) -> dto.HealthResponse:
+        if self.embed_probe is not None:
+            result = self.embed_probe.health
+            return dto.HealthResponse(
+                version=self.version,
+                llm_mode=self.llm_mode,
+                embedder=f"ollama:{result.status}",
+                embedder_dimension=result.dimension,
+            )
+        return dto.HealthResponse(
+            version=self.version,
+            llm_mode=self.llm_mode,
+            embedder="unconfigured" if self.engine is None else "fake",
+        )
 
 
 def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
     settings = _RuntimeSettings()
     app_version = version("second-thought")
     mode = engine_mode or settings.engine
+    engine: Engine | None = None
+    llm_mode: dto.HealthLlmMode = settings.llm_mode
     if mode == "fake":
         engine = FakeEngine(
             DemoSigner(),
@@ -49,23 +71,17 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
             embed_model=settings.embed_model,
             demo_now=settings.demo_now or DEMO_NOW,
         )
-        return Runtime(
-            health=dto.HealthResponse(version=app_version, llm_mode="fake", embedder="fake"),
-            engine=engine,
-        )
-    if mode == "real":
-        return Runtime(
-            health=dto.HealthResponse(
-                version=app_version, llm_mode="offline", embedder="unconfigured"
-            ),
-            engine=_ledger_engine(settings),
-        )
-    return Runtime(
-        health=dto.HealthResponse(
-            version=app_version, llm_mode=settings.llm_mode, embedder="unconfigured"
-        ),
-        engine=None,
-    )
+        llm_mode = "fake"
+    elif mode == "real":
+        engine = _ledger_engine(settings)
+        llm_mode = "offline"
+
+    embed_probe = None
+    if settings.embed_probe:
+        embed_probe = OllamaEmbeddingProbe(settings.ollama_host, settings.embed_model)
+        embed_probe.start()
+
+    return Runtime(version=app_version, llm_mode=llm_mode, engine=engine, embed_probe=embed_probe)
 
 
 def _ledger_engine(settings: Settings) -> LedgerEngine:

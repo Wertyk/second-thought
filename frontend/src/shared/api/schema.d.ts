@@ -1139,6 +1139,8 @@ export interface components {
         HealthResponse: {
             /** Embedder */
             embedder: string;
+            /** Embedder Dimension */
+            embedder_dimension?: number | null;
             llm_mode: components["schemas"]["HealthLlmMode"];
             /** Version */
             version: string;

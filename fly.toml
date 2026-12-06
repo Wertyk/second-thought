@@ -1,0 +1,39 @@
+app = "second-thought-demo"
+primary_region = "fra"
+swap_size_mb = 512
+
+[env]
+  ENGINE = "fake"
+  DATA_DIR = "/data"
+  EMBED_MODEL = "nomic-embed-text:v1.5"
+  LLM_MODE = "replay"
+  DEMO_NOW = "2026-12-06T09:00:00+03:00"
+
+[[mounts]]
+  source = "st_data"
+  destination = "/data"
+  initial_size = "1gb"
+  scheduled_snapshots = false
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 40
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    grace_period = "30s"
+    interval = "15s"
+    timeout = "2s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

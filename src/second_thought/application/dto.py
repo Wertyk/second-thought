@@ -64,10 +64,16 @@ class LookupTool(StrEnum):
     BANK = "lookup_bank"
 
 
-class HealthResponse(Contract):
+class _RuntimeStatus(Contract):
     version: str
     llm_mode: HealthLlmMode
     embedder: str
+
+
+class HealthResponse(_RuntimeStatus):
+    embedder_dimension: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
 
 
 class ReadyResponse(Contract):
@@ -90,7 +96,7 @@ class SigningKey(Contract):
     public_key: str = Field(description="Base64-encoded raw public key")
 
 
-class MetaResponse(HealthResponse):
+class MetaResponse(_RuntimeStatus):
     engine: Literal["fake", "real"]
     llm_model: str
     embed_model: str

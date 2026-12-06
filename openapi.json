@@ -1874,6 +1874,18 @@
             "title": "Embedder",
             "type": "string"
           },
+          "embedder_dimension": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedder Dimension"
+          },
           "llm_mode": {
             "$ref": "#/components/schemas/HealthLlmMode"
           },

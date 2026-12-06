@@ -68,3 +68,13 @@ hooks:
 .PHONY: llm-smoke
 llm-smoke:
 	$(UV_RUN) second-thought llm-smoke
+
+.PHONY: docker-build docker-run deploy
+docker-build:
+	docker build -t second-thought .
+
+docker-run:
+	docker run --rm -p 8080:8080 second-thought
+
+deploy:
+	fly deploy --ha=false
