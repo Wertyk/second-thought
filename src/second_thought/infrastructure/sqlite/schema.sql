@@ -360,3 +360,35 @@ CREATE TABLE IF NOT EXISTS meta (
 INSERT INTO meta(key, value) VALUES ('schema_version', '1') ON CONFLICT(key) DO NOTHING;
 
 COMMIT;
+
+CREATE TABLE IF NOT EXISTS action_revisions (
+    revision_id INTEGER PRIMARY KEY,
+    action_id TEXT NOT NULL REFERENCES actions(action_id),
+    agent TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    body_ct BLOB NOT NULL,
+    dek_id TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS action_revisions_subject
+    ON action_revisions(subject_id, agent, recorded_at, observed_at);
+
+CREATE TABLE IF NOT EXISTS belief_resolutions (
+    claim_id TEXT PRIMARY KEY REFERENCES claims(claim_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS cascade_processed (
+    event_id TEXT PRIMARY KEY REFERENCES events(event_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS sor_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    attribute TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    effective_at INTEGER NOT NULL,
+    body_ct BLOB NOT NULL,
+    dek_id TEXT NOT NULL
+) STRICT;

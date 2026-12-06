@@ -5,9 +5,12 @@ from datetime import datetime, timedelta
 from typing import Never
 
 from second_thought.application import dto
+from second_thought.application.ports.turns import Operations
+from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.engine import OperationConflict
 from second_thought.application.use_cases.ingest_event import EventImport, IngestEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, ReadBeliefs
+from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
 
 
 class SimClock:
@@ -24,10 +27,21 @@ class SimClock:
 
 
 class LedgerEngine:
-    def __init__(self, ingest_event: IngestEvent, clock: SimClock, beliefs: ReadBeliefs) -> None:
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        ingest_event: IngestEvent,
+        clock: SimClock,
+        beliefs: ReadBeliefs,
+        turns: ChatTurn,
+        resolve: ResolveEvidence,
+        operations: Operations,
+    ) -> None:
         self._ingest_event = ingest_event
         self._clock = clock
         self._beliefs = beliefs
+        self._turns = turns
+        self._resolve = resolve
+        self._operations = operations
 
     def ingest(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._ingest_event.execute(request)
@@ -69,11 +83,61 @@ class LedgerEngine:
     def baseline_fact(self, subject: str, attribute: str) -> BaselineFact | None:
         return self._beliefs.projection.baseline(subject, attribute)
 
+    def chat_turn(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        return self._turns.execute(request)
+
+    def actions(
+        self, subject: str, *, agent: dto.Agent = dto.Agent.SECOND_THOUGHT
+    ) -> dto.ActionsResponse:
+        now = self._clock.now()
+        self._beliefs.require_subject(subject)
+        return dto.ActionsResponse(
+            actions=[
+                row.action
+                for row in self._operations.actions(subject, agent, valid_at=now, tx_at=now)
+            ]
+        )
+
+    def graph(self, subject: str, query: dto.GraphQuery) -> dto.GraphResponse:
+        return self._beliefs.graph(subject, query)
+
+    def verify(self, tool: dto.LookupTool, request: dto.VerifyRequest) -> dto.VerifyResponse:
+        return self._resolve.verify(tool, request)
+
+    def sor(self) -> dto.SoRResponse:
+        return self._resolve.sor()
+
+    def set_sor(self, record: dto.SoRRecord) -> dto.SoRRecord:
+        return self._resolve.set_sor(record)
+
+    def confirm(
+        self,
+        subject: str,
+        attribute: str,
+        request: dto.ConfirmRequest,
+    ) -> dto.FeedbackResponse:
+        return self._resolve.feedback(subject, attribute, request.value, confirmation=True)
+
+    def correct(
+        self,
+        subject: str,
+        attribute: str,
+        request: dto.CorrectRequest,
+    ) -> dto.FeedbackResponse:
+        self._beliefs.require_subject(subject)
+        return self._resolve.feedback(subject, attribute, request.value, confirmation=False)
+
+    def receipt(self, receipt_id: str) -> dto.RelianceReceipt:
+        return self._operations.receipt(receipt_id)
+
+    def calibration(self) -> dto.CalibrationResponse:
+        return self._operations.calibration(self._clock.now())
+
     def _unavailable(self, *_args: object, **_kwargs: object) -> Never:
         raise OperationConflict("This operation is unavailable in the evidence ledger slice")
 
-    meta = reset = chat_turn = confirm = correct = _unavailable
+    meta = reset = _unavailable
     forget_preview = forget = restrict = lift_restriction = consent = _unavailable
-    graph = actions = resume = cancel = verify = sor = set_sor = _unavailable
-    receipt = verify_receipt = signing_key = leak_probe = _unavailable
-    calibration = eval_results = judgments = _unavailable
+    resume = cancel = _unavailable
+    verify_receipt = signing_key = leak_probe = _unavailable
+    eval_results = judgments = _unavailable

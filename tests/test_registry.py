@@ -120,6 +120,7 @@ def test_verification_costs_source_priors_and_lexicons() -> None:
         "lookup_crm": 0.2,
         "lookup_loyalty": 0.2,
         "lookup_policy": 0.2,
+        "lookup_bank": 0.2,
         "send_otp": 2,
         "penny_drop": 5,
         "handoff_human": 10,

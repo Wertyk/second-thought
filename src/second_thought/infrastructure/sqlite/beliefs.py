@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Row
+from typing import cast
 from uuid import NAMESPACE_URL, uuid5
 
 from second_thought.application import dto
@@ -13,9 +14,16 @@ from second_thought.application.ports.storage import LedgerClaim, LedgerEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, event_dto
 from second_thought.domain.model.registry import AttributeSpec, Registry
 from second_thought.domain.services.beliefs import Candidate, Invalidation, age_days, project_slot
+from second_thought.domain.services.cascade import Change
+from second_thought.domain.services.provenance import ClaimOrigin
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
+from second_thought.infrastructure.sqlite.cascade import Snapshot, SQLiteCascade, country_changed
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, from_millis, to_millis
+from second_thought.infrastructure.sqlite.graph import render_graph
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger, claim_origin
+from second_thought.infrastructure.sqlite.operations import SQLiteOperations
+
+_CHANGE_THRESHOLD = 0.15
 
 type Scope = tuple[str, str | None]
 
@@ -47,19 +55,226 @@ class _Projected:
 
 
 class SQLiteBeliefs:
-    def __init__(self, database: SQLiteDatabase, ledger: SQLiteLedger, registry: Registry) -> None:
+    def __init__(
+        self,
+        database: SQLiteDatabase,
+        ledger: SQLiteLedger,
+        registry: Registry,
+        operations: SQLiteOperations,
+    ) -> None:
         self._database = database
         self._ledger = ledger
         self._registry = registry
+        self._operations = operations
+        self._cascade = SQLiteCascade(database, ledger, operations, registry)
         self._baseline = SQLiteBaseline(database, ledger)
 
-    def record(self, event: LedgerEvent, claims: Sequence[LedgerClaim], now: datetime) -> None:
-        """Update only the affected slots inside the ledger's extraction transaction."""
-        for subject, attribute in sorted(
-            {(claim.subject, claim.origin.slot.attribute) for claim in claims}
+    def record(
+        self,
+        event: LedgerEvent,
+        claims: Sequence[LedgerClaim],
+        now: datetime,
+        *,
+        resolution: bool = False,
+        learn: bool = True,
+    ) -> None:
+        self._record_effects(event, [claim.origin for claim in claims], resolution=resolution)
+        if resolution and learn:
+            for claim in claims:
+                slot = _Slot(
+                    claim.subject, claim.origin.slot.attribute, (claim.origin.slot.scope_kind, None)
+                )
+                time = _Time(event.observed_at, event.recorded_at)
+                prior = self._project(slot.subject, slot.attribute, time, excluded_event=event.id)
+                rows = self._claim_rows(slot.subject, slot.attribute, time, event.id)
+                sources = self._learning_sources(slot, rows)
+                self._operations.learning.resolve(claim, prior, sources)
+        attributes = {claim.origin.slot.attribute for claim in claims}
+        if event.subject is not None:
+            attributes.update(self._marks(event.id))
+            for attribute in sorted(attributes):
+                self._project(event.subject, attribute, _Time(now, now), _Cause("event", event.id))
+                self._baseline.project(event.subject, attribute)
+
+    def _record_effects(
+        self,
+        event: LedgerEvent,
+        claims: Sequence[ClaimOrigin],
+        *,
+        resolution: bool = False,
+    ) -> None:
+        subject = event.subject
+        if subject is None or event.request is None:
+            return
+
+        def project(
+            attr: str,
+            valid: datetime,
+            tx: datetime,
+            excluded_event: str | None,
+        ) -> list[dto.Belief]:
+            return self._project(subject, attr, _Time(valid, tx), excluded_event=excluded_event)
+
+        with self._database.connection() as connection:
+            if not connection.execute(
+                "INSERT OR IGNORE INTO cascade_processed VALUES (?)",
+                (event.id,),
+            ).rowcount:
+                return
+            if resolution:
+                connection.executemany(
+                    "INSERT OR IGNORE INTO belief_resolutions VALUES (?)",
+                    ((claim.claim_id,) for claim in claims if claim.slot.polarity == 1),
+                )
+        self._cascade.seed_action(subject, event, project)
+        for claim in claims:
+            self._cascade_claim(subject, event, claim, project)
+
+    def _cascade_claim(
+        self,
+        subject: str,
+        event: LedgerEvent,
+        claim: ClaimOrigin,
+        project: Snapshot,
+    ) -> None:
+        if claim.slot.polarity != 1 or claim.provenance.parent_claim_id is not None:
+            return
+        attribute = claim.slot.attribute
+        if not any(
+            edge.attr == attribute
+            for spec in self._registry.attributes.values()
+            for edge in spec.depends_on
         ):
-            self._project(subject, attribute, _Time(now, now), _Cause("event", event.id))
-            self._baseline.project(subject, attribute)
+            return
+        time = _Time(event.observed_at, event.recorded_at)
+        prior = self._project(subject, attribute, time, excluded_event=event.id)
+        current = self._project(subject, attribute, time)
+        before = next((b for b in prior if self._factual(b)), None)
+        value = next(
+            (
+                b
+                for b in current
+                if b.id
+                == self._identity(
+                    _Slot(subject, attribute, (claim.slot.scope_kind, None)), claim.slot.value_key
+                )
+            ),
+            None,
+        )
+        if value is None or (before is not None and before.id == value.id):
+            return
+        if claim.provenance.basis == "intent" or (
+            claim.valid_from is not None and claim.valid_from > claim.provenance.observed_at
+        ):
+            change: Change = "announced_change"
+        elif before is None:
+            return
+        elif current[0].id == value.id or (
+            value.p >= _CHANGE_THRESHOLD
+            and not any(b.id == value.id and b.p >= _CHANGE_THRESHOLD for b in prior)
+        ):
+            change = "value_change"
+        else:
+            return
+        marked, _ = self._cascade.apply(
+            subject,
+            event,
+            claim,
+            change,
+            project,
+            country_changed=country_changed(before.value if before else None, value.value, event),
+        )
+        if marked and change == "announced_change" and before is not None:
+            self._write_announcement(claim, before)
+
+    @staticmethod
+    def _factual(belief: dto.Belief) -> bool:
+        return belief.state not in {dto.BeliefState.SUPERSEDED, dto.BeliefState.REVOKED} and all(
+            flag.code != "announced" for flag in belief.flags
+        )
+
+    @staticmethod
+    def _identity(slot: _Slot, key: bytes) -> str:
+        identity = json.dumps([slot.subject, slot.attribute, *slot.scope, key.hex()])
+        return uuid5(NAMESPACE_URL, identity).hex
+
+    def _write_announcement(self, origin: ClaimOrigin, before: dto.Belief) -> None:
+        with self._database.connection() as connection:
+            for root in before.roots:
+                connection.execute(
+                    """INSERT OR IGNORE INTO graph_edges(src, rel, dst, origin)
+                    SELECT ?, 'contradicts', claim_id, 'announced' FROM claims
+                    WHERE event_id = ? AND attribute = ? AND root_id = ?""",
+                    (origin.claim_id, root.event_id, before.attribute, root.id),
+                )
+
+    def _learning_sources(self, slot: _Slot, rows: Sequence[Row]) -> dict[str, set[str]]:
+        sources: dict[str, set[str]] = defaultdict(set)
+        for row in rows:
+            origin = claim_origin(row)
+            if origin.slot.polarity != 1 or origin.provenance.basis == "intent":
+                continue
+            key = self._identity(slot, origin.slot.value_key)
+            if origin.provenance.basis == "presupposed":
+                continue
+            sources[key].update(
+                relay
+                for relay in (origin.provenance.source_type, *origin.provenance.relay_chain)
+                if relay in self._registry.sources and relay != "inference_rule"
+            )
+        return sources
+
+    def _marks(self, event_id: str) -> list[str]:
+        with self._database.connection() as connection:
+            return [
+                row[0]
+                for row in connection.execute(
+                    """SELECT DISTINCT i.attribute FROM invalidations i
+                JOIN claims c ON c.claim_id = i.cause_claim_id
+                WHERE c.event_id = ? ORDER BY i.attribute""",
+                    (event_id,),
+                )
+            ]
+
+    def delta(self, event: LedgerEvent, now: datetime) -> dto.GraphDelta:
+        subject = event.subject
+        if subject is None:
+            return dto.GraphDelta()
+        marked = self._marks(event.id)
+        attributes = set(marked) | {claim.attribute for claim in self._ledger.claims_for(event.id)}
+        time = _Time(now, now)
+        beliefs = [
+            belief
+            for attribute in sorted(attributes)
+            for belief in self._project(subject, attribute, time)
+        ]
+        return dto.GraphDelta(
+            changed_beliefs=beliefs,
+            stale_marks=[
+                attribute
+                for attribute in marked
+                if any(
+                    b.attribute == attribute and b.state == dto.BeliefState.STALE for b in beliefs
+                )
+            ],
+            paused_actions=sorted(self._cascade.action_dependencies(subject, event.id, now, now)),
+        )
+
+    def graph(self, subject: str, *, valid_at: datetime, tx_at: datetime) -> dto.GraphResponse:
+        beliefs = [
+            belief
+            for _, attribute in self._slots(subject)
+            for belief in self.snapshot(subject, attribute, valid_at=valid_at, tx_at=tx_at)
+        ]
+        return render_graph(
+            self._database,
+            self._ledger,
+            self._operations,
+            subject,
+            valid_at,
+            tx_at,
+            beliefs,
+        )
 
     def refresh(self, now: datetime) -> None:
         """Refresh time-sensitive opinions at an injected clock tick."""
@@ -69,7 +284,20 @@ class SQLiteBeliefs:
 
     def rebuild(self, now: datetime) -> None:
         """Rebuild both projections from the ledger, including existing S1 databases."""
-        with self._database.transaction():
+        with self._database.transaction(), self._database.connection() as connection:
+            events = connection.execute(
+                """SELECT e.event_id FROM events e LEFT JOIN cascade_processed c USING (event_id)
+                WHERE e.subject_id IS NOT NULL AND e.status = 'extracted' AND c.event_id IS NULL
+                ORDER BY e.recorded_at, e.rowid"""
+            ).fetchall()
+            for row in events:
+                if (event := self._ledger.get(row[0])) is None:
+                    continue
+                claims = connection.execute(
+                    "SELECT * FROM claims WHERE event_id = ? AND status = 'active'",
+                    (event.id,),
+                )
+                self._record_effects(event, [claim_origin(claim) for claim in claims])
             for subject, attribute in self._slots():
                 self._project(
                     subject, attribute, _Time(now, now), _Cause("rebuild", now.isoformat())
@@ -118,23 +346,40 @@ class SQLiteBeliefs:
     ) -> list[dto.Belief]:
         return self._project(subject, attribute, _Time(valid_at, tx_at))
 
+    def _claim_rows(
+        self,
+        subject: str,
+        attribute: str,
+        time: _Time,
+        excluded_event: str | None = None,
+    ) -> list[Row]:
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT c.*, e.rowid AS event_order, br.claim_id IS NOT NULL AS resolution
+                FROM claims c JOIN deks d ON d.dek_id = c.dek_id
+                JOIN events e ON e.event_id = c.event_id
+                LEFT JOIN belief_resolutions br USING (claim_id)
+                WHERE c.subject_id = ? AND c.attribute = ? AND c.recorded_at <= ?
+                    AND e.status = 'extracted' AND c.status = 'active'
+                    AND (? IS NULL OR c.event_id != ?)
+                ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
+                (subject, attribute, to_millis(time.tx_at), excluded_event, excluded_event),
+            ).fetchall()
+            return cast("list[Row]", rows)
+
     def _project(
-        self, subject: str, attribute: str, time: _Time, cause: _Cause | None = None
+        self,
+        subject: str,
+        attribute: str,
+        time: _Time,
+        cause: _Cause | None = None,
+        *,
+        excluded_event: str | None = None,
     ) -> list[dto.Belief]:
         spec = self._registry.attributes[attribute]
         claims_by_scope: dict[Scope, list[Row]] = defaultdict(list)
-        with self._database.connection() as connection:
-            rows = connection.execute(
-                """SELECT c.*, e.rowid AS event_order FROM claims c
-                JOIN deks d ON d.dek_id = c.dek_id
-                JOIN events e ON e.event_id = c.event_id
-                WHERE c.subject_id = ? AND c.attribute = ? AND c.recorded_at <= ?
-                    AND e.status = 'extracted' AND c.status = 'active'
-                ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
-                (subject, attribute, to_millis(time.tx_at)),
-            )
-            for row in rows:
-                claims_by_scope[row["scope_kind"], row["scope_ref"]].append(row)
+        for row in self._claim_rows(subject, attribute, time, excluded_event):
+            claims_by_scope[row["scope_kind"], row["scope_ref"]].append(row)
 
         projection = [
             result
@@ -174,16 +419,17 @@ class SQLiteBeliefs:
         }
         result = project_slot(
             [claim_origin(row) for row in rows],
-            self._registry,
+            self._operations.learning.registry(time.tx_at),
             spec,
             now=time.valid_at,
             base_rates=base_rates,
-            invalidations=self._invalidations(slot, time),
+            invalidations=self._invalidations(slot, time, rows),
             revoked=revoked,
+            resolutions=frozenset(row["claim_id"] for row in rows if row["resolution"]),
         )
         if cause is not None:
             self._write_conflicts(result.conflicts, claims)
-        return [
+        rendered = [
             _Projected(
                 slot.scope,
                 candidate,
@@ -196,24 +442,78 @@ class SQLiteBeliefs:
             )
             for candidate in result.candidates
         ]
+        # A registered change announcement competes with the current value
+        # while remaining a plan. Verified facts at or after the call settle it.
+        plans = [
+            row["observed_at"]
+            for row in rows
+            if row["basis"] == "intent"
+            and row["value_key"]
+            in {item.candidate.key for item in rendered if item.candidate.announced}
+            and row["observed_at"] <= to_millis(time.valid_at)
+            and self._marks(row["event_id"])
+        ]
+        if plans:
+            for item in rendered:
+                belief = item.belief
+                independent = any(
+                    to_millis(root.observed_at) > max(plans)
+                    and self._cascade.order_action(root.event_id) is None
+                    for root in belief.roots
+                )
+                if (
+                    self._factual(belief)
+                    and not independent
+                    and belief.state != dto.BeliefState.STALE
+                ):
+                    belief.state = dto.BeliefState.CONTESTED
+        return rendered
 
-    def _invalidations(self, slot: _Slot, time: _Time) -> dict[bytes | None, Invalidation]:
+    def _invalidations(
+        self, slot: _Slot, time: _Time, claims: list[Row]
+    ) -> dict[bytes | None, Invalidation]:
         tx_at = to_millis(time.tx_at)
         with self._database.connection() as connection:
             rows = connection.execute(
-                """SELECT i.value_key, i.reason, i.cause_observed_at, c.event_id
+                """SELECT i.value_key, i.reason, i.cause_observed_at, i.recorded_at,
+                    c.event_id, e.rowid AS cause_order
                 FROM invalidations i LEFT JOIN claims c ON i.cause_claim_id = c.claim_id
+                LEFT JOIN events e ON c.event_id = e.event_id
                 WHERE i.subject_id = ? AND i.attribute = ? AND i.scope_kind = ? AND i.scope_ref IS ?
-                    AND i.recorded_at <= ? AND (i.cleared_at IS NULL OR i.cleared_at > ?)
+                    AND i.recorded_at <= ? AND i.cause_observed_at <= ?
+                    AND (i.cleared_at IS NULL OR i.cleared_at > ?)
                 ORDER BY i.cause_observed_at, i.recorded_at, i.invalidation_id""",
-                (slot.subject, slot.attribute, *slot.scope, tx_at, tx_at),
+                (slot.subject, slot.attribute, *slot.scope, tx_at, to_millis(time.valid_at), tx_at),
             )
-            return {
-                row["value_key"]: Invalidation(
-                    from_millis(row["cause_observed_at"]), row["reason"], row["event_id"]
-                )
-                for row in rows
+            result: dict[bytes | None, Invalidation] = {}
+            orders = {
+                claim["claim_id"]: self._cascade.order_action(claim["event_id"])
+                for claim in claims
+                if claim["root_id"] == "sor:orders"
             }
+            for row in rows:
+                observed = from_millis(row["cause_observed_at"])
+                actions = (
+                    self._cascade.action_dependencies(
+                        slot.subject, row["event_id"], observed, from_millis(row["recorded_at"])
+                    )
+                    if orders and row["event_id"]
+                    else set()
+                )
+                result[row["value_key"]] = Invalidation(
+                    observed,
+                    row["reason"],
+                    row["event_id"],
+                    frozenset(claim for claim, action in orders.items() if action in actions),
+                    frozenset(
+                        claim["claim_id"]
+                        for claim in claims
+                        if row["cause_order"] is not None
+                        and claim["observed_at"] == row["cause_observed_at"]
+                        and claim["event_order"] < row["cause_order"]
+                    ),
+                )
+            return result
 
     def _revoked(
         self, slot: _Slot, spec: AttributeSpec, visible: dict[bytes, Row]
@@ -274,7 +574,6 @@ class SQLiteBeliefs:
         self, slot: _Slot, spec: AttributeSpec, rendered: _Rendered, now: datetime
     ) -> dto.Belief:
         candidate = rendered.candidate
-        identity = json.dumps([slot.subject, slot.attribute, *slot.scope, candidate.key.hex()])
         flags = []
         if candidate.announced:
             flags.append(
@@ -297,7 +596,7 @@ class SQLiteBeliefs:
             for evidence in candidate.roots
         ]
         return dto.Belief(
-            id=uuid5(NAMESPACE_URL, identity).hex,
+            id=self._identity(slot, candidate.key),
             subject=slot.subject,
             attribute=slot.attribute,
             category=spec.category,

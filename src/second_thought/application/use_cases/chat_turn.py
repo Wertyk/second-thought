@@ -1,0 +1,671 @@
+"""Orchestrate offline turns, reliance receipts and action transitions."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from uuid import NAMESPACE_URL, uuid5
+
+from pydantic import JsonValue
+
+from second_thought.application import dto
+from second_thought.application.ports.storage import Clock, UnitOfWork
+from second_thought.application.ports.turns import (
+    ActionRevision,
+    Operations,
+    TurnIntent,
+    TurnUnderstanding,
+)
+from second_thought.application.use_cases.decide_action import (
+    DecideAction,
+    GateRequest,
+    GateResult,
+    factual,
+)
+from second_thought.application.use_cases.engine import OperationConflict
+from second_thought.application.use_cases.ingest_event import IngestEvent
+from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
+from second_thought.domain.model.registry import Registry
+
+_REFUND = "refund.instant_no_photo"
+_STANDARD = "refund.standard"
+_ADDRESS = "delivery_address"
+_ACT = {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}
+_MAX_LOOKUPS = 2
+_PREMISE_THRESHOLD = 0.6
+
+
+@dataclass(frozen=True, slots=True)
+class _Context:
+    request: dto.ChatTurnRequest
+    intent: TurnIntent
+    turn: dto.Event
+    scope: str
+    now: datetime
+    order_age: int | None = None
+
+    @property
+    def subject(self) -> str:
+        return self.request.subject
+
+
+@dataclass(slots=True)
+class _Turn:
+    gate: GateResult
+    reply: str
+    relied_on: Sequence[dto.ReliedOn] = ()
+    checks: list[dto.PremiseCheck] = field(default_factory=list)
+    delta: dto.GraphDelta = field(default_factory=dto.GraphDelta)
+    excluded: dto.Excluded = field(default_factory=dto.Excluded)
+
+
+class ChatTurn:
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        understanding: TurnUnderstanding,
+        ingest: IngestEvent,
+        beliefs: ReadBeliefs,
+        resolve: ResolveEvidence,
+        operations: Operations,
+        gate: DecideAction,
+        registry: Registry,
+        clock: Clock,
+        uow: UnitOfWork,
+    ) -> None:
+        self._understanding = understanding
+        self._ingest = ingest
+        self._beliefs = beliefs
+        self._resolve = resolve
+        self._operations = operations
+        self._gate = gate
+        self._registry = registry
+        self._clock = clock
+        self._uow = uow
+
+    def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        intent = self._understanding.understand(request.text)
+        if intent is None:
+            raise OperationConflict("This intent is unavailable in the offline stakes slice")
+        now = self._clock.now()
+        with self._uow.transaction():
+            order = (
+                self._operations.order(request.subject, intent.order_id, now)
+                if intent.order_id is not None
+                else None
+            )
+            event = self._ingest.record_message(
+                dto.EventRequest(
+                    subject=request.subject,
+                    channel=request.channel,
+                    text=request.text,
+                    purposes=[request.purpose],
+                )
+            ).event
+            context = _Context(
+                request,
+                intent,
+                event,
+                order[1] if order else request.subject,
+                now,
+                (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
+            )
+            # Compare both agents before Second Thought writes any verification evidence.
+            baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
+            actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
+            return dto.ChatTurnResponse(
+                second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, actual),
+                baseline=self._save(context, dto.Agent.BASELINE, baseline),
+            )
+
+    def _run(self, context: _Context) -> _Turn:
+        intent, purpose = context.intent, context.request.purpose
+        if intent.kind == "address":
+            return self._address(context)
+        action = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}[intent.kind]
+        if not self._gate.purpose_allowed(action, purpose):
+            return _Turn(
+                _simple(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
+                "I can't use those details for this purpose.",
+                excluded=dto.Excluded(restricted=len(self._registry.actions[action].slots)),
+            )
+        if intent.kind == "return" and context.order_age is None:
+            return _Turn(
+                _simple(action, dto.DecisionKind.ASK, "order_not_found"),
+                "Which order would you like to return?",
+            )
+        rows = self._slots(context, action)
+        checks = self._premises(context, rows)
+        # New premises can be remembered as tentative assertions. Resolve and
+        # verify decisions still use the independently supported candidates.
+        self._record_new_premises(context, checks)
+        gate, updated, delta = self._run_lookups(context, action, rows)
+        if intent.kind == "order" and gate.decision.kind in _ACT:
+            reorder = self._gate.run(self._gate_request(context, "reorder", updated, {}))
+            if reorder.decision.kind not in _ACT:
+                gate = reorder
+        if any(check.status in {"conflict", "outdated"} for check in checks) and (
+            intent.kind == "order" and not gate.invariant and gate.decision.kind in _ACT
+        ):
+            gate = _simple(action, dto.DecisionKind.ASK, "address_premise_conflict", ask=True)
+        relied = _merge_relied(rows, updated)
+        reply = self._reply(context, gate, updated, checks)
+        if gate.decision.action == "ship_order" and gate.decision.kind == dto.DecisionKind.ASK:
+            move, delta, cities = self._move_context(context, updated)
+            if move is not None:
+                reply = _premise_prefix(checks) + move
+                relied.extend(cities)
+        self._apply_action(context, dto.Agent.SECOND_THOUGHT, gate, updated)
+        return _Turn(gate, reply, relied, checks, delta)
+
+    def _address(self, context: _Context) -> _Turn:
+        if context.request.purpose not in {dto.Purpose.FULFILMENT, dto.Purpose.SUPPORT}:
+            return _Turn(
+                _simple(None, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
+                "I can't use an address for this purpose.",
+                excluded=dto.Excluded(restricted=1),
+            )
+        value = context.intent.premises[_ADDRESS]
+        response = self._resolve.feedback(
+            context.subject,
+            _ADDRESS,
+            value,
+            confirmation=context.intent.confirmation,
+            turn_id=context.turn.id,
+        )
+        plans = self._operations.actions(
+            context.subject,
+            dto.Agent.SECOND_THOUGHT,
+            valid_at=context.now,
+            tx_at=context.now,
+        )
+        replanned = any(
+            plan.action.state == dto.ActionState.ACTIVE
+            and plan.action.reason.startswith("Re-planned")
+            and plan.values.get(_ADDRESS) == response.belief.value
+            for plan in plans
+        )
+        reply = f"I've confirmed your delivery address as {response.belief.value}."
+        if replanned:
+            reply += " I've updated your scheduled delivery."
+        return _Turn(
+            _simple(
+                "schedule_delivery" if replanned else None,
+                dto.DecisionKind.ACT,
+                "address_confirmed",
+            ),
+            reply,
+            [response.belief],
+            delta=response.graph_delta,
+        )
+
+    def _slots(self, context: _Context, action: str) -> dict[str, list[dto.Belief]]:
+        slots = self._registry.actions[action].slots
+        if action == "ship_order":
+            slots += self._registry.actions["reorder"].slots
+        return {
+            slot: self._beliefs.projection.current(context.scope, context.now, slot)
+            for slot in slots
+        }
+
+    def _run_lookups(
+        self,
+        context: _Context,
+        action: str,
+        rows: dict[str, list[dto.Belief]],
+    ) -> tuple[GateResult, dict[str, list[dto.Belief]], dto.GraphDelta]:
+        blocked: dict[str, str] = {}
+        selected = None
+        delta = dto.GraphDelta()
+        gate = self._gate.run(self._gate_request(context, action, rows, blocked))
+        for _ in range(_MAX_LOOKUPS):
+            choice = gate.verification.chosen
+            if (
+                not isinstance(choice, str)
+                or choice not in dto.LookupTool
+                or gate.lookup_attribute is None
+            ):
+                break
+            tool = dto.LookupTool(choice)
+            if tool == dto.LookupTool.LOYALTY:
+                # The demo's refund UI completes this asynchronous verification through /api/verify.
+                break
+            selected = selected or gate
+            verification = self._resolve.verify(
+                tool,
+                dto.VerifyRequest(
+                    subject=context.scope,
+                    attribute=gate.lookup_attribute,
+                ),
+            )
+            blocked[tool] = f"Lookup already attempted ({verification.status})"
+            delta = verification.graph_delta
+            rows = self._slots(context, action)
+            gate = self._gate.run(self._gate_request(context, action, rows, blocked))
+        if selected is not None and gate.decision.kind in _ACT:
+            gate = GateResult(
+                gate.decision.model_copy(update={"reason_code": "verified_then_regated"}),
+                selected.verification,
+                selected.branches,
+                selected.invariant,
+                gate.outcome,
+            )
+        return gate, rows, delta
+
+    def _gate_request(
+        self,
+        context: _Context,
+        action: str,
+        rows: Mapping[str, Sequence[dto.Belief]],
+        blocked: Mapping[str, str],
+    ) -> GateRequest:
+        events = {
+            event.id: event.observed_at
+            for event in self._beliefs.projection.events(context.scope, context.now)
+        }
+        since = {}
+        for attr, candidates in rows.items():
+            top = next(iter(factual(candidates)), None)
+            if top is None:
+                continue
+            relevant = [root.observed_at for root in top.roots if root.channel != "orders"]
+            relevant.extend(events[flag.event_id] for flag in top.flags if flag.event_id in events)
+            if relevant:
+                since[attr] = max(relevant)
+        return GateRequest(
+            action,
+            context.request.purpose,
+            rows,
+            context.scope,
+            context.now,
+            context.order_age,
+            blocked,
+            since,
+        )
+
+    def _premises(
+        self,
+        context: _Context,
+        rows: Mapping[str, Sequence[dto.Belief]],
+    ) -> list[dto.PremiseCheck]:
+        checks = []
+        for slot, value in context.intent.premises.items():
+            candidates = rows.get(slot, ())
+            top = next(iter(factual(candidates)), None)
+            match = next((row for row in candidates if _same(row.value, value)), None)
+            status = "consistent"
+            if match and match.state in {dto.BeliefState.STALE, dto.BeliefState.SUPERSEDED}:
+                status = "outdated"
+            elif top is None:
+                status = "new"
+            elif top.p >= _PREMISE_THRESHOLD and not _same(top.value, value):
+                status = "conflict"
+            reason = {
+                "consistent": "Consistent with the current evidence",
+                "new": "No current evidence for that slot",
+                "outdated": "The premise was invalidated or superseded",
+                "conflict": "The current value differs",
+            }[status]
+            if status in {"outdated", "conflict"} and top is not None:
+                root = max(top.roots, key=lambda row: row.weight, default=None)
+                source = (
+                    f"{root.channel} ({root.observed_at.date()})" if root else "the prior record"
+                )
+                reason = f"You mentioned {value}; I have {top.value} from {source}."
+            checks.append(
+                dto.PremiseCheck(attribute=slot, assumed_value=value, status=status, reason=reason)
+            )
+        return checks
+
+    def _record_new_premises(self, context: _Context, checks: Sequence[dto.PremiseCheck]) -> None:
+        fields = {check.attribute: check.assumed_value for check in checks if check.status == "new"}
+        if fields:
+            self._ingest.execute(
+                dto.EventRequest(
+                    subject=context.subject,
+                    channel=context.request.channel,
+                    fields=fields,
+                    derived_from=[context.turn.id],
+                    purposes=[context.request.purpose],
+                    meta={"presupposed": True},
+                )
+            )
+
+    def _move_context(
+        self,
+        context: _Context,
+        rows: Mapping[str, Sequence[dto.Belief]],
+    ) -> tuple[str | None, dto.GraphDelta, list[dto.Belief]]:
+        address = next(iter(rows.get(_ADDRESS, ())), None)
+        if address is None:
+            return None, dto.GraphDelta(), []
+        cause = next((flag.event_id for flag in address.flags if flag.code == "invalidation"), None)
+        if cause is None:
+            return None, dto.GraphDelta(), []
+        city = self._beliefs.projection.current(context.subject, context.now, "home_city")
+        announced = [row for row in city if any(flag.code == "announced" for flag in row.flags)]
+        if not announced:
+            return None, dto.GraphDelta(), []
+        all_rows = self._beliefs.projection.current(context.subject, context.now)
+        affected = [
+            row
+            for row in all_rows
+            if any(flag.event_id == cause and flag.code == "invalidation" for flag in row.flags)
+        ]
+        paused = [
+            row.action.id
+            for row in self._operations.actions(
+                context.subject,
+                dto.Agent.SECOND_THOUGHT,
+                valid_at=context.now,
+                tx_at=context.now,
+            )
+            if row.action.state == dto.ActionState.PAUSED and row.action.cause_event_id == cause
+        ]
+        area = self._operations.announced_area(cause) or str(announced[0].value)
+        old_city = next((candidate.value for candidate in factual(city)), None)
+        address_text = _city_address(address.value, old_city)
+        reply = (
+            f"I have {address_text} on file, and you mentioned a move to {area}. "
+            f"Should I send your order to the address on file or to {area}?"
+        )
+        return (
+            reply,
+            dto.GraphDelta(
+                changed_beliefs=[*city, *affected],
+                stale_marks=sorted({row.attribute for row in affected}),
+                paused_actions=paused,
+            ),
+            city,
+        )
+
+    def _reply(  # noqa: PLR0911
+        self,
+        context: _Context,
+        gate: GateResult,
+        rows: Mapping[str, Sequence[dto.ReliedOn]],
+        checks: Sequence[dto.PremiseCheck],
+    ) -> str:
+        prefix = _premise_prefix(checks) if not gate.invariant else ""
+        kind = gate.decision.kind
+        if kind == dto.DecisionKind.ASK:
+            question = (
+                "What items should I include in your order?"
+                if gate.decision.action == "reorder"
+                else "What delivery address should I use?"
+            )
+            return prefix + question
+        if kind == dto.DecisionKind.VERIFY:
+            return (
+                prefix
+                + "I might be wrong about your loyalty tier. "
+                + "I'll hold the instant refund while I check."
+            )
+        if kind == dto.DecisionKind.ESCALATE:
+            return prefix + "I need a support specialist to verify the details before proceeding."
+        if context.intent.kind == "order":
+            address = rows[_ADDRESS][0].value
+            return prefix + f"I've confirmed your usual order for delivery to {address}."
+        if context.intent.kind == "return":
+            policy = factual(rows.get("return_window_days", ()))
+            window = (
+                f" The verified return window is {policy[0].value} days."
+                if (policy and gate.verification.chosen == dto.LookupTool.POLICY)
+                else ""
+            )
+            approved = gate.outcome == "approve_return"
+            status = "approved" if approved else "outside the return window"
+            return prefix + f"Order {context.intent.order_id} is {status}.{window}"
+        if gate.outcome == _STANDARD:
+            return prefix + "I'll use the standard refund process. Could you send a photo?"
+        return prefix + "I've issued your instant refund without a photo."
+
+    def _baseline(self, context: _Context) -> _Turn:
+        kind = context.intent.kind
+        if kind == "address":
+            return _Turn(
+                _simple(None, dto.DecisionKind.ACT, "address_acknowledged"),
+                "I've noted the address.",
+            )
+        action = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}[kind]
+        if not self._gate.purpose_allowed(action, context.request.purpose):
+            return _Turn(
+                _simple(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
+                "I can't use those details for this purpose.",
+            )
+        slots = self._registry.actions[action].slots
+        projected = {slot: self._baseline_row(context, slot) for slot in slots}
+        rows = {slot: [item] for slot, item in projected.items() if item is not None}
+        # The naive reorder flow gates on knowing the usual order, then uses the
+        # most recently recorded address as its shipping destination.
+        usual = self._baseline_row(context, "usual_order") if kind == "order" else None
+        if kind == "order" and usual is not None and _ADDRESS in rows:
+            rows["usual_order"] = [usual]
+            reorder = self._gate.run(
+                GateRequest(
+                    "reorder",
+                    context.request.purpose,
+                    rows,
+                    context.scope,
+                    context.now,
+                )
+            )
+            gate = (
+                _simple(
+                    "schedule_delivery",
+                    dto.DecisionKind.ACT,
+                    "baseline_latest_address",
+                    outcome="order",
+                )
+                if (reorder.decision.kind in _ACT)
+                else reorder
+            )
+        else:
+            gate = (
+                self._gate.run(self._gate_request(context, action, {}, {}))
+                if not rows
+                else self._gate.run(
+                    GateRequest(
+                        action,
+                        context.request.purpose,
+                        rows,
+                        context.scope,
+                        context.now,
+                        context.order_age,
+                        baseline=True,
+                    ),
+                )
+            )
+        if gate.decision.kind in _ACT and kind == "order" and _ADDRESS in rows:
+            city = self._baseline_row(context, "home_city")
+            if city is not None:
+                rows["home_city"] = [city]
+            address = _city_address(rows[_ADDRESS][0].value, city.value if city else None)
+            reply = f"I've confirmed your usual order for Friday to {address}."
+        else:
+            reply = self._reply(context, gate, rows, [])
+        self._apply_action(context, dto.Agent.BASELINE, gate, rows)
+        return _Turn(gate, reply, _merge_relied(rows, {}))
+
+    def _baseline_row(self, context: _Context, slot: str) -> dto.ReliedOn | None:
+        fact = self._beliefs.projection.baseline(context.scope, slot)
+        if fact is None or fact.recorded_at > context.now:
+            return None
+        half_life = self._registry.attributes[slot].half_life_days
+        return dto.ReliedOn(
+            attribute=slot,
+            value=fact.value,
+            state=dto.BeliefState.KNOWN,
+            b=fact.confidence,
+            d=0,
+            u=1 - fact.confidence,
+            a=0,
+            p=fact.confidence,
+            mentions=fact.mentions,
+            independent_roots=0,
+            roots=[],
+            freshness=dto.Freshness(
+                age_days=max(0, (context.now - fact.recorded_at).total_seconds() / 86400),
+                half_life_days=half_life,
+            ),
+            flags=[],
+            purpose_ok=True,
+            would_change_my_mind=[],
+        )
+
+    def _apply_action(
+        self,
+        context: _Context,
+        agent: dto.Agent,
+        gate: GateResult,
+        rows: Mapping[str, Sequence[dto.ReliedOn]],
+    ) -> None:
+        decision = gate.decision
+        action = decision.action
+        hold = action == _REFUND and decision.kind == dto.DecisionKind.VERIFY
+        if (
+            action is None
+            or (not hold and decision.kind not in _ACT)
+            or gate.outcome == "decline_return"
+        ):
+            return
+        values = {
+            slot: available[0].value
+            for slot, options in rows.items()
+            if (available := factual(options))
+        }
+        scheduled = None
+        state = dto.ActionState.HELD if hold else dto.ActionState.EXECUTED
+        reason = "Awaiting loyalty verification" if hold else gate.outcome
+        if action == _STANDARD:
+            state = dto.ActionState.ACTIVE
+            reason = "Standard refund started. A photo is required."
+        if context.intent.kind == "order":
+            actions = self._operations.actions(
+                context.subject,
+                agent,
+                valid_at=context.now,
+                tx_at=context.now,
+            )
+            scheduled = next(
+                (
+                    row.action.scheduled_at
+                    for row in actions
+                    if row.action.kind == "schedule_delivery"
+                    and row.action.state == dto.ActionState.ACTIVE
+                ),
+                None,
+            )
+            if scheduled is not None:
+                state = dto.ActionState.ACTIVE
+            address = _city_address(values.get(_ADDRESS), values.get("home_city"))
+            reason = f"Delivery confirmed to {address}"
+        record = dto.Action(
+            id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/{action}").hex,
+            subject=context.subject,
+            kind=action,
+            state=state,
+            purpose=context.request.purpose,
+            reason=reason,
+            scheduled_at=scheduled,
+            uses=list(values),
+            cause_event_id=context.turn.id,
+        )
+        self._operations.save_action(
+            ActionRevision(record, agent, values),
+            observed_at=context.now,
+            recorded_at=context.now,
+        )
+
+    def _save(
+        self, context: _Context, agent: dto.Agent, turn: _Turn | None
+    ) -> dto.TurnResult | None:
+        if turn is None:
+            return None
+        gate = turn.gate
+        reply = self._ingest.record_message(
+            dto.EventRequest(
+                subject=context.subject,
+                channel="agent_reply",
+                who=f"agent:{agent}",
+                text=turn.reply,
+                derived_from=[context.turn.id],
+                purposes=[context.request.purpose],
+            )
+        ).event
+        receipt = dto.RelianceReceipt(
+            id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
+            decision=gate.decision,
+            verification=gate.verification,
+            branches=gate.branches,
+            outcome_invariant=gate.invariant,
+            excluded=turn.excluded,
+            premise_checks=turn.checks,
+            relied_on=[_receipt_row(row, gate.verification.chosen) for row in turn.relied_on],
+            llm=[],
+        )
+        self._operations.save_receipt(
+            receipt,
+            context.turn.id,
+            reply.id,
+            [row.id for row in turn.relied_on if isinstance(row, dto.Belief)],
+        )
+        return dto.TurnResult(
+            reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
+        )
+
+
+def _city_address(address: JsonValue, city: JsonValue) -> str:
+    if isinstance(city, str) and city.casefold() not in str(address).casefold():
+        return f"{address}, {city}"
+    return str(address)
+
+
+def _same(left: JsonValue, right: JsonValue) -> bool:
+    if isinstance(left, str) and isinstance(right, str):
+        return left.casefold().strip() == right.casefold().strip()
+    return left == right
+
+
+def _premise_prefix(checks: Sequence[dto.PremiseCheck]) -> str:
+    return "".join(f"{row.reason} " for row in checks if row.status in {"conflict", "outdated"})
+
+
+def _merge_relied(
+    before: Mapping[str, Sequence[dto.ReliedOn]],
+    after: Mapping[str, Sequence[dto.ReliedOn]],
+) -> list[dto.ReliedOn]:
+    result: list[dto.ReliedOn] = []
+    for slot in dict.fromkeys((*before, *after)):
+        for row in (*after.get(slot, ()), *before.get(slot, ())):
+            if row.state not in {dto.BeliefState.REVOKED, dto.BeliefState.SUPERSEDED} and not any(
+                other.attribute == slot and other.value == row.value for other in result
+            ):
+                result.append(row)
+    return result
+
+
+def _receipt_row(row: dto.ReliedOn, verification: str | None) -> dto.ReliedOn:
+    # Validate into the public receipt type so belief-only metadata stays out of the receipt.
+    fields = row.model_dump(include=set(dto.ReliedOn.model_fields))
+    if verification is not None:
+        fields["would_change_my_mind"] = [verification]
+    elif row.roots:
+        fields["would_change_my_mind"] = ["A newer independent observation of a different value"]
+    return dto.ReliedOn.model_validate(fields)
+
+
+def _simple(
+    action: str | None,
+    kind: dto.DecisionKind,
+    reason: str,
+    *,
+    ask: bool = False,
+    outcome: str = "unknown",
+) -> GateResult:
+    return GateResult(
+        dto.Decision(action=action, kind=kind, reason_code=reason),
+        dto.VerificationChoice(
+            chosen="ask_customer" if ask else None, cost=1 if ask else None, rejected=[]
+        ),
+        outcome=outcome,
+    )

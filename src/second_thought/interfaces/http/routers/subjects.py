@@ -84,5 +84,9 @@ async def as_of(
 
 
 @router.get("/actions", response_model=dto.ActionsResponse)
-async def actions(id: str, engine: EngineDep) -> dto.ActionsResponse:
-    return engine.actions(id)
+async def actions(
+    id: str,
+    engine: EngineDep,
+    agent: dto.Agent = dto.Agent.SECOND_THOUGHT,
+) -> dto.ActionsResponse:
+    return engine.actions(id, agent=agent)

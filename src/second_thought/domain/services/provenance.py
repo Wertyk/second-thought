@@ -47,6 +47,8 @@ _CHANNELS = (
         "whatsapp",
         "webchat",
         "verification",
+        "confirmation",
+        "correction",
         "lookup_bank",
     }
 )

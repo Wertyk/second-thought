@@ -2,6 +2,8 @@ version: 1
 sources:
   priors:
     customer/whatsapp/channel_match: {alpha: 40, beta: 3}
+    customer/confirmation/channel_match: {alpha: 40, beta: 3}
+    customer/correction/channel_match: {alpha: 40, beta: 3}
     customer/voice/otp: {alpha: 40, beta: 3}
     customer/voice/caller_id: {alpha: 40, beta: 3}
     customer/email/channel_match: {alpha: 40, beta: 3}

@@ -63,7 +63,7 @@ actions:
     require_root_kinds: [verify, sor]
     outcome: issue_refund
     reversible: false
-    verifications: [penny_drop, handoff_human]
+    verifications: [lookup_bank, penny_drop, handoff_human]
   apply_tier_benefit:
     purpose: support
     slots: [loyalty_tier]

@@ -338,7 +338,7 @@ def test_seed_cli_persists_scenarios_and_reuses_event_ids(runtime_path: Path) ->
             text=True,
             check=True,
         )
-        assert "Seeded 24 events" in result.stdout
+        assert "Seeded 28 events" in result.stdout
     with closing(sqlite3.connect(runtime_path)) as conn:
         _assert_scenarios(conn)
         expected = {
@@ -353,7 +353,8 @@ def test_seed_cli_persists_scenarios_and_reuses_event_ids(runtime_path: Path) ->
         assert (
             conn.execute("SELECT count(*) FROM deks").fetchone()[0]
             == conn.execute(
-                "SELECT (SELECT count(*) FROM events) + (SELECT count(*) FROM claims)"
+                """SELECT (SELECT count(*) FROM events) + (SELECT count(*) FROM claims)
+                + (SELECT count(*) FROM action_revisions) + (SELECT count(*) FROM sor_snapshots)"""
             ).fetchone()[0]
         )
 

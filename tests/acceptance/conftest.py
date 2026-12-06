@@ -6,7 +6,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_bytes
-from typing import Literal, Protocol, cast
+from typing import Literal
 
 import pytest
 
@@ -48,7 +48,7 @@ def scenarios() -> ScenarioSet:
 @pytest.fixture
 def runtime(scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Runtime:
     mode = _engine_mode()
-    monkeypatch.setenv("LLM_MODE", "replay")
+    monkeypatch.setenv("LLM_MODE", "offline" if mode == "real" else "replay")
     monkeypatch.setenv("DEMO_NOW", scenarios.demo_now.isoformat())
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ENGINE", raising=False)
@@ -102,10 +102,6 @@ def run_turn(engine: Engine, scenarios: ScenarioSet) -> Callable[[str], dto.Chat
     return run
 
 
-class _AgentActions(Protocol):
-    def actions(self, subject: str, *, agent: dto.Agent) -> dto.ActionsResponse: ...
-
-
 @pytest.fixture
 def baseline_actions(engine: Engine) -> Callable[[str], dto.ActionsResponse]:
-    return lambda subject: cast("_AgentActions", engine).actions(subject, agent=dto.Agent.BASELINE)
+    return lambda subject: engine.actions(subject, agent=dto.Agent.BASELINE)

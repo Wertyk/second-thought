@@ -6,12 +6,16 @@ from pathlib import Path
 from typing import Literal
 
 from second_thought.application import dto
+from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.testing import FakeEngine
 from second_thought.application.testing_fixtures import DEMO_NOW
+from second_thought.application.use_cases.chat_turn import ChatTurn
+from second_thought.application.use_cases.decide_action import DecideAction
 from second_thought.application.use_cases.engine import Engine
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
@@ -20,10 +24,12 @@ from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddin
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.sor.simulator import SQLiteRecordSimulator
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.capabilities import check_sqlite
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
+from second_thought.infrastructure.sqlite.operations import SQLiteOperations
 
 __all__ = ["EngineMode", "build_runtime", "check_sqlite"]
 
@@ -106,19 +112,39 @@ def _ledger_engine(settings: Settings) -> LedgerEngine:
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
     clock = SimClock(settings.demo_now or DEMO_NOW)
-    projection = SQLiteBeliefs(database, store, registry)
+    operations = SQLiteOperations(database, store, vault, registry)
+    projection = SQLiteBeliefs(database, store, registry, operations)
     projection.rebuild(clock.now())
+    offline = OfflineRules(registry)
     ingest = IngestEvent(
         store,
         database,
         vault,
-        OfflineRules(registry),
+        offline,
         clock=clock,
         registry=registry,
         projection=projection,
     )
-    beliefs = ReadBeliefs(projection, clock, registry, database, load_scenarios().customers)
-    return LedgerEngine(ingest, clock, beliefs)
+    scenarios = load_scenarios()
+    simulator = SQLiteRecordSimulator(database, vault)
+    with database.transaction():
+        if not simulator.list():
+            for seed in scenarios.sor_records:
+                simulator.upsert(RecordSnapshot(seed.record, seed.observed_at, seed.effective_at))
+    beliefs = ReadBeliefs(projection, clock, registry, database, scenarios.customers)
+    resolve = ResolveEvidence(ingest, beliefs, operations, simulator, registry, clock, database)
+    turns = ChatTurn(
+        offline,
+        ingest,
+        beliefs,
+        resolve,
+        operations,
+        DecideAction(registry, simulator),
+        registry,
+        clock,
+        database,
+    )
+    return LedgerEngine(ingest, clock, beliefs, turns, resolve, operations)
 
 
 def seed_ledger() -> dto.BatchEventResponse:

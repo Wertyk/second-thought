@@ -37,6 +37,10 @@ verifications:
     cost: 2
     produces_root: "verify:send_otp"
     upgrades_verification: true
+  lookup_bank:
+    resolves: [refund_destination]
+    cost: 0.2
+    produces_root: "verify:bank"
   penny_drop:
     resolves: [refund_destination]
     cost: 5

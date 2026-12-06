@@ -2433,7 +2433,9 @@ export interface operations {
     };
     actions_api_subjects__id__actions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                agent?: components["schemas"]["Agent"];
+            };
             header?: never;
             path: {
                 id: string;

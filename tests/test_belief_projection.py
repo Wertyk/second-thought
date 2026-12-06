@@ -136,7 +136,10 @@ def test_layla_address_before_november_call(engine: LedgerEngine, database_path:
     assert before.p == pytest.approx(0.959706, abs=1e-6)
     assert before.u <= 0.15
     assert cutoff.current is not None
-    assert {root.event_id for root in cutoff.current.roots} == {"E01", "E02", "E12"}
+    # The November 27 run used the already-invalidated recurring delivery plan.
+    # Its historical claim survives, but it does not corroborate the current address.
+    assert {root.event_id for root in cutoff.current.roots} == {"E01", "E02"}
+    assert cutoff.current.state == dto.BeliefState.STALE
 
     with closing(sqlite3.connect(database_path)) as db:
         count, keys = db.execute(

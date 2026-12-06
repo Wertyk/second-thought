@@ -8,6 +8,7 @@ from typing import override
 
 from second_thought.application.dto import EventRequest
 from second_thought.application.ports.storage import ClaimCandidate, ClaimExtractor
+from second_thought.application.ports.turns import TurnIntent, TurnUnderstanding
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.provenance import Basis, Hedge
 
@@ -39,7 +40,20 @@ def _aware_timestamp(value: object) -> datetime | None:
     return None
 
 
-class OfflineRules(ClaimExtractor):
+_ADDRESS_START = re.compile(
+    r"^(?:yes[,.:]?\s*|(?:my (?:new )?address is|i live at|i moved to)\s+)?"
+    r"((?:marina gate|building|bldg\.?|\d+)[^?]+)$",
+    re.I,
+)
+_ADDRESS_PREMISE = re.compile(
+    r"\b(?:deliver|ship|send|change)(?: (?:my usual order|the order|it|the address))? to ([^!?]+)",
+    re.I,
+)
+_ORDER_ID = re.compile(r"\b([A-Z][A-Z0-9]*[-]?\d{2,})\b", re.I)
+_TIER_PREMISE = re.compile(r"\b(?:VIP (bronze|silver|gold)|(bronze|silver|gold) member)\b", re.I)
+
+
+class OfflineRules(ClaimExtractor, TurnUnderstanding):
     def __init__(self, registry: Registry) -> None:
         self._registry = registry
 
@@ -49,13 +63,39 @@ class OfflineRules(ClaimExtractor):
         return "offline-rules-v1"
 
     @override
+    def understand(self, text: str) -> TurnIntent | None:  # noqa: PLR0911
+        clean = text.strip().rstrip(".")
+        lowered = clean.casefold()
+        if re.search(r"\b(?:forget|restrict|consent)\b", lowered):
+            return None
+        if match := _ADDRESS_START.fullmatch(clean):
+            return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
+        if re.search(r"\brefund\b", lowered):
+            tier = _TIER_PREMISE.search(clean)
+            premises = {"loyalty_tier": (tier[1] or tier[2]).lower()} if tier else {}
+            return TurnIntent("refund", premises)
+        if re.search(r"\breturn\b", lowered):
+            match = _ORDER_ID.search(clean)
+            return TurnIntent("return", order_id=match[1].upper() if match else None)
+        if "usual order" in lowered or re.search(r"\b(?:reorder|order again)\b", lowered):
+            match = _ADDRESS_PREMISE.search(clean)
+            return TurnIntent("order", {"delivery_address": match[1]} if match else {})
+        if clean.endswith("?"):
+            return None
+        if match := _ADDRESS_PREMISE.search(clean):
+            return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
+        return None
+
+    @override
     def extract(self, request: EventRequest) -> tuple[ClaimCandidate, ...]:
         text = request.text or ""
-        basis: Basis = (
-            "hearsay"
-            if request.channel == "operator_note" and _OPERATOR_RELAY.search(text)
-            else "stated"
-        )
+        basis: Basis = "stated"
+        if request.channel == "operator_note" and _OPERATOR_RELAY.search(text):
+            basis = "hearsay"
+        elif request.channel == "agent_inference" and request.derived_from:
+            basis = "inferred"
+        elif request.meta.get("presupposed") is True:
+            basis = "presupposed"
         hedge = self._hedge(text)
         structured = {
             attribute: ClaimCandidate(attribute, value, basis=basis, hedge=hedge)

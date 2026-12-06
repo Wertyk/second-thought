@@ -59,6 +59,7 @@ class FakeEngine:
             if event_id != "E11":
                 self._claim(event, belief)
         self._actions = fx.seed_actions()
+        self._baseline_actions: list[dto.Action] = []
         self._records = {(row.tool, row.subject, row.attribute): row for row in fx.seed_sor()}
         self._restrictions: dict[str, dto.Restriction] = {}
         self._revoked: dict[tuple[str, str], dto.RevokedMemory] = {}
@@ -472,11 +473,17 @@ class FakeEngine:
         self.belief(subject, attribute)
         return self._record_feedback(subject, attribute, request.value, channel="correction")
 
-    def actions(self, subject: str) -> dto.ActionsResponse:
+    def actions(
+        self,
+        subject: str,
+        *,
+        agent: dto.Agent = dto.Agent.SECOND_THOUGHT,
+    ) -> dto.ActionsResponse:
         self._customer(subject)
-        return dto.ActionsResponse(
-            actions=[row for row in self._actions.values() if row.subject == subject]
+        rows = (
+            self._actions.values() if agent == dto.Agent.SECOND_THOUGHT else self._baseline_actions
         )
+        return dto.ActionsResponse(actions=[row for row in rows if row.subject == subject])
 
     def _set_action_state(self, action_id: str, state: dto.ActionState, reason: str) -> dto.Action:
         action = self._actions.get(action_id)
@@ -1149,6 +1156,28 @@ class FakeEngine:
 
     def _turn_delta(self, subject: str, plan: fx.TurnPlan, *, baseline: bool) -> dto.GraphDelta:
         if baseline:
+            if plan.action is not None and plan.kind == dto.DecisionKind.ACT:
+                scheduled = (
+                    self._actions[fx.DELIVERY].scheduled_at
+                    if plan.reason == "last_recorded_address"
+                    else None
+                )
+                self._baseline_actions.append(
+                    dto.Action(
+                        id=f"B-{len(self._baseline_actions) + 1}",
+                        subject=subject,
+                        kind=plan.action,
+                        state=dto.ActionState.ACTIVE
+                        if scheduled is not None
+                        else dto.ActionState.EXECUTED,
+                        purpose=dto.Purpose.FULFILMENT
+                        if scheduled is not None
+                        else dto.Purpose.SUPPORT,
+                        reason=plan.reply,
+                        uses=list(plan.attributes),
+                        scheduled_at=scheduled,
+                    )
+                )
             return dto.GraphDelta()
         if (
             subject == fx.OMAR

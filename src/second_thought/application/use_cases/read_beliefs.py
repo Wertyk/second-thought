@@ -14,7 +14,17 @@ from second_thought.domain.model.registry import Registry
 
 class Projection(Protocol):
     def refresh(self, now: datetime) -> None: ...
-    def record(self, event: LedgerEvent, claims: Sequence[LedgerClaim], now: datetime) -> None: ...
+    def record(
+        self,
+        event: LedgerEvent,
+        claims: Sequence[LedgerClaim],
+        now: datetime,
+        *,
+        resolution: bool = False,
+        learn: bool = True,
+    ) -> None: ...
+    def delta(self, event: LedgerEvent, now: datetime) -> dto.GraphDelta: ...
+    def graph(self, subject: str, *, valid_at: datetime, tx_at: datetime) -> dto.GraphResponse: ...
     def conflicts(self, event_id: str) -> list[dto.Conflict]: ...
     def events(
         self, subject: str, tx_at: datetime, attribute: str | None = None
@@ -97,6 +107,9 @@ class ReadBeliefs:
             raise ResourceNotFound(f"Unknown subject {subject}")
         return self._customers.get(subject) or dto.Customer(id=subject, name=subject)
 
+    def require_subject(self, subject: str) -> None:
+        self._customer(subject, self.projection.events(subject, self._clock.now()))
+
     def belief(self, subject: str, attribute: str) -> dto.BeliefResponse:
         self._attribute(attribute)
         now = self._clock.now()
@@ -128,6 +141,13 @@ class ReadBeliefs:
             pending_consents=[],
             events=events if query.purpose is None else [],
         )
+
+    def graph(self, subject: str, query: dto.GraphQuery) -> dto.GraphResponse:
+        now = self._clock.now()
+        valid_at, tx_at = query.valid_at or now, query.tx_at or now
+        with self._uow.transaction():
+            self._customer(subject, self.projection.events(subject, max(now, tx_at)))
+            return self.projection.graph(subject, valid_at=valid_at, tx_at=tx_at)
 
     def as_of(self, subject: str, query: dto.AsOfQuery) -> dto.AsOfResponse:
         self._attribute(query.attribute)

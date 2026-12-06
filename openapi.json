@@ -4119,6 +4119,15 @@
               "title": "Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Agent",
+              "default": "second_thought"
+            }
           }
         ],
         "responses": {

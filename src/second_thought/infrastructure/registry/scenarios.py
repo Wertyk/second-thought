@@ -130,7 +130,12 @@ def _imports(scenarios: list[tuple[Path, _ScenarioFile]]) -> tuple[EventImport, 
             key = f"{path}: events.{event.event_id}"
             if event.event_id in events:
                 raise DataValidationError(f"{key}: duplicate event id")
-            if event.subject not in (scenario.customer.id, None):
+            policy_subjects = {
+                row.subject for row in scenario.sor_records if row.tool == LookupTool.POLICY
+            }
+            if event.subject not in (scenario.customer.id, None) and (
+                event.channel != "policy_doc" or event.subject not in policy_subjects
+            ):
                 raise DataValidationError(f"{key}.subject: expected {scenario.customer.id} or null")
             events[event.event_id] = (path, event)
     _check_links(events)

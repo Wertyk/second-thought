@@ -26,6 +26,8 @@ class Invalidation:
     observed_at: datetime
     reason: str
     event_id: str | None
+    dependent_claims: frozenset[str] = frozenset()
+    prior_claims_at_same_time: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,9 +159,16 @@ def _rivals(report: _Report, reports: Sequence[_Report]) -> list[_Report]:
     ]
 
 
-def _succession(report: _Report, rivals: Sequence[_Report]) -> datetime | None:
+def _succession(
+    report: _Report, rivals: Sequence[_Report], resolutions: frozenset[str]
+) -> datetime | None:
     return min(
-        (newer.start for newer in rivals if not newer.plan and newer.lane[1] == report.lane[1]),
+        (
+            newer.start
+            for newer in rivals
+            if not newer.plan
+            and (newer.lane[1] == report.lane[1] or newer.claim.claim_id in resolutions)
+        ),
         default=None,
     )
 
@@ -180,7 +189,14 @@ class _WeightedReport:
         a rival expires. Plans only attenuate existing evidence. The stale factor
         is included in base_mass when an uncleared invalidation postdates a claim.
         """
-        if self.report.plan or (self.end is not None and now >= self.end):
+        if (
+            self.report.plan
+            or (self.end is not None and now >= self.end)
+            or (
+                self.invalidation is not None
+                and self.report.claim.claim_id in self.invalidation.dependent_claims
+            )
+        ):
             return 0.0
         plan_discount = prod(
             1 - plan.credibility * _ramp(plan, now) for plan in self.competitors if plan.plan
@@ -188,18 +204,31 @@ class _WeightedReport:
         return self.base_mass * _decay(self.report.observed, now, spec) * plan_discount
 
 
-def _weight(
+def _weight(  # noqa: PLR0913
     report: _Report,
     reports: Sequence[_Report],
     invalidation: Invalidation | None,
     registry: Registry,
     spec: AttributeSpec,
+    *,
+    resolutions: frozenset[str],
 ) -> _WeightedReport:
     rivals = _rivals(report, reports) if spec.mutable and spec.cardinality == "functional" else []
     ends = [
-        date for date in (report.claim.valid_to, _succession(report, rivals)) if date is not None
+        date
+        for date in (report.claim.valid_to, _succession(report, rivals, resolutions))
+        if date is not None
     ]
-    stale = invalidation if invalidation and invalidation.observed_at > report.observed else None
+    stale = (
+        invalidation
+        if invalidation
+        and (
+            invalidation.observed_at > report.observed
+            or report.claim.claim_id in invalidation.dependent_claims
+            or report.claim.claim_id in invalidation.prior_claims_at_same_time
+        )
+        else None
+    )
     newer_discount = prod(
         1 - rival.credibility
         for rival in rivals
@@ -420,6 +449,7 @@ def project_slot(  # noqa: PLR0913
     base_rates: Mapping[bytes, float],
     invalidations: Mapping[bytes | None, Invalidation],
     revoked: frozenset[bytes] = frozenset(),
+    resolutions: frozenset[str] = frozenset(),
 ) -> SlotProjection:
     """Project one subject/scope/attribute using only observations visible at valid time."""
     visible = [claim for claim in claims if claim.provenance.observed_at <= now]
@@ -439,6 +469,7 @@ def project_slot(  # noqa: PLR0913
             ),
             registry,
             spec,
+            resolutions=resolutions,
         )
         for report in reports
         if report.lane[0] not in revoked
@@ -523,14 +554,14 @@ def _candidate(  # noqa: PLR0913
         (row.report.observed for row in fresh_rows),
         default=max(claim.provenance.observed_at for claim in mentions),
     )
-    invalidation = max(
-        (
-            row.invalidation
-            for row in fresh_rows
-            if row.invalidation is not None and row.invalidation.observed_at > freshest
-        ),
-        key=lambda row: row.observed_at,
-        default=None,
+    invalidation = (
+        max(
+            (row.invalidation for row in fresh_rows if row.invalidation is not None),
+            key=lambda row: row.observed_at,
+            default=None,
+        )
+        if all(row.invalidation is not None for row in fresh_rows)
+        else None
     )
     ended = bool(supporting) and all(row.end is not None and row.end <= now for row in supporting)
     aged = (

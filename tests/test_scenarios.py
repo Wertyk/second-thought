@@ -45,7 +45,8 @@ def test_ingest_stream_is_time_ordered_and_deterministic(tmp_path: Path) -> None
         event_keys.append((entry.recorded_at, event.event_id))
     assert event_keys == sorted(event_keys)
     assert {event_id for _, event_id in event_keys} == (
-        {f"E{i:02}" for i in range(1, 18)} | {"O01", "O02", "O03", "O04", "H01", "H02", "H03"}
+        {f"E{i:02}" for i in range(1, 18)}
+        | {"O01", "O02", "O03", "O04", "H01", "H02", "H03", "A12", "B07", "P01", "P02"}
     )
 
     directory = copytree(DATA, tmp_path / "scenarios")

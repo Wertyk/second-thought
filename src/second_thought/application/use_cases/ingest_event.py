@@ -102,6 +102,18 @@ class IngestEvent:
     def execute(self, request: dto.EventRequest) -> dto.EventResponse:
         return self._execute(request, imported_at=None)
 
+    def record_message(self, request: dto.EventRequest) -> dto.EventResponse:
+        return self._execute(request, imported_at=None, extract=False)
+
+    def resolve(self, request: dto.EventRequest, *, learn: bool = True) -> dto.EventResponse:
+        if not request.fields or any(
+            (spec := self._registry.attributes.get(attr)) is None
+            or _normalize(self._registry, attr, spec, value) is None
+            for attr, value in request.fields.items()
+        ):
+            raise OperationConflict("The resolution does not match the attribute domain")
+        return self._execute(request, imported_at=None, resolution=True, learn=learn)
+
     def import_event(self, entry: EventImport) -> dto.EventResponse:
         recorded_at = entry.recorded_at
         if recorded_at.utcoffset() is None:
@@ -114,7 +126,13 @@ class IngestEvent:
         return self._execute(entry.request, imported_at=recorded_at)
 
     def _execute(
-        self, request: dto.EventRequest, *, imported_at: datetime | None
+        self,
+        request: dto.EventRequest,
+        *,
+        imported_at: datetime | None,
+        resolution: bool = False,
+        learn: bool = True,
+        extract: bool = True,
     ) -> dto.EventResponse:
         with self._uow.transaction():
             event = self._record(request, imported_at=imported_at)
@@ -124,7 +142,7 @@ class IngestEvent:
         # The pending event and its key are committed before crossing the extractor boundary.
         candidates = ()
         succeeded = True
-        if event.subject is not None and event.source.channel != "agent_reply":
+        if extract and event.subject is not None and event.source.channel != "agent_reply":
             try:
                 extraction_input = event.payload().model_copy(
                     update={"observed_at": event.observed_at}
@@ -143,7 +161,9 @@ class IngestEvent:
                 self._store.append_claims(claims)
                 self._store.finish_extraction(event.id, succeeded=succeeded)
                 if self._projection is not None:
-                    self._projection.record(current, claims, self._clock.now())
+                    self._projection.record(
+                        current, claims, self._clock.now(), resolution=resolution, learn=learn
+                    )
             return self._response(current)
 
     def _record(self, request: dto.EventRequest, *, imported_at: datetime | None) -> LedgerEvent:
@@ -285,7 +305,9 @@ class IngestEvent:
             event=event_dto(event),
             claims=list(self._store.claims_for(event.id)),
             conflicts=self._projection.conflicts(event.id) if self._projection is not None else [],
-            cascade=dto.GraphDelta(),
+            cascade=self._projection.delta(event, self._clock.now())
+            if self._projection is not None
+            else dto.GraphDelta(),
             blocked_count=0,
         )
 

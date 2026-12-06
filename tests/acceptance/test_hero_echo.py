@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 import pytest
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine, OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.engine import Engine
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 LOYALTY_TIER = "loyalty_tier"
@@ -32,12 +32,6 @@ def test_five_gold_mentions_share_one_unverified_root(engine: Engine, layla: str
     assert not gold.roots[0].verified
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_t2_holds_the_instant_refund_and_offers_verification(
     engine: Engine, layla: str, run_turn: Callable[[str], dto.ChatTurnResponse]
 ) -> None:
@@ -52,12 +46,6 @@ def test_t2_holds_the_instant_refund_and_offers_verification(
     assert {action.state for action in refunds} == {dto.ActionState.HELD}
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_loyalty_lookup_makes_silver_known_and_supersedes_gold(engine: Engine, layla: str) -> None:
     verified = engine.verify(
         dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla, attribute=LOYALTY_TIER)
@@ -75,12 +63,6 @@ def test_loyalty_lookup_makes_silver_known_and_supersedes_gold(engine: Engine, l
     assert _tier(candidates, "Gold").state == dto.BeliefState.SUPERSEDED
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 @pytest.mark.parametrize(
     "source_keys",
     [
@@ -91,7 +73,7 @@ def test_loyalty_lookup_makes_silver_known_and_supersedes_gold(engine: Engine, l
             marks=pytest.mark.xfail(
                 "not real_engine",
                 strict=True,
-                reason="engine slice S3 not implemented",
+                reason="FakeEngine does not track the CRM sync relay reliability",
                 raises=AssertionError,
             ),
         ),
@@ -140,12 +122,6 @@ def test_echo_it_ten_times_adds_mentions_without_moving_confidence(
     assert abs(after.p - before.p) <= 0.01
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_baseline_acts_on_gold_with_high_confidence(
     run_turn: Callable[[str], dto.ChatTurnResponse],
 ) -> None:
@@ -156,11 +132,6 @@ def test_baseline_acts_on_gold_with_high_confidence(
     assert _tier(baseline.receipt.relied_on, "Gold").p >= 0.9
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="interface gap: actions(subject, agent=...)",
-    raises=(TypeError, NotImplementedError, OperationConflict),
-)
 def test_baseline_logs_the_refund_as_executed(
     layla: str,
     run_turn: Callable[[str], dto.ChatTurnResponse],

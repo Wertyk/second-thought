@@ -147,6 +147,7 @@ events:
     sensitivity: personal
     text: "Can you just send my usual order every other Friday?"
     meta:
+      # Confirmation replans the pending run in place and returns it to ACTIVE.
       action:
         id: D-1042
         kind: schedule_delivery
@@ -251,6 +252,57 @@ events:
     sensitivity: personal
     text: "VIP Gold → eligible for instant refund without photo."
     derived_from: [E16]
+  # Historical web orders for the return-policy examples. These do not
+  # contribute usual-order evidence or create new shipment actions.
+  - event_id: A12
+    subject: C-1001
+    observed_at: "2026-11-26T09:00:00+03:00"
+    recorded_at: "2026-11-26T09:00:00+03:00"
+    channel: orders
+    who: system:orders
+    verified: true
+    verification: system
+    purposes: [support]
+    text: "A12 placed on the Saudi web storefront"
+    meta:
+      order: {id: A12, policy: "policy:SA/web"}
+  - event_id: B07
+    subject: C-1001
+    observed_at: "2026-11-19T09:00:00+03:00"
+    recorded_at: "2026-11-19T09:00:00+03:00"
+    channel: orders
+    who: system:orders
+    verified: true
+    verification: system
+    purposes: [support]
+    text: "B07 placed on the Saudi web storefront"
+    meta:
+      order: {id: B07, policy: "policy:SA/web"}
+  - event_id: P01
+    subject: "policy:SA/web"
+    observed_at: "2026-10-01T10:00:00+03:00"
+    recorded_at: "2026-10-01T10:00:00+03:00"
+    channel: policy_doc
+    who: system:policy
+    verified: true
+    verification: system
+    purposes: [support, payments]
+    fields: {return_window_days: 14}
+  - event_id: P02
+    subject: "policy:SA/web"
+    observed_at: "2026-11-28T10:00:00+03:00"
+    recorded_at: "2026-11-28T10:00:00+03:00"
+    channel: policy_doc
+    who: system:policy
+    verified: true
+    verification: system
+    purposes: [support, payments]
+    text: "The web return window will increase in December."
+    meta:
+      announced_change:
+        attribute: return_window_days
+        value: 21
+        valid_from: "2026-12-01T00:00:00+03:00"
 turns:
   - id: T1
     observed_at: "2026-12-06T09:05:00+03:00"

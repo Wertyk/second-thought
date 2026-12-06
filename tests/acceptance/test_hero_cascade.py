@@ -4,7 +4,7 @@ from datetime import date, datetime
 import pytest
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine, OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.engine import Engine
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 STALE_ATTRIBUTES = {"delivery_address", "nearest_branch", "timezone", "currency"}
@@ -28,12 +28,6 @@ def _historical_belief(engine: Engine, subject: str, attribute: str) -> dto.Beli
     return belief
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_t1_stales_only_move_dependents_and_pauses_friday_delivery(
     engine: Engine, layla: str, run_turn: Callable[[str], dto.ChatTurnResponse]
 ) -> None:
@@ -56,12 +50,6 @@ def test_t1_stales_only_move_dependents_and_pauses_friday_delivery(
     assert delivery.scheduled_at.date() == DELIVERY_DATE
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_t1_asks_for_the_address_without_creating_an_order(
     engine: Engine, layla: str, run_turn: Callable[[str], dto.ChatTurnResponse]
 ) -> None:
@@ -84,12 +72,6 @@ def test_t1_asks_for_the_address_without_creating_an_order(
     )
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="S3 move invalidations and historical graph are not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 @pytest.mark.parametrize(
     ("when", "expected"),
     [
@@ -147,9 +129,10 @@ def confirmed_move(
 
 
 @pytest.mark.xfail(
+    "not real_engine",
     strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
+    reason="FakeEngine does not process customer address confirmation turns",
+    raises=AssertionError,
 )
 @pytest.mark.usefixtures("confirmed_move")
 def test_address_confirmation_supersedes_riyadh_and_rederives_dependents(
@@ -174,9 +157,10 @@ def test_address_confirmation_supersedes_riyadh_and_rederives_dependents(
 
 
 @pytest.mark.xfail(
+    "not real_engine",
     strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
+    reason="FakeEngine does not process customer address confirmation turns",
+    raises=AssertionError,
 )
 def test_address_confirmation_replans_d1042(
     engine: Engine, layla: str, confirmed_move: dto.TurnResult
@@ -186,15 +170,10 @@ def test_address_confirmation_replans_d1042(
     assert delivery.scheduled_at is not None
     assert delivery.scheduled_at.date() == DELIVERY_DATE
     assert "delivery_address" in delivery.uses
+    assert "Dubai Marina" in delivery.reason
     assert "Dubai Marina" in confirmed_move.reply
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_baseline_confirms_friday_delivery_to_riyadh(
     run_turn: Callable[[str], dto.ChatTurnResponse],
 ) -> None:
@@ -209,11 +188,6 @@ def test_baseline_confirms_friday_delivery_to_riyadh(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="interface gap: actions(subject, agent=...)",
-    raises=(TypeError, NotImplementedError, OperationConflict),
-)
 def test_baseline_creates_the_delivery_order(
     layla: str,
     run_turn: Callable[[str], dto.ChatTurnResponse],

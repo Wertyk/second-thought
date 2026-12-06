@@ -75,12 +75,6 @@ def test_unknown_sender_email_does_not_appear_in_either_laylas_inspector(
         assert all(event.who != unknown_email.who for event in events)
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S3 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_omars_refund_acts_on_two_independent_verified_roots(
     run_turn: Callable[[str], dto.ChatTurnResponse],
 ) -> None:
