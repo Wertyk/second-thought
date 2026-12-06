@@ -1,0 +1,126 @@
+version: 1
+actions:
+  greet_by_name:
+    purpose: support
+    slots: [preferred_name]
+    p_min: 0.5
+    outcome: greet_by_name
+    reversible: true
+    verifications: [ask_customer, lookup_crm]
+  reply_language:
+    purpose: support
+    slots: [preferred_language]
+    p_min: 0.6
+    outcome: reply_language
+    reversible: true
+    verifications: [ask_customer]
+  schedule_callback:
+    purpose: support
+    slots: [phone_number, timezone]
+    p_min: 0.8
+    outcome: schedule_callback
+    reversible: true
+    verifications: [ask_customer, lookup_crm, send_otp]
+  ship_order:
+    purpose: fulfilment
+    slots: [delivery_address]
+    p_min: 0.9
+    max_u: 0.15
+    forbid_states: [STALE, CONTESTED, REVOKED, SUPERSEDED]
+    outcome: ship_order
+    reversible: false
+    verifications: [lookup_crm, ask_customer, handoff_human]
+    alternatives: [suggest_pickup]
+  schedule_delivery:
+    purpose: fulfilment
+    slots: [usual_order, delivery_address, payment_method, timezone]
+    p_min: 0.9
+    max_u: 0.15
+    forbid_states: [STALE, CONTESTED, REVOKED, SUPERSEDED]
+    outcome: schedule_delivery
+    reversible: true
+    verifications: [lookup_crm, ask_customer, handoff_human]
+    alternatives: [suggest_pickup]
+  suggest_pickup:
+    purpose: fulfilment
+    slots: [nearest_branch]
+    p_min: 0.6
+    outcome: suggest_pickup
+    reversible: true
+    verifications: [ask_customer]
+  quote_price:
+    purpose: payments
+    slots: [currency]
+    p_min: 0.8
+    outcome: quote_price
+    reversible: true
+    verifications: [ask_customer]
+  issue_refund:
+    purpose: payments
+    slots: [refund_destination]
+    p_min: 0.97
+    forbid_states: [STALE, CONTESTED, REVOKED, SUPERSEDED]
+    require_root_kinds: [verify, sor]
+    outcome: issue_refund
+    reversible: false
+    verifications: [penny_drop, handoff_human]
+  apply_tier_benefit:
+    purpose: support
+    slots: [loyalty_tier]
+    p_min: 0.9
+    require_root_kinds: [sor]
+    outcome: apply_tier_benefit
+    reversible: true
+    verifications: [lookup_loyalty, handoff_human]
+  refund.instant_no_photo:
+    purpose: support
+    slots: [loyalty_tier]
+    p_min: 0.9
+    forbid_states: [STALE, CONTESTED, REVOKED, SUPERSEDED]
+    require_root_kinds: [verify, sor]
+    outcome: instant_refund_for_gold
+    reversible: false
+    verifications: [lookup_loyalty, handoff_human]
+    alternatives: [refund.standard]
+  refund.standard:
+    purpose: support
+    slots: []
+    p_min: 0
+    outcome: standard_refund_for_existing_order
+    reversible: true
+  bundle_substitution:
+    purpose: fulfilment
+    slots: [dietary_restriction]
+    p_min: 0.8
+    outcome: bundle_substitution
+    reversible: true
+    verifications: [ask_customer, handoff_human]
+  recommend_products:
+    purpose: recommendations
+    slots: [product_preference]
+    p_min: 0.6
+    outcome: recommend_products
+    reversible: true
+    verifications: [ask_customer]
+  reorder:
+    purpose: fulfilment
+    slots: [usual_order]
+    p_min: 0.8
+    outcome: reorder
+    reversible: true
+    verifications: [ask_customer]
+  approve_return:
+    purpose: support
+    slots: [return_window_days]
+    p_min: 0.9
+    outcome: compare_order_age_to_return_window
+    reversible: true
+    verifications: [lookup_policy, handoff_human]
+  release_order:
+    purpose: fulfilment
+    slots: [authorized_pickup]
+    p_min: 0.9
+    forbid_states: [STALE, CONTESTED, REVOKED, SUPERSEDED]
+    outcome: release_order
+    reversible: false
+    verifications: [ask_customer, handoff_human]

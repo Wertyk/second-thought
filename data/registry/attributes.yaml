@@ -1,0 +1,210 @@
+version: 1
+attributes:
+  preferred_name:
+    label: Preferred name
+    category: identity.name
+    cardinality: functional
+    value_type: string
+    half_life_days: 3650
+    sensitivity: personal
+    allowed_purposes: [support, fulfilment, marketing]
+    provenance_caps: &derived_caps {derived: 0.3}
+    authoritative_roots: [sor]
+  preferred_language:
+    label: Preferred language
+    category: identity.language
+    cardinality: functional
+    value_type: string
+    half_life_days: 730
+    sensitivity: personal
+    allowed_purposes: [support, marketing]
+    provenance_caps: *derived_caps
+  phone_number:
+    label: Phone number
+    category: identity.phone
+    cardinality: functional
+    value_type: string
+    half_life_days: 730
+    sensitivity: personal
+    allowed_purposes: [support, fulfilment]
+    provenance_caps: *derived_caps
+    authoritative_roots: [verify, sor]
+  home_city:
+    label: Home city
+    category: location.city
+    cardinality: functional
+    value_type: string
+    half_life_days: 540
+    sensitivity: personal
+    allowed_purposes: [support, fulfilment]
+    provenance_caps: *derived_caps
+    authoritative_roots: [sor]
+  delivery_address:
+    label: Delivery address
+    category: location.address
+    cardinality: functional
+    value_type: string
+    half_life_days: 365
+    sensitivity: personal
+    allowed_purposes: [fulfilment]
+    provenance_caps: *derived_caps
+    authoritative_roots: [sor]
+    depends_on:
+      - {attr: home_city, kind: hard, "on": any}
+  nearest_branch:
+    label: Nearest branch
+    category: location.branch
+    cardinality: functional
+    value_type: string
+    half_life_days: 540
+    sensitivity: public
+    allowed_purposes: [support, fulfilment]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    depends_on:
+      - {attr: home_city, kind: hard, "on": any}
+  timezone:
+    label: Timezone
+    category: location.timezone
+    cardinality: functional
+    value_type: string
+    half_life_days: 540
+    sensitivity: personal
+    allowed_purposes: [support, fulfilment]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    depends_on:
+      - {attr: home_city, kind: hard, "on": any}
+  currency:
+    label: Currency
+    category: location.currency
+    cardinality: functional
+    value_type: string
+    half_life_days: 730
+    sensitivity: personal
+    allowed_purposes: [support, payments]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    depends_on:
+      - {attr: home_city, kind: hard, "on": any, condition: country_change}
+  payment_method:
+    label: Payment method
+    category: payments.method
+    cardinality: functional
+    value_type: string
+    half_life_days: 365
+    sensitivity: sensitive
+    allowed_purposes: [payments, fulfilment]
+    provenance_caps: *derived_caps
+    scope_kinds: [account]
+    authoritative_roots: [sor, verify]
+  refund_destination:
+    label: Refund destination
+    category: payments.refund_destination
+    cardinality: functional
+    value_type: string
+    half_life_days: 365
+    sensitivity: sensitive
+    allowed_purposes: [payments]
+    scope_kinds: [account]
+    provenance_caps: {self: 0.7, derived: 0.3}
+    authoritative_roots: [verify, sor]
+    depends_on:
+      - {attr: payment_method, kind: hard, "on": value_change}
+  loyalty_tier:
+    label: Loyalty tier
+    category: loyalty.tier
+    cardinality: functional
+    value_type: string
+    domain:
+      kind: closed
+      values: [bronze, silver, gold]
+      base_rates: {bronze: 0.6, silver: 0.3, gold: 0.1}
+    half_life_days: 90
+    sensitivity: personal
+    allowed_purposes: [support, fulfilment]
+    scope_kinds: [account]
+    provenance_caps: {self: 0.4, derived: 0.3}
+    authoritative_roots: [sor]
+  health_condition:
+    label: Health condition
+    category: health.condition
+    cardinality: multi
+    value_type: string
+    half_life_days: 3650
+    sensitivity: special
+    allowed_purposes: [support]
+    provenance_caps: *derived_caps
+    inference: {allowed: false}
+    tombstone_blocks: [inferred, hearsay, restated, system_record]
+    lexicon: health.condition
+  dietary_restriction:
+    label: Dietary restriction
+    category: health.dietary_restriction
+    cardinality: multi
+    value_type: string
+    half_life_days: 730
+    sensitivity: special
+    allowed_purposes: [support, fulfilment]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    depends_on:
+      - {attr: health_condition, kind: soft, "on": value_change}
+    tombstone_blocks: [inferred, hearsay, restated, system_record]
+  product_preference:
+    label: Product preference
+    category: preferences.product
+    cardinality: multi
+    value_type: string
+    half_life_days: 120
+    sensitivity: personal
+    allowed_purposes: [recommendations, marketing]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    depends_on:
+      - {attr: dietary_restriction, kind: soft, "on": value_change}
+      - {attr: health_condition, kind: soft, "on": value_change}
+  usual_order:
+    label: Usual order
+    category: orders.usual
+    cardinality: functional
+    value_type: object
+    half_life_days: 60
+    sensitivity: personal
+    allowed_purposes: [fulfilment]
+    provenance_caps: *derived_caps
+    inference: {allowed: true, rule_reliability: inference_rule}
+    authoritative_roots: [sor]
+  return_window_days:
+    label: Return window in days
+    category: policy.returns
+    cardinality: functional
+    value_type: integer
+    domain: {kind: closed, values: [14, 21, 30]}
+    half_life_days: 180
+    sensitivity: public
+    allowed_purposes: [support, payments]
+    provenance_caps: *derived_caps
+    scope_kinds: [policy]
+    authoritative_roots: [sor]
+  marketing_consent:
+    label: Marketing consent
+    category: privacy.marketing
+    cardinality: functional
+    value_type: boolean
+    domain: {kind: closed, values: [true, false]}
+    half_life_days: null
+    sensitivity: consent
+    allowed_purposes: []
+    gates_purpose: marketing
+    provenance_caps: *derived_caps
+  authorized_pickup:
+    label: Authorized pickup person
+    category: orders.authorized_pickup
+    cardinality: multi
+    value_type: string
+    half_life_days: 365
+    sensitivity: personal
+    allowed_purposes: [fulfilment]
+    provenance_caps: *derived_caps
+    scope_kinds: [household]

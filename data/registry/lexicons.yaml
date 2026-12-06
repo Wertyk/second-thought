@@ -1,0 +1,33 @@
+version: 1
+lexicons:
+  categories:
+    health.condition:
+      - diabetic
+      - diabetes
+      - T2D
+      - type 2 diabetes
+      - blood sugar
+      - metformin
+      - insulin
+      - السكري
+  hedges:
+    certain: [definitely, certainly]
+    probable: [probably, I think, likely]
+    tentative: [maybe, possibly, I might]
+  normalisation:
+    loyalty_tier:
+      bronze: [Bronze member, VIP Bronze]
+      silver: [Silver member, VIP Silver]
+      gold: [Gold member, VIP Gold]
+    health_condition:
+      diabetes: [diabetic, diabetes mellitus, مرض السكري]
+      type 2 diabetes: [T2D, type II diabetes, type-2 diabetes]
+    dietary_restriction:
+      no added sugar: [no sugar added, without added sugar]
+    home_city:
+      Riyadh: [Ar Riyad, الرياض]
+      Jeddah: [Jiddah, جدة]
+      Dubai: [Dubayy, دبي]
+    preferred_language:
+      en: [English, en-US, en-GB]
+      ar: [Arabic, العربية]

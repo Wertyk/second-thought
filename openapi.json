@@ -1131,6 +1131,16 @@
             "title": "Derived From",
             "type": "array"
           },
+          "event_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fields": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -1147,6 +1157,13 @@
                 "type": "null"
               }
             ]
+          },
+          "meta": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Meta",
+            "type": "object"
           },
           "observed_at": {
             "anyOf": [
@@ -1166,6 +1183,33 @@
             },
             "title": "Purposes",
             "type": "array"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public",
+                  "personal",
+                  "sensitive",
+                  "health"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subject": {
             "anyOf": [
@@ -1187,6 +1231,26 @@
                 "type": "null"
               }
             ]
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "channel_match",
+                  "caller_id",
+                  "otp",
+                  "kyc",
+                  "system",
+                  "not_applicable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification"
           },
           "verified": {
             "default": false,
@@ -2340,7 +2404,8 @@
           "fulfilment",
           "recommendations",
           "marketing",
-          "analytics"
+          "analytics",
+          "payments"
         ],
         "title": "Purpose",
         "type": "string"

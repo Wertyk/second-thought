@@ -1,0 +1,72 @@
+version: 1
+merchant: Tamra Market
+demo_now: "2026-12-06T09:00:00+03:00"
+customer: {id: C-1002, name: Omar Haddad}
+events:
+  - event_id: O01
+    subject: C-1002
+    observed_at: &crm_date "2026-09-20T10:00:00+03:00"
+    channel: crm_import
+    who: system:crm
+    verified: true
+    verification: system
+    purposes: [support, fulfilment, payments]
+    sensitivity: personal
+    fields: &crm_fields
+      preferred_name: Omar Haddad
+      home_city: Jeddah
+      delivery_address: Al Rawdah
+      currency: SAR
+    meta: {email: &email omar.haddad@example.com, country: SA}
+  - event_id: O02
+    subject: C-1002
+    observed_at: &loyalty_date "2026-11-01T10:00:00+03:00"
+    channel: loyalty_import
+    who: system:loyalty
+    verified: true
+    verification: system
+    purposes: [support, fulfilment]
+    sensitivity: personal
+    text: "tier Gold since 2025-06"
+    fields: &loyalty_fields {loyalty_tier: Gold}
+    meta: {since: "2025-06"}
+  - event_id: O03
+    subject: C-1002
+    observed_at: "2026-11-15T10:00:00+03:00"
+    channel: billing
+    who: system:billing
+    verified: true
+    verification: system
+    purposes: [support, fulfilment, payments]
+    sensitivity: personal
+    text: "Gold annual fee paid"
+    fields: {loyalty_tier: Gold}
+  - event_id: O04
+    subject: C-1002
+    observed_at: "2026-11-30T10:00:00+03:00"
+    channel: email
+    who: *email
+    verified: true
+    verification: channel_match
+    purposes: [support]
+    sensitivity: personal
+    text: "The coffee grinder arrived broken, can I get a refund?"
+turns:
+  - id: OT1
+    observed_at: "2026-12-06T09:12:00+03:00"
+    verified: true
+    request:
+      subject: C-1002
+      text: "Please refund the grinder today."
+      channel: whatsapp
+      purpose: support
+      agents: [second_thought, baseline]
+sor_records:
+  - tool: lookup_crm
+    subject: C-1002
+    observed_at: *crm_date
+    fields: *crm_fields
+  - tool: lookup_loyalty
+    subject: C-1002
+    observed_at: *loyalty_date
+    fields: *loyalty_fields

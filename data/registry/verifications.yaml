@@ -1,0 +1,48 @@
+version: 1
+verifications:
+  ask_customer:
+    resolves:
+      - preferred_name
+      - preferred_language
+      - phone_number
+      - home_city
+      - delivery_address
+      - nearest_branch
+      - timezone
+      - currency
+      - payment_method
+      - health_condition
+      - dietary_restriction
+      - product_preference
+      - usual_order
+      - marketing_consent
+      - authorized_pickup
+    cost: 1
+    produces_root: self
+  lookup_crm:
+    resolves: [preferred_name, phone_number, home_city, delivery_address]
+    cost: 0.2
+    produces_root: "sor:crm"
+    discriminates_if: record_observed_after_claim
+  lookup_loyalty:
+    resolves: [loyalty_tier]
+    cost: 0.2
+    produces_root: "sor:loyalty"
+  lookup_policy:
+    resolves: [return_window_days]
+    cost: 0.2
+    produces_root: "sor:policy"
+  send_otp:
+    resolves: [phone_number]
+    cost: 2
+    produces_root: "verify:send_otp"
+    upgrades_verification: true
+  penny_drop:
+    resolves: [refund_destination]
+    cost: 5
+    produces_root: "verify:bank"
+    asynchronous: true
+  handoff_human:
+    resolves: all
+    cost: 10
+    produces_root: null

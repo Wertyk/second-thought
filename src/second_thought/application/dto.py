@@ -46,6 +46,7 @@ class Purpose(StrEnum):
     RECOMMENDATIONS = "recommendations"
     MARKETING = "marketing"
     ANALYTICS = "analytics"
+    PAYMENTS = "payments"
 
 
 class ActionState(StrEnum):
@@ -248,15 +249,23 @@ class GraphDelta(Contract):
 
 
 class EventRequest(Contract):
+    event_id: NonEmpty | None = None
     subject: str | None = None
     channel: NonEmpty
     who: NonEmpty = "customer"
     verified: bool = False
+    verification: (
+        Literal["none", "channel_match", "caller_id", "otp", "kyc", "system", "not_applicable"]
+        | None
+    ) = None
     observed_at: AwareDatetime | None = None
     text: NonEmpty | None = None
     fields: dict[str, JsonValue] = Field(default_factory=dict)
+    meta: dict[str, JsonValue] = Field(default_factory=dict)
     derived_from: list[str] = Field(default_factory=list)
+    source_ref: NonEmpty | None = None
     purposes: list[Purpose] = Field(default_factory=lambda: [Purpose.SUPPORT])
+    sensitivity: Literal["public", "personal", "sensitive", "health"] | None = None
     idempotency_key: NonEmpty | None = None
 
     @model_validator(mode="after")

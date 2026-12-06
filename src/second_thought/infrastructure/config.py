@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     llm_output_usd_per_million_tokens: Decimal = Decimal("1.20")
     ollama_host: str = "http://127.0.0.1:11434"
     embed_model: str = "nomic-embed-text:v1.5"
-    data_dir: Path = Path("data")
+    data_dir: Path = Path("var/data")
     demo_now: datetime | None = None
     st_master_key: SecretStr | None = None
     st_signing_key: SecretStr | None = None
