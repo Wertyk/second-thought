@@ -1,5 +1,6 @@
 """Isolated MEME budget, replay cache, and usage from the boundary's judgment log."""
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -52,6 +53,9 @@ class ModelSession:
             llm_model=model,
         )
         self.mode = mode
+        self.replay_misses: Counter[str] = Counter()
+        self.missing_input_bytes = 0
+        self.missing_output_token_caps = 0
         self._consecutive_failures = 0
         self._stop_reason: str | None = None
         database = SQLiteDatabase(path)
@@ -80,6 +84,10 @@ class ModelSession:
                 allow_live=self._stop_reason is None,
             )
         except ReplayMiss:
+            if self.mode == "replay":
+                self.replay_misses[prompt.id] += 1
+                self.missing_input_bytes += len(text.encode())
+                self.missing_output_token_caps += prompt.max_tokens
             return ModelReply(None, self._stop_reason or "replay fixture unavailable")
         if result.trace.mode == "offline":
             reason = (

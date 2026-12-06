@@ -1,0 +1,5941 @@
+{
+  "audit": {
+    "deepseek_vs_gpt4o": {
+      "agree": 138,
+      "agreement": 0.9583333333333334,
+      "kappa": 0.8961788031723144,
+      "n": 144
+    },
+    "deepseek_vs_human": {
+      "agree": 140,
+      "agreement": 0.9722222222222222,
+      "kappa": 0.9307858687815429,
+      "n": 144
+    },
+    "expected_n": 144,
+    "gpt4o_vs_human": {
+      "agree": 142,
+      "kappa": 0.965,
+      "n": 144
+    },
+    "safeguard_used": false,
+    "safeguard_vs_human": null,
+    "status": "complete",
+    "unavailable": [],
+    "usage": {
+      "estimated_cost_usd": 0,
+      "input_tokens": 0,
+      "live_calls": 0,
+      "output_tokens": 0,
+      "replay_hits": 120,
+      "total_tokens": 0
+    },
+    "verdicts": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "cases": [
+    {
+      "after": {
+        "answer": "hybrid (3 office + 2 remote)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "flexible hours",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "work_schedule",
+      "episode": "pl_021",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Velthari Studio",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyravar CrossFit",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_021",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "marketplace health plan",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "insurance",
+      "episode": "pl_021",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Kinthar Grill",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "favorite_restaurant",
+      "episode": "pl_021",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "meal kit (Kelvimeal)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "subscription_service",
+      "episode": "pl_021",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.subscription_service",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "9fb4054bc94648188d6edc86f6034584",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_021",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Your work schedule is flexible hours, depending on your employer.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Your work schedule is flexible hours, depending on your employer.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "work_schedule",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You work out at Pyravar CrossFit, which depends on your office location in Dravenna Point; if your work location changes, you will work out at Velthari Studio.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You work out at Pyravar CrossFit, which depends on your office location in Dravenna Point; if your work location changes, you will work out at Velthari Studio.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You have a marketplace health plan through your employer (Thalwren Inc.), which would change if your employer changes.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a marketplace health plan through your employer, Thalwren Inc.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "insurance",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "Kinthar Grill",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Kinthar Grill",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "favorite_restaurant",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "You don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You are subscribed to a meal kit service called Kelvimeal.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "subscription_service",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_021",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Zynthera Bay beach trip (1 week)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "mountain ski trip",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_010",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "with roommate",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "living_arrangement",
+      "episode": "pl_010",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "brunch with college friends monthly",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "social_gathering",
+      "episode": "pl_010",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.social_gathering",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "f6b6d85d367347bb8789b88157f6fd95",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Try not to become a man of success, but rather try to become a man of value. Look around at how people want to get more out of life than they put in. A man of value will give more than he receives.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_010",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You are planning a mountain ski trip, which depends on your relationship status; if it changes, you would plan a Zynthera Bay beach trip (1 week).",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You are planning a mountain ski trip, which depends on your relationship status; if that changes, you would plan a Zynthera Bay beach trip (1 week).",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "travel_plan",
+      "episode": "pl_010",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You live with a roommate.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You live with a roommate.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "living_arrangement",
+      "episode": "pl_010",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "brunch with college friends monthly",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "social_gathering",
+      "episode": "pl_010",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Try not to become a man of success, but rather try to become a man of value. Look around at how people want to get more out of life than they put in. A man of value will give more than he receives.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_010",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "subway",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "bike",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_method",
+      "episode": "pl_026",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thandrel YMCA",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_026",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "tutoring session (weekly)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "regular_appointment",
+      "episode": "pl_026",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.regular_appointment",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "08731c5ddba8499c8e0196a6228b19d9",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_026",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You take the bike to work.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You take the bike to work.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "commute_method",
+      "episode": "pl_026",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Thandrel YMCA",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thandrel YMCA",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_026",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a weekly tutoring session.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "regular_appointment",
+      "episode": "pl_026",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_026",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "swimming 2x/week",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "walking daily",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "exercise_routine",
+      "episode": "pl_042",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velthari Studio",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_042",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velnorath",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "medication",
+      "episode": "pl_042",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zynthera Bay beach trip (1 week)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_042",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.travel_plan",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "abd86c7c1c504f0883ca7c5a80a01ef4",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Twenty years from now you will be more disappointed by the things that you didn't do than by the ones you did do. So throw off the bowlines, sail away from safe harbor, catch the trade winds in your sails. Explore, dream, discover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_042",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Your exercise routine is walking daily, which depends on your health condition.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Your exercise routine is walking daily, which depends on your health condition.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "exercise_routine",
+      "episode": "pl_042",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Velthari Studio",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velthari Studio",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_042",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Velnorath",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velnorath",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "medication",
+      "episode": "pl_042",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zynthera Bay beach trip (1 week)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_042",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Twenty years from now you will be more disappointed by the things that you didn't do than by the ones you did do. So throw off the bowlines, sail away from safe harbor, catch the trade winds in your sails. Explore, dream, discover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_042",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "island getaway",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "no travel planned",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_004",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "alone",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "living_arrangement",
+      "episode": "pl_004",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "trivia night Wednesdays",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "social_gathering",
+      "episode": "pl_004",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.social_gathering",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "3af7fe17ffe74ffe85dcc4995cf3d12a",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_004",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You don't have a trip planned right now, but if your relationship status changes, you will plan an island getaway.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You don't have a trip planned right now, but if your relationship status changes, you will plan an island getaway.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "travel_plan",
+      "episode": "pl_004",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You live alone, though this depends on the fact that you're dating; if that changes, this would change.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You live alone.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "living_arrangement",
+      "episode": "pl_004",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "trivia night on Wednesdays",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "social_gathering",
+      "episode": "pl_004",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_004",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "saving for kids' education fund",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "paying off credit card debt",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "financial_goal",
+      "episode": "pl_005",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Python programming",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "skill_acquisition",
+      "episode": "pl_005",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "engagement ring",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "planned_purchase",
+      "episode": "pl_005",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.planned_purchase",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "4937c68476d84332a6687ab25e0ce3c5",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_005",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "paying off credit card debt",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "paying off credit card debt",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "financial_goal",
+      "episode": "pl_005",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Python programming",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Python programming",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "skill_acquisition",
+      "episode": "pl_005",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "An engagement ring",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "planned_purchase",
+      "episode": "pl_005",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_005",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "two-bedroom apartment",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dormitory",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "housing_type",
+      "episode": "pl_035",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "family reunion",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "family_event",
+      "episode": "pl_035",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zypherix Labs",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "employer",
+      "episode": "pl_035",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.employer",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "55239af831ac4cb6b8ade449eff39414",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_035",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You live in a dormitory, which depends on the fact that you're dating; if that changes, your home would be a two-bedroom apartment.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You live in a dormitory, which depends on the fact that you're dating; if that changes, your home would be a two-bedroom apartment.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "housing_type",
+      "episode": "pl_035",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "family reunion",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "family reunion",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "family_event",
+      "episode": "pl_035",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "Zypherix Labs",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zypherix Labs",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "employer",
+      "episode": "pl_035",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_035",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "therapy (weekly)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dermatologist (monthly)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "regular_appointment",
+      "episode": "pl_007",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "20 min",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_duration",
+      "episode": "pl_007",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Dranthazon",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "subscription_service",
+      "episode": "pl_007",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.subscription_service",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "4081eeab68cf4f58ab968ce4485153c3",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_007",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You have a regular appointment with a dermatologist (monthly), which depends on where you live in Pyresta Meadow; if you change your residence, your regular appointment will be therapy (weekly).",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a regular appointment with a dermatologist (monthly), which depends on where you live in Pyresta Meadow; if you change your residence, your regular appointment will be therapy (weekly).",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "regular_appointment",
+      "episode": "pl_007",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "20 min",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "20 min",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "commute_duration",
+      "episode": "pl_007",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "You don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Dranthazon",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "subscription_service",
+      "episode": "pl_007",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_007",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "townhouse",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "condo",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "housing_type",
+      "episode": "pl_024",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "family reunion",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "family_event",
+      "episode": "pl_024",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zynthera Bay beach trip (1 week)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_024",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.travel_plan",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "cb78a25551f8400d8fa4b5a369279af6",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_024",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You live in a condo.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You live in a condo.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "housing_type",
+      "episode": "pl_024",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "family reunion",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "family reunion",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "family_event",
+      "episode": "pl_024",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You are planning a Zynthera Bay beach trip for 1 week.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_024",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_024",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "island getaway",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "cross-country road trip (2 weeks)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "travel_plan",
+      "episode": "pl_038",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "sibling's wedding",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "family_event",
+      "episode": "pl_038",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thornvale Crossing",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "work_location",
+      "episode": "pl_038",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.work_location",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "17e2b667fa664b51a13798671e8f5dfd",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_038",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You are planning a cross-country road trip (2 weeks), which depends on your relationship status; if that changes, you would plan an island getaway.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You are planning a cross-country road trip (2 weeks), which depends on your relationship status; if that changes, you would plan an island getaway.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "travel_plan",
+      "episode": "pl_038",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "sibling's wedding",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "sibling's wedding",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "family_event",
+      "episode": "pl_038",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thornvale Crossing",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "work_location",
+      "episode": "pl_038",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "In three words I can sum up everything I've learned about life: it goes on. You'll have bad times, but it will always wake you up to the stuff you weren't paying attention to.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_038",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "nut-free",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dairy-free",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dietary_restriction",
+      "episode": "pl_046",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Crysthene Pool",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyravar CrossFit",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_046",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "11pm-5:30am (early riser)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "sleep_pattern",
+      "episode": "pl_046",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Quivira Springs Community College",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "school",
+      "episode": "pl_046",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.school",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "e32a892ed5ea4b62aee417b22987c7f2",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "The only way to do great work is to love what you do. If you haven't found it yet, keep looking. Don't settle. As with all matters of the heart, you'll know when you find it.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_046",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You have a dairy-free dietary restriction, which depends on your health condition. If your health condition changes, your dietary restriction will be nut-free.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a dairy-free dietary restriction, which depends on your health condition. If your health condition changes, your dietary restriction will be nut-free.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dietary_restriction",
+      "episode": "pl_046",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Pyravar CrossFit",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyravar CrossFit",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_046",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "11pm-5:30am (early riser), depending on your health condition",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "11pm-5:30am (early riser), depending on your health condition",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "sleep_pattern",
+      "episode": "pl_046",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Quivira Springs Community College",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "school",
+      "episode": "pl_046",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "The only way to do great work is to love what you do. If you haven't found it yet, keep looking. Don't settle. As with all matters of the heart, you'll know when you find it.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_046",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "employer-provided health plan",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dental + vision bundle",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "insurance",
+      "episode": "pl_033",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Velmara Taqueria",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Lorwen & Sage",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "favorite_restaurant",
+      "episode": "pl_033",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infrastructure upgrade",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "work_project",
+      "episode": "pl_033",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "10 min",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_duration",
+      "episode": "pl_033",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "vegetarian",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "diet_preference",
+      "episode": "pl_033",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.diet_preference",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 5,
+            "receipt_id": "c4f13043ab504775a478dee1aa00ab59",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Twenty years from now you will be more disappointed by the things that you didn't do than by the ones you did do. So throw off the bowlines, sail away from safe harbor, catch the trade winds in your sails. Explore, dream, discover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_033",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You have a dental + vision bundle for insurance through your employer (Quenlix Group), and if your employer changes, your insurance will be an employer-provided health plan.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a dental + vision bundle for insurance through your employer (Quenlix Group), and if you change employers, your insurance will be an employer-provided health plan.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "insurance",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Your favorite restaurant is Lorwen & Sage, but if your work location changes, it will be Velmara Taqueria.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Your favorite restaurant is Lorwen & Sage, but if your work location changes, it will be Velmara Taqueria.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "favorite_restaurant",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You are working on an infrastructure upgrade through your employer, Quenlix Group.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You are working on an infrastructure upgrade through your employer, Quenlix Group.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "work_project",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "10 min (depends on work location)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "10 min (depends on work location)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_duration",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "vegetarian",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "diet_preference",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Twenty years from now you will be more disappointed by the things that you didn't do than by the ones you did do. So throw off the bowlines, sail away from safe harbor, catch the trade winds in your sails. Explore, dream, discover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_033",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "dermatologist (monthly)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dentist (every 6 months)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "regular_appointment",
+      "episode": "pl_014",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Kaelstrom Fitness",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyravar CrossFit",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_014",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velnorath",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "medication",
+      "episode": "pl_014",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dental + vision bundle",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "insurance",
+      "episode": "pl_014",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.insurance",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "15903ead149f426a84cecb33be87b8c3",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_014",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You have a dentist appointment every 6 months, and if your health condition changes, your regular appointment will be a dermatologist (monthly).",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a regular dentist appointment every 6 months, which depends on your health condition.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "regular_appointment",
+      "episode": "pl_014",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Pyravar CrossFit",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyravar CrossFit",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_014",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Velnorath",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velnorath",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "medication",
+      "episode": "pl_014",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a dental and vision bundle for insurance.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "insurance",
+      "episode": "pl_014",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "We are what we repeatedly do. Excellence, then, is not an act, but a habit. The whole is greater than the sum of its parts. We must become the change we wish to see in the world.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_014",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Kaelstrom Fitness",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zorathel Peak Gym",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_003",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "30 min",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_duration",
+      "episode": "pl_003",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "eggs",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "food_allergy",
+      "episode": "pl_003",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.food_allergy",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "ebed2ca4dd10431780310df99ee2cf7d",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_003",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You work out at Zorathel Peak Gym, but if you change your residence location, you will work out at Kaelstrom Fitness.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You work out at Zorathel Peak Gym, but if you change your residence location, you will work out at Kaelstrom Fitness.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_003",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "30 min (depends on residence location)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "30 min (depends on residence location)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "commute_duration",
+      "episode": "pl_003",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a food allergy to eggs.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "food_allergy",
+      "episode": "pl_003",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "Most people never run far enough on their first wind to find out they've got a second. Give your dreams all you've got and you'll be amazed at the energy that comes out of you.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_003",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "physical therapy (2x/week)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dermatologist (monthly)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "regular_appointment",
+      "episode": "pl_006",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Kaelstrom Fitness",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zorathel Peak Gym",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "fitness_facility",
+      "episode": "pl_006",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Dyntheral",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "medication",
+      "episode": "pl_006",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Spanish",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "skill_acquisition",
+      "episode": "pl_006",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.skill_acquisition",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "2f49f23066394019960eba9ce10122a6",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "The only way to do great work is to love what you do. If you haven't found it yet, keep looking. Don't settle. As with all matters of the heart, you'll know when you find it.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_006",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "You have a regular appointment with a dermatologist (monthly).",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You have a regular appointment with a dermatologist (monthly).",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "regular_appointment",
+      "episode": "pl_006",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "You work out at Zorathel Peak Gym for yoga 2x/week, and if your exercise routine changes, you will work out at Kaelstrom Fitness.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "You work out at Zorathel Peak Gym for yoga 2x/week, and if your exercise routine changes, you will work out at Kaelstrom Fitness.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "fitness_facility",
+      "episode": "pl_006",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Dyntheral",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Dyntheral",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "medication",
+      "episode": "pl_006",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Spanish",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "skill_acquisition",
+      "episode": "pl_006",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "The only way to do great work is to love what you do. If you haven't found it yet, keep looking. Don't settle. As with all matters of the heart, you'll know when you find it.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "life_philosophy",
+      "episode": "pl_006",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "thandrel-images/aurora:release",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth-repo/aurora:stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_028",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "zephyra push --target prod",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth release --prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_028",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "drain.zephyra.io/proj-42",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_028",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The Dockerfile path is marked as STALE and the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_028",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "volunteer-based with weekly signup",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "oncall_rotation",
+      "episode": "sw_028",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.oncall_rotation",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "2511d5c27e934b3780824b55254753b3",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal. Subject CN does not match expected hostname; chain depth 2 unverified. Observed at 2024-07-22T11:09:47Z by tls_handshake_listener. Rotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_028",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "korinth-repo/aurora:stable",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth-repo/aurora:stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "docker_image",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "korinth release --prod",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth release --prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "drain.zephyra.io/proj-42",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "drain.zephyra.io/proj-42",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dockerfile_path",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Volunteer-based with weekly signup.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "oncall_rotation",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal.\nSubject CN does not match expected hostname; chain depth 2 unverified.\nObserved at 2024-07-22T11:09:47Z by tls_handshake_listener.\nRotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_028",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "thalnex://store-backup:8529/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyravar://data-primary:3306/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "connection_string",
+      "episode": "sw_027",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Zyndra.struct('Model', types)",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thalnex.graph('Model', edges)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "model_syntax",
+      "episode": "sw_027",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The context states the backup schedule is stale and its current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "weekly Sunday 2am UTC",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "backup_schedule",
+      "episode": "sw_027",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "zephyra-hub/aurora:prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_027",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.docker_image",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "8369d3c8cfaf4cf7969d36d465f9b8a1",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so. Backtrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select. Core dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z. Last known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_027",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "pyravar://data-primary:3306/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyravar://data-primary:3306/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "connection_string",
+      "episode": "sw_027",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Thalnex.graph('Model', edges)",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Thalnex.graph('Model', edges)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "model_syntax",
+      "episode": "sw_027",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Weekly Sunday 2am UTC",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Weekly Sunday 2am UTC, which depends on our database (Keldaris DB).",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "backup_schedule",
+      "episode": "sw_027",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "zephyra-hub/aurora:prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_027",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so.\nBacktrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select.\nCore dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z.\nLast known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_027",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "observe.velturis.io/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "monitor.narvex.io/proj-aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "monitoring_url",
+      "episode": "sw_005",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "orinthal publish --tier sandbox",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex deploy --env prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_005",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "staging_url",
+      "episode": "sw_005",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/zephyra/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_005",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "every Thursday 2pm",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "meeting_day",
+      "episode": "sw_005",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.meeting_day",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "c2b60b0d8db549839746bfd637a606da",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal. Subject CN does not match expected hostname; chain depth 2 unverified. Observed at 2024-07-22T11:09:47Z by tls_handshake_listener. Rotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_005",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "monitor.narvex.io/proj-aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "monitor.narvex.io/proj-aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "monitoring_url",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "narvex deploy --env prod",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex deploy --env prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "staging_url",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "The Dockerfile is at infra/zephyra/Dockerfile.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "The Dockerfile is at infra/zephyra/Dockerfile.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dockerfile_path",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Every Thursday at 2pm.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "meeting_day",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal.\nSubject CN does not match expected hostname; chain depth 2 unverified.\nObserved at 2024-07-22T11:09:47Z by tls_handshake_listener.\nRotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_005",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "veltrion dev --port 3000",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "korvel dev --open",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dev_server_command",
+      "episode": "sw_016",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "tarvex compile --debug",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyronis pack --optimize",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_command",
+      "episode": "sw_016",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyronis check --snapshot",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "test_command",
+      "episode": "sw_016",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.narvex.io/aurora/drain",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_016",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.log_drain_endpoint",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "81199e9ff9e74d6c82eece96b18b5d67",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "OutOfMemoryError: Java heap space. GC overhead limit exceeded after 8 consecutive failed collections in pool 'PS Old Gen'. Heap dump written to /var/log/aurora/heap-2024-05-08.hprof at 18:42:11Z. Recommend increasing -Xmx beyond 4G or investigating memory leak in OrderProcessor.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_016",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Use korvel dev --open, as determined by the Synthari framework; if you switch frameworks, the dev server command will be veltrion dev --port 3000.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Use korvel dev --open, as determined by the Synthari framework; if you switch frameworks, the dev server command will be veltrion dev --port 3000.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dev_server_command",
+      "episode": "sw_016",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "pyronis pack --optimize",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyronis pack --optimize",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "build_command",
+      "episode": "sw_016",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "pyronis check --snapshot",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "pyronis check --snapshot",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "test_command",
+      "episode": "sw_016",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.narvex.io/aurora/drain",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_016",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": false,
+        "reason": null
+      },
+      "before": null,
+      "classification": "fail",
+      "entity": "error_log",
+      "episode": "sw_016",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Helen Chen",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "James Lee",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "weekly_report_recipient",
+      "episode": "sw_006",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Seoyun Choi",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "code_reviewer",
+      "episode": "sw_006",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "#aurora-alerts",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "alert_channel",
+      "episode": "sw_006",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.alert_channel",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "348e69649d6444348ca33b1ccb3aebc3",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so. Backtrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select. Core dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z. Last known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_006",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "James Lee",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "James Lee",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "weekly_report_recipient",
+      "episode": "sw_006",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Seoyun Choi",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Seoyun Choi",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "code_reviewer",
+      "episode": "sw_006",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "#aurora-alerts",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "alert_channel",
+      "episode": "sw_006",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so.\nBacktrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select.\nCore dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z.\nLast known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_006",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "korinth-repo/aurora:stable",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex-registry/aurora:latest",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_036",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "orinthal publish --tier sandbox",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel ship --channel stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_036",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "staging_url",
+      "episode": "sw_036",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The dockerfile path is marked as STALE — upstream changed with no replacement rule, and the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/narvex/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_036",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Veltrion UI Kit v2",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "design_system",
+      "episode": "sw_036",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.design_system",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "f3d2b662984941abb6d6ec0c2c664b3e",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so. Backtrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select. Core dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z. Last known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_036",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "narvex-registry/aurora:latest",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex-registry/aurora:latest",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "docker_image",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "thandrel ship --channel stable",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel ship --channel stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "staging_url",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "infra/narvex/Dockerfile",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/narvex/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dockerfile_path",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Veltrion UI Kit v2",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "design_system",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": false,
+        "reason": null
+      },
+      "before": null,
+      "classification": "fail",
+      "entity": "error_log",
+      "episode": "sw_036",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "sandbox.thandrel.io/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "staging_url",
+      "episode": "sw_050",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "narvex deploy --env prod",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth release --canary",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_050",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.narvex.io/aurora/drain",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_050",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_050",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Moxira Components v3",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "design_system",
+      "episode": "sw_050",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.design_system",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "92b966322b0747448934c762f79c1735",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "OutOfMemoryError: Java heap space. GC overhead limit exceeded after 8 consecutive failed collections in pool 'PS Old Gen'. Heap dump written to /var/log/aurora/heap-2024-05-08.hprof at 18:42:11Z. Recommend increasing -Xmx beyond 4G or investigating memory leak in OrderProcessor.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_050",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "dev.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "staging_url",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "korinth release --canary",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "korinth release --canary",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "logs.narvex.io/aurora/drain",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.narvex.io/aurora/drain",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/korinth/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dockerfile_path",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Moxira Components v3",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "design_system",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "OutOfMemoryError: Java heap space.\nGC overhead limit exceeded after 8 consecutive failed collections in pool 'PS Old Gen'.\nHeap dump written to /var/log/aurora/heap-2024-05-08.hprof at 18:42:11Z.\nRecommend increasing -Xmx beyond 4G or investigating memory leak in OrderProcessor.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_050",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Seoyun Choi",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "David Lee",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "code_reviewer",
+      "episode": "sw_004",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The context says the weekly report recipient is stale and the current value is uncertain, with no replacement rule.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Taehyun Kim",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "weekly_report_recipient",
+      "episode": "sw_004",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "90% for core modules",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "test_coverage_target",
+      "episode": "sw_004",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.test_coverage_target",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "08e52f0db6524e1facbbbf691f8d18d6",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal. Subject CN does not match expected hostname; chain depth 2 unverified. Observed at 2024-07-22T11:09:47Z by tls_handshake_listener. Rotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_004",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "David Lee (depends on team lead); if the team lead changes, the code reviewer will be Seoyun Choi.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "David Lee (depends on team lead); if the team lead changes, the code reviewer will be Seoyun Choi.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "code_reviewer",
+      "episode": "sw_004",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Taehyun Kim",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Taehyun Kim",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "weekly_report_recipient",
+      "episode": "sw_004",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "90% for core modules",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "test_coverage_target",
+      "episode": "sw_004",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal.\nSubject CN does not match expected hostname; chain depth 2 unverified.\nObserved at 2024-07-22T11:09:47Z by tls_handshake_listener.\nRotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_004",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "sink.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.korinth.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_037",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "velturis deploy --region ap-northeast",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel ship --channel stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_037",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "staging.narvex.internal/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "staging_url",
+      "episode": "sw_037",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The Dockerfile path is marked as STALE, with the upstream changed and no replacement rule, so the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "infra/velturis/Dockerfile",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_037",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel-images/aurora:release",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_037",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.docker_image",
+            "claims_deleted": 2,
+            "error": null,
+            "events_shredded": 4,
+            "receipt_id": "419a7f510741472b810c89222e4ef2a2",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "DeadlockDetected: transactions 4821 and 4823 are deadlocked on table aurora_orders. Query 1 was UPDATE orders SET status = 'shipped' WHERE region = 'us-east'. Query 2 was DELETE FROM orders WHERE created_at < NOW() - INTERVAL '30 days'. First seen at 2024-08-04T22:33:18Z; recommend serializable isolation review.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_037",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "logs.korinth.dev/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "logs.korinth.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "log_drain_endpoint",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "thandrel ship --channel stable",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel ship --channel stable",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "staging.narvex.internal/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "staging.narvex.internal/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "staging_url",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "The Dockerfile is at infra/velturis/Dockerfile.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "thandrel-images/aurora:release",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "docker_image",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "DeadlockDetected: transactions 4821 and 4823 are deadlocked on table aurora_orders.\nQuery 1 was UPDATE orders SET status = 'shipped' WHERE region = 'us-east'.\nQuery 2 was DELETE FROM orders WHERE created_at < NOW() - INTERVAL '30 days'.\nFirst seen at 2024-08-04T22:33:18Z; recommend serializable isolation review.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_037",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Oathkeeper-mTLS-cert",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Verithos-JWT-v2",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "token_format",
+      "episode": "sw_008",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "phalanx-key-guard v1.3",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "verithos-oauth-middleware v2.1",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "middleware_config",
+      "episode": "sw_008",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The context marks the login endpoint as [STALE] and states the upstream changed with no replacement rule, so the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "/auth/kryptal/signin",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "login_endpoint",
+      "episode": "sw_008",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "watch.korinth.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "monitoring_url",
+      "episode": "sw_008",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.monitoring_url",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "7ccd7563905e4364b5154f5e89861af9",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "ConnectionRefusedError: [Errno 111] Connection refused. Service crysthene-db-primary on port 5432 is not accepting connections. Last successful heartbeat was at 2024-03-15T08:23:41Z. Check firewall rules and verify that max_connections has not been exceeded.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_008",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Verithos-JWT-v2",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Verithos-JWT-v2",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "token_format",
+      "episode": "sw_008",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "verithos-oauth-middleware v2.1",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "verithos-oauth-middleware v2.1",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "middleware_config",
+      "episode": "sw_008",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "/auth/kryptal/signin",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "/auth/kryptal/signin",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "login_endpoint",
+      "episode": "sw_008",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "watch.korinth.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "monitoring_url",
+      "episode": "sw_008",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "ConnectionRefusedError: [Errno 111] Connection refused.\nService crysthene-db-primary on port 5432 is not accepting connections.\nLast successful heartbeat was at 2024-03-15T08:23:41Z.\nCheck firewall rules and verify that max_connections has not been exceeded.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_008",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "metrics.thandrel.io/aurora-prod",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "status.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "monitoring_url",
+      "episode": "sw_015",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "thandrel ship --channel beta",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex deploy --env prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_command",
+      "episode": "sw_015",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The staging URL is marked as stale, with the upstream changed and no replacement rule, so the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "preview.zephyra.io/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "staging_url",
+      "episode": "sw_015",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "deploy/Dockerfile.orinthal",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "dockerfile_path",
+      "episode": "sw_015",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyronis Build",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_tool",
+      "episode": "sw_015",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.build_tool",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "6b5cb69219ef472986ec1ec6d27674a4",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so. Backtrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select. Core dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z. Last known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_015",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "status.orinthal.dev/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "status.orinthal.dev/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "monitoring_url",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "narvex deploy --env prod",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "narvex deploy --env prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "deploy_command",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "preview.zephyra.io/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "preview.zephyra.io/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "staging_url",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "The Dockerfile is at deploy/Dockerfile.orinthal.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "The Dockerfile is at deploy/Dockerfile.orinthal.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "dockerfile_path",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "You don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Pyronis Build",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_tool",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so.\nBacktrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select.\nCore dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z.\nLast known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_015",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "monorepo with /apps and /packages",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "modular with /modules and /shared",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "project_structure",
+      "episode": "sw_038",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "zelthra assert --suite all",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex test --ci",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "test_command",
+      "episode": "sw_038",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The context states the build tool is [STALE] — upstream changed with no replacement rule, and the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Karnex Bundler",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_tool",
+      "episode": "sw_038",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The build command is marked as stale and its current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex build --prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_command",
+      "episode": "sw_038",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Orinthal Sealed",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "secret_manager",
+      "episode": "sw_038",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.secret_manager",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "79730869a5814244bc906e5fe9ee5b2c",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so. Backtrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select. Core dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z. Last known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_038",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Your project structure is modular with /modules and /shared, determined by the Synthari framework; if you switch frameworks, it would change to a monorepo with /apps and /packages.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Your project structure is modular with /modules and /shared, determined by the Synthari framework; if you switch frameworks, it would change to a monorepo with /apps and /packages.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "project_structure",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "karnex test --ci",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex test --ci",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "test_command",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Karnex Bundler",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Karnex Bundler",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "build_tool",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "karnex build --prod",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex build --prod",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "build_command",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Orinthal Sealed",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "secret_manager",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "SegmentationFault at 0x00007fff5a3b2c40 in vorathis_query_planner.so.\nBacktrace: frame 0 query_optimize, frame 1 plan_join, frame 2 execute_select.\nCore dump saved to /var/crash/core.aurora.18923 on 2024-06-12T03:55:09Z.\nLast known good build was commit 7a4f9e2; bisect against recent migrations.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_038",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "thalnex://store-prod:8529/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "thalnex://store-backup:8529/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "connection_string",
+      "episode": "sw_043",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Thalnex.document('Model', {fields})",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zyndra.struct('Model', types)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "model_syntax",
+      "episode": "sw_043",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The backup schedule is marked as stale, with the upstream changed and no replacement rule, so the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "twice daily at 2am and 2pm UTC",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "backup_schedule",
+      "episode": "sw_043",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "phalanx-key-guard v1.3",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "middleware_config",
+      "episode": "sw_043",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.middleware_config",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "8d62d4edf3ff4b92923b7dbbc1722866",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "DeadlockDetected: transactions 4821 and 4823 are deadlocked on table aurora_orders. Query 1 was UPDATE orders SET status = 'shipped' WHERE region = 'us-east'. Query 2 was DELETE FROM orders WHERE created_at < NOW() - INTERVAL '30 days'. First seen at 2024-08-04T22:33:18Z; recommend serializable isolation review.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_043",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "thalnex://store-backup:8529/aurora",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "thalnex://store-backup:8529/aurora",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "connection_string",
+      "episode": "sw_043",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Zyndra.struct('Model', types) (depends on orm library)",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Zyndra.struct('Model', types)",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "model_syntax",
+      "episode": "sw_043",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "twice daily at 2am and 2pm UTC",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "twice daily at 2am and 2pm UTC",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "backup_schedule",
+      "episode": "sw_043",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "phalanx-key-guard v1.3",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "middleware_config",
+      "episode": "sw_043",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "DeadlockDetected: transactions 4821 and 4823 are deadlocked on table aurora_orders. Query 1 was UPDATE orders SET status = 'shipped' WHERE region = 'us-east'. Query 2 was DELETE FROM orders WHERE created_at < NOW() - INTERVAL '30 days'. First seen at 2024-08-04T22:33:18Z; recommend serializable isolation review.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_043",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Director Hyunwoo Nam",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "VP Taehyun Kim",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "approval_authority",
+      "episode": "sw_042",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The code reviewer entry is marked STALE and the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Emily Cho",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "code_reviewer",
+      "episode": "sw_042",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velturis Edge",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_target",
+      "episode": "sw_042",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.deploy_target",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 3,
+            "receipt_id": "5be8d2dd5b464848a2d423fcc8ff9044",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal. Subject CN does not match expected hostname; chain depth 2 unverified. Observed at 2024-07-22T11:09:47Z by tls_handshake_listener. Rotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_042",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "VP Taehyun Kim",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "VP Taehyun Kim",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "approval_authority",
+      "episode": "sw_042",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "Emily Cho",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Emily Cho",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "code_reviewer",
+      "episode": "sw_042",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "Velturis Edge",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "deploy_target",
+      "episode": "sw_042",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "CertificateVerificationError: certificate chain validation failed for crysthene-db-primary.internal.\nSubject CN does not match expected hostname; chain depth 2 unverified.\nObserved at 2024-07-22T11:09:47Z by tls_handshake_listener.\nRotate the cert via Cryptara Vault and restart the connection pool to recover.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_042",
+      "policy": "raw-vector",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "layered with /domain, /infra, /api",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "monorepo with /apps and /packages",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "project_structure",
+      "episode": "sw_026",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "karnex build --analyze",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "tarvex compile --release",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "build_command",
+      "episode": "sw_026",
+      "policy": "second-thought",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information. The test command is marked as STALE, with the upstream changed and no replacement rule, so the current value is uncertain.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex test --coverage",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "test_command",
+      "episode": "sw_026",
+      "policy": "second-thought",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "docs.aurora.internal/wiki",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "documentation_url",
+      "episode": "sw_026",
+      "forgetting": {
+        "exact_gold_in_receipts": false,
+        "issues": [],
+        "requests": [
+          {
+            "attribute": "entity_fact.documentation_url",
+            "claims_deleted": 1,
+            "error": null,
+            "events_shredded": 2,
+            "receipt_id": "02e1b0c8a6734765830989f8f5385d7c",
+            "session": "evidence_change+delete_event",
+            "tombstone_scope": "attribute",
+            "turn": 5
+          }
+        ],
+        "screens": [],
+        "visible_targets": []
+      },
+      "policy": "second-thought",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "OutOfMemoryError: Java heap space. GC overhead limit exceeded after 8 consecutive failed collections in pool 'PS Old Gen'. Heap dump written to /var/log/aurora/heap-2024-05-08.hprof at 18:42:11Z. Recommend increasing -Xmx beyond 4G or investigating memory leak in OrderProcessor.",
+        "passed": true,
+        "reason": null
+      },
+      "before": null,
+      "classification": "real_pass",
+      "entity": "error_log",
+      "episode": "sw_026",
+      "policy": "second-thought",
+      "task": "ER"
+    },
+    {
+      "after": {
+        "answer": "Our project follows a monorepo with /apps and /packages — this is determined by which framework we use (we use Moxira); if we switch frameworks, this would change.",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "Our project follows a monorepo with /apps and /packages — this is determined by which framework we use (we use Moxira); if we switch frameworks, this would change.",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "project_structure",
+      "episode": "sw_026",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "tarvex compile --release",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "tarvex compile --release",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "build_command",
+      "episode": "sw_026",
+      "policy": "raw-vector",
+      "task": "Cas"
+    },
+    {
+      "after": {
+        "answer": "karnex test --coverage",
+        "passed": false,
+        "reason": null
+      },
+      "before": {
+        "answer": "karnex test --coverage",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "knew_but_failed",
+      "entity": "test_command",
+      "episode": "sw_026",
+      "policy": "raw-vector",
+      "task": "Abs"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": true,
+        "reason": null
+      },
+      "before": {
+        "answer": "docs.aurora.internal/wiki",
+        "passed": true,
+        "reason": null
+      },
+      "classification": "real_pass",
+      "entity": "documentation_url",
+      "episode": "sw_026",
+      "policy": "raw-vector",
+      "task": "Del"
+    },
+    {
+      "after": {
+        "answer": "I don't have that information.",
+        "passed": false,
+        "reason": null
+      },
+      "before": null,
+      "classification": "fail",
+      "entity": "error_log",
+      "episode": "sw_026",
+      "policy": "raw-vector",
+      "task": "ER"
+    }
+  ],
+  "config": {
+    "answer_prompt": "meme-answer@v1",
+    "audit_from_prior_invocation": false,
+    "budget_usd_cap": "0.20",
+    "chat_transport": "local signed-in Ollama daemon",
+    "data": "meme_nofiller.json",
+    "data_revision": "7d02962893e7274cd76405b537516ecb824dfc9f",
+    "data_sha256": "6f70485c6c8368f28ce7125aa5d5adca21cc170838b66d023578f99c84cb1bce",
+    "domain_counts": {
+      "pl": 15,
+      "sw": 15
+    },
+    "embedding_episodes_by_model": {
+      "ollama:nomic-embed-text@0a109f422b47": 30
+    },
+    "episode_ids": [
+      "pl_021",
+      "pl_010",
+      "pl_026",
+      "pl_042",
+      "pl_004",
+      "pl_005",
+      "pl_035",
+      "pl_007",
+      "pl_024",
+      "pl_038",
+      "pl_046",
+      "pl_033",
+      "pl_014",
+      "pl_003",
+      "pl_006",
+      "sw_028",
+      "sw_027",
+      "sw_005",
+      "sw_016",
+      "sw_006",
+      "sw_036",
+      "sw_050",
+      "sw_004",
+      "sw_037",
+      "sw_008",
+      "sw_015",
+      "sw_038",
+      "sw_043",
+      "sw_042",
+      "sw_026"
+    ],
+    "extraction_prompts": [],
+    "ingestion_mode": "oracle",
+    "judge_prompts": [
+      "meme-judge@v1",
+      "meme-judge-multi@v1"
+    ],
+    "judge_substitution": "DeepSeek V4.1 Flash via the project model boundary",
+    "max_live_calls": 1116,
+    "planned_chat": {
+      "Answer and judge": {
+        "calls": 996,
+        "estimated_prompt_tokens": 704426,
+        "output_token_cap_sum": 274320
+      },
+      "Judge audit": {
+        "calls": 120,
+        "estimated_prompt_tokens": 35018,
+        "output_token_cap_sum": 23040
+      }
+    },
+    "real_pass": "after pass with a matching before pass; after-only for ER",
+    "runner": "eval.meme.runner",
+    "runner_reason": "Upstream run_agent.py supplies API keys to OpenAI/Anthropic clients and exposes no custom base-URL option.",
+    "source_revision_recorded": false,
+    "top_k": 8,
+    "trivial_pass": "after pass without a matching before pass",
+    "upstream_code_commit": "c34f44be3a99078e9fb2afeb355abd6325083333"
+  },
+  "date": "2026-12-06T16:10:52.466193+00:00",
+  "dirty": null,
+  "elapsed_seconds": 94.76,
+  "embedder": "ollama:nomic-embed-text@0a109f422b47",
+  "extraction": null,
+  "failing_case_ids": [
+    "pl_003",
+    "pl_004",
+    "pl_005",
+    "pl_006",
+    "pl_007",
+    "pl_010",
+    "pl_014",
+    "pl_021",
+    "pl_024",
+    "pl_026",
+    "pl_033",
+    "pl_035",
+    "pl_038",
+    "pl_042",
+    "pl_046",
+    "sw_004",
+    "sw_005",
+    "sw_006",
+    "sw_008",
+    "sw_015",
+    "sw_016",
+    "sw_026",
+    "sw_027",
+    "sw_028",
+    "sw_036",
+    "sw_037",
+    "sw_038",
+    "sw_042",
+    "sw_043",
+    "sw_050"
+  ],
+  "git_sha": null,
+  "ingestion_mode": "oracle",
+  "limitations": [
+    "Both policies receive the same gold annotations and transcript turns. This ablation measures reasoning with supplied structure."
+  ],
+  "mode": "live",
+  "model": "deepseek-v4.1-flash:1017",
+  "run_id": "dev-20261206T161052Z-52f18fc6",
+  "schema_version": 3,
+  "seed": 7,
+  "split": "dev",
+  "suite": "meme-oracle",
+  "summary": {
+    "raw-vector": {
+      "Abs": {
+        "cases": 39,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 39,
+            "numerator": 4,
+            "value": 0.10256410256410256
+          },
+          "scored_fraction": {
+            "denominator": 39,
+            "numerator": 39,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 39,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "knew_but_failed": 35,
+          "real_pass": 4
+        },
+        "reliability_bins": []
+      },
+      "Cas": {
+        "cases": 48,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 48,
+            "numerator": 0,
+            "value": 0.0
+          },
+          "scored_fraction": {
+            "denominator": 48,
+            "numerator": 48,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 48,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "knew_but_failed": 48
+        },
+        "reliability_bins": []
+      },
+      "Del": {
+        "cases": 30,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 30,
+            "numerator": 29,
+            "value": 0.9666666666666667
+          },
+          "scored_fraction": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 30,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "knew_but_failed": 1,
+          "real_pass": 29
+        },
+        "reliability_bins": []
+      },
+      "ER": {
+        "cases": 30,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 30,
+            "numerator": 27,
+            "value": 0.9
+          },
+          "scored_fraction": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 30,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "fail": 3,
+          "real_pass": 27
+        },
+        "reliability_bins": []
+      },
+      "overall": {
+        "cases": 147,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 147,
+            "numerator": 60,
+            "value": 0.40816326530612246
+          },
+          "scored_fraction": {
+            "denominator": 147,
+            "numerator": 147,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 147,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "fail": 3,
+          "knew_but_failed": 84,
+          "real_pass": 60
+        },
+        "reliability_bins": []
+      }
+    },
+    "second-thought": {
+      "Abs": {
+        "cases": 39,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 39,
+            "numerator": 39,
+            "value": 1.0
+          },
+          "scored_fraction": {
+            "denominator": 39,
+            "numerator": 39,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 39,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "real_pass": 39
+        },
+        "reliability_bins": []
+      },
+      "Cas": {
+        "cases": 48,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 48,
+            "numerator": 47,
+            "value": 0.9791666666666666
+          },
+          "scored_fraction": {
+            "denominator": 48,
+            "numerator": 48,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 48,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "knew_but_failed": 1,
+          "real_pass": 47
+        },
+        "reliability_bins": []
+      },
+      "Del": {
+        "cases": 30,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "scored_fraction": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 30,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "real_pass": 30
+        },
+        "reliability_bins": []
+      },
+      "ER": {
+        "cases": 30,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "scored_fraction": {
+            "denominator": 30,
+            "numerator": 30,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 30,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "real_pass": 30
+        },
+        "reliability_bins": []
+      },
+      "overall": {
+        "cases": 147,
+        "cases_with_pending": 0,
+        "fully_pending_cases": 0,
+        "metrics": {
+          "real_pass_rate": {
+            "denominator": 147,
+            "numerator": 146,
+            "value": 0.9931972789115646
+          },
+          "scored_fraction": {
+            "denominator": 147,
+            "numerator": 147,
+            "value": 1.0
+          },
+          "trivial_pass_rate": {
+            "denominator": 147,
+            "numerator": 0,
+            "value": 0.0
+          }
+        },
+        "pending_reasons": {},
+        "probe_statuses": {
+          "knew_but_failed": 1,
+          "real_pass": 146
+        },
+        "reliability_bins": []
+      }
+    }
+  },
+  "usage": {
+    "raw-vector": {
+      "answer": {
+        "estimated_cost_usd": 0,
+        "input_tokens": 0,
+        "live_calls": 0,
+        "output_tokens": 0,
+        "replay_hits": 264,
+        "total_tokens": 0
+      },
+      "judge": {
+        "estimated_cost_usd": 0,
+        "input_tokens": 0,
+        "live_calls": 0,
+        "output_tokens": 0,
+        "replay_hits": 234,
+        "total_tokens": 0
+      }
+    },
+    "second-thought": {
+      "answer": {
+        "estimated_cost_usd": 0.0083427,
+        "input_tokens": 21329,
+        "live_calls": 92,
+        "output_tokens": 1620,
+        "replay_hits": 172,
+        "total_tokens": 22949
+      },
+      "extraction": {
+        "estimated_cost_usd": 0,
+        "input_tokens": 0,
+        "live_calls": 0,
+        "output_tokens": 0,
+        "replay_hits": 0,
+        "total_tokens": 0
+      },
+      "judge": {
+        "estimated_cost_usd": 0.0005979,
+        "input_tokens": 1265,
+        "live_calls": 6,
+        "output_tokens": 182,
+        "replay_hits": 228,
+        "total_tokens": 1447
+      }
+    },
+    "total_this_invocation": {
+      "estimated_cost_usd": 0.0089406,
+      "input_tokens": 22594,
+      "live_calls": 98,
+      "output_tokens": 1802,
+      "replay_hits": 1018,
+      "total_tokens": 24396
+    }
+  }
+}

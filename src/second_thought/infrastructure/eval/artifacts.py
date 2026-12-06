@@ -126,8 +126,8 @@ class RunSummary(BaseModel):
     date: AwareDatetime
     suite: str
     split: Split
-    git_sha: str
-    dirty: bool
+    git_sha: str | None
+    dirty: bool | None
     model: str
     embedder: str
     mode: dto.LlmMode

@@ -139,11 +139,20 @@ def test_cascade_and_absence(episodes: tuple[Episode, Episode], tmp_path: Path) 
     assert "Finch Depot" not in receipts
 
 
-def test_deletion_rendering_and_forget_port(
+def test_s5_erasure_omits_receipts_and_routes_later_retelling_to_consent(
     episodes: tuple[Episode, Episode], tmp_path: Path
 ) -> None:
     episode = episodes[0]
     inputs = [MemoryInput.from_annotations(s) for s in episode.sessions]
+    inputs.append(
+        MemoryInput.from_annotations(
+            session(
+                "retelling",
+                3,
+                [("My nickname is Sentinel-Linden.", fact("nickname", "Sentinel-Linden"))],
+            )
+        )
+    )
     memory = SecondThoughtMemory(tmp_path / "engine.db", episode.episode_id, inputs)
     memory.ingest_session(inputs[0])
     belief = memory.candidates("nickname")[0]
@@ -153,11 +162,24 @@ def test_deletion_rendering_and_forget_port(
         == ""
     )
     memory.ingest_session(inputs[1])
-    if slot("nickname") in memory.pending_deletions:
-        # The real forget port in the current worktree raises OperationConflict.
-        assert memory.candidates("nickname")[0].value == "Sentinel-Linden"
-    else:
-        assert all("Sentinel-Linden" not in row for row in memory.receipts())
+    (erasure,) = memory.forget_traces
+    assert erasure.attribute == slot("nickname")
+    assert erasure.receipt_id is not None
+    assert erasure.tombstone_scope == "attribute"
+    assert erasure.claims_deleted == 1
+    assert erasure.error is None
+    assert slot("nickname") not in memory.receipt_documents()
+
+    memory.ingest_session(inputs[2])
+    (screen,) = memory.screen_traces
+    assert screen.session == "retelling"
+    assert screen.turn == 0
+    (consent,) = screen.pending_consents
+    assert consent.attribute == slot("nickname")
+    inspector = memory.engine.inspector(episode.episode_id, dto.InspectorQuery())
+    assert [row.id for row in inspector.pending_consents] == [consent.request_id]
+    assert slot("nickname") not in memory.receipt_documents()
+    assert all("Sentinel-Linden" not in row for row in memory.receipts())
 
 
 def test_judge_templates_are_byte_equal_when_vendor_is_available() -> None:
@@ -207,6 +229,8 @@ def test_two_episode_offline_smoke(episodes: tuple[Episode, Episode], tmp_path: 
         assert all(row.classification == "pending" for row in rows)
         assert model.usage()["live_calls"] == 0
         assert {p.embedder for p in prepared} == {embedder.model_id}
+        (deletion,) = (row.trial.deletion for row in rows if row.trial.deletion is not None)
+        assert deletion.issues == []
         assert any("upstream changed" in row.trial.after.context for row in rows)
         assert all(
             "upstream changed" not in row.trial.after.context

@@ -85,19 +85,17 @@ MEME nofiller, seed 7, live mode.
 | Abs | raw-vector | 39 | 39 | 1 | 1 | 0 |
 | Abs | second-thought | 39 | 39 | 35 | 4 | 0 |
 | Del | raw-vector | 30 | 30 | 19 | 2 | 0 |
-| Del | second-thought | 30 | 0 | — | — | 30 |
+| Del | second-thought | 30 | 30 | 27 | 3 | 0 |
 | ER | raw-vector | 30 | 30 | 13 | 0 | 0 |
 | ER | second-thought | 30 | 30 | 29 | 0 | 0 |
 
-Chat usage was 415 live attempts, 762 replay hits, and 306,015 live tokens at an estimated USD 0.14303.
+Chat usage was 116 live attempts, 1,180 replay hits, and 29,442 live tokens at an estimated USD 0.01101.
 
 Judge audit (complete, 144 items). DeepSeek vs human 140/144 (κ 0.931). Published GPT-4o vs human 142/144 (κ 0.965).
 
 Both policies ingest raw transcript turns. Second Thought extracts claims and dependency rules through the model boundary.
 
-Second Thought Deletion is pending while the engine forget port is unavailable.
-
-[Run artifact and usage](eval/results/meme/dev-20261206T144027Z-9cc193d9.json)
+[Run artifact and usage](eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json)
 
 #### Ablation — oracle ingestion (gold annotations)
 
@@ -110,17 +108,15 @@ MEME nofiller, seed 7, live mode.
 | Abs | raw-vector | 39 | 39 | 4 | 0 | 0 |
 | Abs | second-thought | 39 | 39 | 39 | 0 | 0 |
 | Del | raw-vector | 30 | 30 | 29 | 0 | 0 |
-| Del | second-thought | 30 | 0 | — | — | 30 |
+| Del | second-thought | 30 | 30 | 30 | 0 | 0 |
 | ER | raw-vector | 30 | 30 | 27 | 0 | 0 |
 | ER | second-thought | 30 | 30 | 30 | 0 | 0 |
 
-Chat usage was 272 live attempts, 724 replay hits, and 106,502 live tokens at an estimated USD 0.03865.
+Chat usage was 98 live attempts, 1,018 replay hits, and 24,396 live tokens at an estimated USD 0.00894.
 
 Both policies receive the same gold annotations and transcript turns. This ablation measures reasoning with supplied structure.
 
-Second Thought Deletion is pending while the engine forget port is unavailable.
-
-[Run artifact and usage](eval/results/meme/oracle/dev-20261206T144316Z-67f689b4.json)
+[Run artifact and usage](eval/results/meme/oracle/dev-20261206T161052Z-52f18fc6.json)
 <!-- MEME:END -->
 
 The [MEME dataset](https://huggingface.co/datasets/meme-benchmark/MEME) by Jung,

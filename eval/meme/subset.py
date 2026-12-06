@@ -7,11 +7,11 @@ from math import sumprod
 from pathlib import Path
 from typing import Literal
 
-from eval.meme.adapter import SecondThoughtMemory, slot
+from eval.meme.adapter import ForgetTrace, ScreenTrace, SecondThoughtMemory
 from eval.meme.audit import batches
 from eval.meme.extraction import Ingestion, MemoryInput
 from eval.meme.inputs import TASKS, Episode, Phase, Question
-from eval.meme.judge import judge, safeguard
+from eval.meme.judge import judge, normalized, safeguard
 from eval.meme.model import ModelSession
 from second_thought.application.ports.models import Embedder
 from second_thought.infrastructure.embeddings.embedder import HashingEmbedder
@@ -22,7 +22,6 @@ from second_thought.infrastructure.llm.prompts.models import Output
 type Policy = Literal["second-thought", "raw-vector"]
 POLICIES: tuple[Policy, ...] = ("second-thought", "raw-vector")
 TOP_K = 8
-DELETE_PENDING = "S5 engine forget is unavailable"
 EXTRACTION_PENDING = "A transcript extraction or rule proposal was unavailable"
 
 # Adapted from MEME's UNIFIED_ANSWER_PROMPT (commit and MIT notice in judge.py and LICENSE).
@@ -59,6 +58,28 @@ class Trial:
     after: Evidence
     before: Evidence | None
     pending: str | None = None
+    deletion: DeletionTrace | None = None
+
+
+@dataclass(frozen=True)
+class DeletionTrace:
+    requests: tuple[ForgetTrace, ...]
+    screens: tuple[ScreenTrace, ...]
+    visible_targets: tuple[str, ...]
+    exact_gold_in_receipts: bool
+
+    @property
+    def issues(self) -> list[str]:
+        issues = [request.error for request in self.requests if request.error is not None]
+        if not self.requests:
+            issues.append("No forget request reached the ledger")
+        if self.requests and not any(request.claims_deleted for request in self.requests):
+            issues.append("No stored claims were erased")
+        if self.visible_targets:
+            issues.append("A requested forget target was still visible in receipts")
+        if self.exact_gold_in_receipts:
+            issues.append("The retired gold value was still visible in receipts")
+        return issues
 
 
 @dataclass(frozen=True)
@@ -72,8 +93,9 @@ class Snapshot:
     phase: Phase
     receipts: tuple[str, ...]
     turns: tuple[str, ...]
-    pending: frozenset[str]
-    forget_available: bool
+    receipt_slots: frozenset[str]
+    forget_traces: tuple[ForgetTrace, ...]
+    screen_traces: tuple[ScreenTrace, ...]
 
     @property
     def questions(self) -> list[Question]:
@@ -109,13 +131,15 @@ def snapshots(
         for session in prefix:
             memory.ingest_session(session)
             turns.extend(baseline_documents(session, ingestion))
+        receipts = memory.receipt_documents()
         output.append(
             Snapshot(
                 phase,
-                memory.receipts(),
+                tuple(receipts.values()),
                 tuple(turns),
-                frozenset(memory.pending_deletions),
-                memory.forget_available,
+                frozenset(receipts),
+                tuple(memory.forget_traces),
+                tuple(memory.screen_traces),
             )
         )
     return output[0], output[1]
@@ -163,13 +187,17 @@ async def prepare(  # noqa: PLR0913
     for policy in POLICIES:
         for q in after.questions:
             pending = None
-            if policy == "second-thought":
-                if q.task_type == "Del" and (
-                    not after.forget_available or slot(q.entity) in after.pending
-                ):
-                    pending = DELETE_PENDING
-                elif not extraction_complete:
-                    pending = EXTRACTION_PENDING
+            deletion = None
+            if policy == "second-thought" and not extraction_complete:
+                pending = EXTRACTION_PENDING
+            if policy == "second-thought" and q.task_type == "Del":
+                targets = {entry.attribute for entry in after.forget_traces}
+                deletion = DeletionTrace(
+                    after.forget_traces,
+                    after.screen_traces,
+                    tuple(sorted(after.receipt_slots & targets)),
+                    any(normalized(q.value) in normalized(doc) for doc in after.receipts),
+                )
             previous = earlier.get((q.task_type, q.entity)) if q.task_type != "ER" else None
             trials.append(
                 Trial(
@@ -178,6 +206,7 @@ async def prepare(  # noqa: PLR0913
                     evidence(after, policy, q),
                     evidence(before, policy, previous) if previous is not None else None,
                     pending,
+                    deletion,
                 )
             )
     return Prepared(trials, document_batch.model_id)

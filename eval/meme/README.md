@@ -30,8 +30,11 @@ schema inferred from that checkpoint's session prefix. It replays every turn
 and attaches only the facts available when their source turn arrives. Edges
 are installed for the checkpoint replay, so the topology is scoped to the
 prefix rather than versioned turn by turn. Stale receipts omit the old value.
-An explicit deletion request calls the engine's fact-forget method. Second
-Thought's Deletion scores are pending while the engine forget port is a stub.
+An explicit deletion request calls the engine's fact-forget method. The
+receipt renderer omits erased slots. Later explicit retellings of a
+tombstoned slot go to the engine's consent queue. Deletion traces record the
+receipt and erasure counts, screened retellings, and any visibility issues.
+The raw-vector policy keeps its original retrieval and scoring behavior.
 
 The oracle-ingestion ablation gives both policies the same raw turns and
 MEME's conveyed per-session gold annotations. Second Thought consumes them as
@@ -73,21 +76,23 @@ and treats every pass as real.
 ```sh
 make fetch-bench
 make eval-meme MEME_ARGS='--mode live --ingestion transcript --dry-run'
-make eval-meme MEME_ARGS='--mode live --ingestion transcript --budget-usd 0.45'
+make eval-meme MEME_ARGS='--mode live --ingestion transcript --budget-usd 0.20'
 make eval-meme MEME_ARGS='--mode live --ingestion oracle --dry-run'
-make eval-meme MEME_ARGS='--mode live --ingestion oracle --budget-usd 0.30'
+make eval-meme MEME_ARGS='--mode live --ingestion oracle --budget-usd 0.20'
 make eval-report
 ```
 
 The dry run prints an upper bound on logical calls, approximate input tokens,
-and the sum of output caps before retries. It accounts for every possible
-rule-proposal call and includes headroom for Second Thought Deletion after S5.
+and the sum of output caps before retries. In live mode the dry run inspects
+replay coverage, then reports known fixture misses and checks that may need the
+new answers before their replay keys can be computed.
 Live runs require an explicit USD cap, with retries counted against the
 outbound attempt cap. Valid responses are saved under
 `eval/_vendor/meme-replay/`. `--mode replay` consumes those fixtures, with
 missing items reported as pending. Replay may recompute embeddings locally.
 `--audit-only` records the judge audit separately, and `--subset-only` uses that
 record.
+Use `--no-vcs` to leave source revision and worktree status unrecorded.
 
 The headline writes to `eval/results/meme/` and the ablation writes to
 `eval/results/meme/oracle/`. Each has its own `latest.json`. Artifacts include

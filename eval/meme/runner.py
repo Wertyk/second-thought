@@ -37,7 +37,6 @@ from eval.meme.judge import MULTI, VERDICT
 from eval.meme.model import HOST, MODEL, Mode, ModelSession
 from eval.meme.subset import (
     ANSWER,
-    DELETE_PENDING,
     TOP_K,
     TrialResult,
     baseline_documents,
@@ -65,7 +64,7 @@ def print_plan(name: str, calls: int, inputs: int, outputs: int) -> None:
 def trace(row: TrialResult) -> dict[str, object]:
     trial = row.trial
     question = trial.after.question
-    return {
+    item = {
         "episode": trial.episode,
         "policy": trial.policy,
         "task": question.task_type,
@@ -74,6 +73,9 @@ def trace(row: TrialResult) -> dict[str, object]:
         "before": asdict(row.before) if row.before else None,
         "after": asdict(row.after),
     }
+    if trial.deletion is not None:
+        item["forgetting"] = {**asdict(trial.deletion), "issues": trial.deletion.issues}
+    return item
 
 
 def score_plan(episodes: Sequence[Episode], ingestion: Ingestion) -> tuple[int, int, int]:
@@ -94,8 +96,6 @@ def score_plan(episodes: Sequence[Episode], ingestion: Ingestion) -> tuple[int, 
             for question in phase.questions:
                 if question.task_type not in TASKS or (before and question.task_type == "ER"):
                     continue
-                # ST Deletion on the pre-S5 ledger stays pending. The nominal plan includes
-                # these trials as headroom in worktrees with S5.
                 for context_tokens in (raw_tokens, TOP_K * 36):
                     calls += 1
                     inputs += context_tokens + token_estimate(question.question) + 60
@@ -140,6 +140,39 @@ async def prepare_inputs(
     return await batches(episodes, invoke)
 
 
+def print_replay_plan(model: ModelSession, rows: Sequence[TrialResult]) -> None:
+    # A missing answer can hide a second miss. Once the live answer arrives the judge may replay.
+    deferred = sum(
+        result is not None
+        and result.answer is None
+        and result.reason == "replay fixture unavailable"
+        for row in rows
+        if row.trial.after.question.task_type != "ER"
+        for result in (row.before, row.after)
+    )
+    misses = model.replay_misses.total()
+    inputs = (model.missing_input_bytes + 3) // 4 + 20 * misses + 420 * deferred
+    outputs = model.missing_output_token_caps + VERDICT.max_tokens * deferred
+    print(
+        f"Replay dry run found {misses} known fixture misses and up to {deferred} "
+        f"judge calls whose answers are not cached. Up to {misses + deferred} new logical "
+        f"calls, about {inputs:,} input tokens and up to {outputs:,} output tokens before repairs.",
+        flush=True,
+    )
+    print(
+        f"Replay fixture misses by prompt: {dict(sorted(model.replay_misses.items()))}", flush=True
+    )
+
+
+def source_revision(*, no_vcs: bool) -> dict[str, object]:
+    if no_vcs:
+        return {"git_sha": None, "dirty": None}
+    return {
+        "git_sha": _git("rev-parse", "HEAD"),
+        "dirty": bool(_git("status", "--porcelain", "--", ".", ":(exclude)eval/results")),
+    }
+
+
 async def run(args: argparse.Namespace, scratch: Path) -> None:
     started = perf_counter()
     episodes = load_episodes()
@@ -159,12 +192,13 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
         print_plan(name, *estimate)
     call_cap = sum(calls for calls, _, _ in plan.values())
     print(f"Outbound attempt cap for this invocation {call_cap}.", flush=True)
-    if args.dry_run:
+    if args.dry_run and args.mode == "offline":
         return
 
-    if args.mode == "live":
+    if args.mode == "live" and not args.dry_run:
         print(f"Estimated spend cap USD {args.budget_usd}.", flush=True)
-    model = ModelSession(scratch / "model.db", args.mode, args.budget_usd, call_cap)
+    mode = "replay" if args.dry_run else cast("Mode", args.mode)
+    model = ModelSession(scratch / "model.db", mode, args.budget_usd, call_cap)
     if args.subset_only:
         audit = json.loads(AUDIT_RECORD.read_text(encoding="utf-8"))
     else:
@@ -172,7 +206,10 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
         audit_summary = {key: value for key, value in audit.items() if key != "verdicts"}
         print(json.dumps(audit_summary), flush=True)
         if args.audit_only:
-            AUDIT_RECORD.write_text(json.dumps(audit) + "\n", encoding="utf-8")
+            if args.dry_run:
+                print_replay_plan(model, [])
+            else:
+                AUDIT_RECORD.write_text(json.dumps(audit) + "\n", encoding="utf-8")
             return
 
     extractions = await prepare_inputs(model, selected, ingestion)
@@ -195,6 +232,9 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
     ]
     trials = [trial for episode in prepared for trial in episode.trials]
     rows = await run_subset(model, trials, use_safeguard=audit["safeguard_used"] is True)
+    if args.dry_run:
+        print_replay_plan(model, rows)
+        return
     embeds = Counter(item.embedder for item in prepared)
     limitations = [
         "Both policies ingest raw transcript turns. Second Thought extracts claims and "
@@ -203,26 +243,22 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
         else "Both policies receive the same gold annotations and transcript turns. "
         "This ablation measures reasoning with supplied structure."
     ]
-    if any(trial.pending == DELETE_PENDING for trial in trials):
-        limitations.append(
-            "Second Thought Deletion is pending while the engine forget port is unavailable."
-        )
     directory = RESULTS if ingestion == "transcript" else RESULTS / "oracle"
     path = save_run(
         {
-            "schema_version": 2,
+            "schema_version": 3,
             "ingestion_mode": ingestion,
             "suite": "meme" if ingestion == "transcript" else "meme-oracle",
             "split": "dev",
             "mode": args.mode,
             "seed": SEED,
-            "git_sha": _git("rev-parse", "HEAD"),
-            "dirty": bool(_git("status", "--porcelain", "--", ".", ":(exclude)eval/results")),
+            **source_revision(no_vcs=args.no_vcs),
             "model": MODEL,
             "embedder": ", ".join(sorted(embeds)),
             "limitations": limitations,
             "config": {
                 "ingestion_mode": ingestion,
+                "source_revision_recorded": not args.no_vcs,
                 "extraction_prompts": [EXTRACT.id, EDGES.id] if ingestion == "transcript" else [],
                 "planned_chat": {
                     name: {"calls": n, "estimated_prompt_tokens": i, "output_token_cap_sum": o}
@@ -289,6 +325,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=get_args(Mode.__value__), default="replay")
     parser.add_argument("--budget-usd", type=Decimal, default=Decimal(0))
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--no-vcs", action="store_true", help="Leave source revision unrecorded")
     parser.add_argument("--ingestion", choices=get_args(Ingestion.__value__), default="transcript")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--audit-only", action="store_true")
@@ -302,7 +339,7 @@ def main() -> None:
         parser.error("Live runs require an explicit positive --budget-usd")
     if not VENDOR.is_dir():
         parser.error("The benchmark inputs are missing. Run make fetch-bench.")
-    if args.subset_only and not args.dry_run and not AUDIT_RECORD.is_file():
+    if args.subset_only and not AUDIT_RECORD.is_file():
         parser.error("--subset-only needs a prior --audit-only run")
     with TemporaryDirectory(prefix="meme-run-", dir=VENDOR) as scratch:
         asyncio.run(run(args, Path(scratch)))

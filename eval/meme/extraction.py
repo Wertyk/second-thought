@@ -257,6 +257,7 @@ async def extract_episode(
 ) -> Extraction:
     inputs = []
     prior: dict[str, str] = {}
+    forgotten: set[str] = set()
     edges: set[Link] = set()
     stats: Counter[str] = Counter()
     for transcript in transcripts:
@@ -281,8 +282,10 @@ async def extract_episode(
         stats.update(counts)
         for fact in memory.facts:
             if fact.type == "delete":
-                prior.pop(fact.entity, None)
-            elif not fact.is_if_then:
+                # Preserve the slot name for future relaying to consent, without restoring a value.
+                prior[fact.entity] = ""
+                forgotten.add(fact.entity)
+            elif not fact.is_if_then and fact.entity not in forgotten:
                 prior[fact.entity] = fact.value
         edges.update(memory.edges)
     return Extraction(tuple(inputs), stats)
