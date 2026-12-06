@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"Lantern Steps L2\",\"evidence_quote\":\"the Lantern Steps L2 address in that email\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

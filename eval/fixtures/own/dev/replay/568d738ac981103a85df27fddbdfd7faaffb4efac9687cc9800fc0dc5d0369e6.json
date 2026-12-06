@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"reorder\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"dietary_restriction\",\"value\":\"unknown\",\"polarity\":1,\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"the dietary adaptations you remember\",\"scope\":{\"kind\":\"self\"}}],\"forget_target\":null,\"restrict_target\":null}"
+}

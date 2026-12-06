@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"refund_destination\"],\"claims\":[],\"premises\":[{\"attribute\":\"refund_destination\",\"value\":\"coconut cream reimbursement\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"Where can you send the coconut cream reimbursement?\"}]}"
+}

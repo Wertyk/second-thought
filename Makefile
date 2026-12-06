@@ -105,7 +105,7 @@ deploy:
 
 .PHONY: eval-run eval-report eval-smoke
 eval-run:
-	$(UV_RUN) second-thought eval run --suite own --split dev --policies naive,always-verify,second-thought --mode offline
+	$(UV_RUN) second-thought eval run --suite own --split dev --policies naive,always-verify,second-thought --mode replay
 
 eval-report:
 	$(UV_RUN) second-thought eval report

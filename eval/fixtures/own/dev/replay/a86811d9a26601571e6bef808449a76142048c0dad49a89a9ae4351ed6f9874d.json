@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"approve_return\",\"question_attributes\":[\"return_window_days\"],\"claims\":[],\"premises\":[{\"attribute\":\"return_window_days\",\"value\":24,\"basis\":\"question_premise\",\"hedge\":\"certain\",\"evidence_quote\":\"bought 24 days ago\",\"valid_time\":{\"kind\":\"past\",\"expression\":\"24 days ago\"},\"scope\":{\"kind\":\"order\"}}]}"
+}

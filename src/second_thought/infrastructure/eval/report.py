@@ -261,7 +261,7 @@ def write_report(root: Path = Path()) -> int:
     overall = {name: summary[name]["overall"] for name in policies}
     count = max(group.cases for group in overall.values())
     headline = [
-        f"Offline results from {count} synthetic development cases per policy.",
+        f"Results from {count} synthetic development cases per policy in {run.mode} mode.",
         "",
         "| Metric | " + " | ".join(policies) + " |",
         "| --- | " + " | ".join("---:" for _ in policies) + " |",
@@ -288,13 +288,25 @@ def write_report(root: Path = Path()) -> int:
         "# Evaluation results",
         "",
         f"Run `{run.run_id}` · Git `{run.git_sha}` · "
-        f"dirty `{str(run.dirty).lower()}` · model `{run.model}` · embedder `{run.embedder}`.",
+        f"dirty `{str(run.dirty).lower()}` · mode `{run.mode}` · "
+        f"model `{run.model}` · embedder `{run.embedder}`.",
         "",
         "Metrics show the value followed by numerator/denominator. A dash marks missing coverage.",
         "",
         f"[Result artifact](../{RESULTS.as_posix()}/{run.run_id}.json) · "
         "[Metric definitions](../eval/METRICS.md)",
     ]
+    if (usage := run.model_usage) is not None:
+        detail.extend(
+            [
+                "",
+                f"{usage.calls} model requests · {usage.live_calls} live attempts · "
+                f"{usage.replay_hits} replay hits · {usage.misses} fixture misses.",
+                f"{usage.input_tokens:,} input and {usage.output_tokens:,} output tokens · "
+                f"estimated cost USD {usage.estimated_cost_usd:.7f} · "
+                f"{usage.json_failures} live JSON failures · {usage.fallbacks} fallbacks.",
+            ]
+        )
     for policy in policies:
         group = overall[policy]
         detail.extend(["", f"## {policy}", "", _outcome_text(group.probe_statuses), ""])

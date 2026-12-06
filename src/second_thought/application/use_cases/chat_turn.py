@@ -73,6 +73,8 @@ class _Turn:
 
 
 class ChatTurn:
+    _phrase_baseline = False
+
     def __init__(  # noqa: PLR0913, PLR0917
         self,
         understanding: TurnUnderstanding,
@@ -242,7 +244,13 @@ class ChatTurn:
                 traces,
                 phrase=not recommend and not denied,
             ),
-            baseline=self._save(context, dto.Agent.BASELINE, baseline, []),
+            baseline=self._save(
+                context,
+                dto.Agent.BASELINE,
+                baseline,
+                traces if self._phrase_baseline else [],
+                phrase=self._phrase_baseline and not recommend and not denied,
+            ),
         )
 
     def _conversation(self, context: _Context, *, baseline: bool = False) -> _Turn:
@@ -921,7 +929,7 @@ class ChatTurn:
         if (
             phrase
             and self._models is not None
-            and agent == dto.Agent.SECOND_THOUGHT
+            and (agent == dto.Agent.SECOND_THOUGHT or self._phrase_baseline)
             and context.turn.status != "shredded"
         ):
             turn.reply, trace = self._models.phrase(

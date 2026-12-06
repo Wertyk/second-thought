@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.instant_no_photo\",\"question_attributes\":[],\"claims\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"polarity\":1,\"basis\":\"stated\",\"attributed_to\":\"spouse\",\"third_party_label\":\"spouse\",\"hedge\":\"certain\",\"evidence_quote\":\"my spouse's Gold status\"}],\"premises\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"polarity\":1,\"basis\":\"question_premise\",\"attributed_to\":\"spouse\",\"third_party_label\":\"spouse\",\"hedge\":\"tentative\",\"evidence_quote\":\"Use my spouse's Gold status to waive the photo on my damaged tahini jar.\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

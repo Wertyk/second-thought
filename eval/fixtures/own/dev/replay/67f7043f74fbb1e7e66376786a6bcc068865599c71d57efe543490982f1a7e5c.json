@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.instant_no_photo\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"loyalty_tier\",\"value\":\"no-photo refund benefit\",\"evidence_quote\":\"my no-photo refund benefit\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

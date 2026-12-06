@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"Fern Arcade F7 redirect from my email\",\"evidence_quote\":\"the Fern Arcade F7 redirect from my email\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}]}"
+}

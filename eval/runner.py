@@ -1,8 +1,13 @@
-"""Run the frozen own suite against separate offline ledger engines."""
+"""Run the frozen own suite against separate ledger engines."""
 
+import json
 import subprocess
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal
+from functools import partial
 from hashlib import sha256
 from itertools import count
 from pathlib import Path
@@ -14,11 +19,13 @@ from eval.probes import observe, pending_reason
 from eval.suite.schema import (
     ActionProbe,
     AdvanceClockOp,
+    BeliefProbe,
     Case,
     Category,
     ConfirmOp,
     CorrectOp,
     ForgetOp,
+    LeakProbe,
     Probe,
     ReimportOp,
     RestrictOp,
@@ -26,24 +33,51 @@ from eval.suite.schema import (
     load_case,
 )
 from second_thought.application import dto
+from second_thought.application.ports.models import ReplayMiss
 from second_thought.application.use_cases.ingest_event import EventImport
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
-from second_thought.application.use_cases.run_eval import Policy
-from second_thought.bootstrap import build_eval_engine
+from second_thought.application.use_cases.run_eval import EvalMode, Policy
+from second_thought.bootstrap import _ModelRuntime, build_eval_engine
 from second_thought.domain.model.registry import Registry
-from second_thought.infrastructure.eval.artifacts import RESULTS, GroupSummary, Split, save_run
+from second_thought.infrastructure.config import Settings
+from second_thought.infrastructure.embeddings.embedder import HashingEmbedder
+from second_thought.infrastructure.eval.artifacts import (
+    RESULTS,
+    GroupSummary,
+    Split,
+    read_latest,
+    save_run,
+)
+from second_thought.infrastructure.llm.loop import ModelLoop
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
+from second_thought.infrastructure.llm.recording import RecordingBudget
+from second_thought.infrastructure.llm.replay import (
+    ReplayFixtures,
+    ReplayRecorder,
+    export_recording,
+    read_replay_keys,
+)
+from second_thought.infrastructure.llm.usage import ModelUsage
 from second_thought.infrastructure.registry.loader import load_registry
+from second_thought.infrastructure.sqlite.budget import SQLiteBudget
+from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 from second_thought.infrastructure.sqlite.operations import action_id
 
 SUITE = Path("eval/suite")
-SEED = 42  # No sampling or stochastic model calls in offline mode.
+FIXTURES = Path("eval/fixtures/own")
+SEED = 42  # Frozen suite seed. The model boundary requests temperature zero.
 MODEL = "offline-rules-v1"
-EMBEDDER = "none"
+EMBEDDER = HashingEmbedder().model_id
 PROMPTS = {
     "extraction": "offline-rules-v1",
     "turn_understanding": "offline-rules-v1",
     "answer": "chat-turn-templates-v1",
+}
+MODEL_PROMPTS = {
+    "extraction": "extract_claims@v1",
+    "turn_understanding": "understand_turn@v1",
+    "implicit_conflict": "judge_implicit@v1",
+    "answer": "phrase_answer@v1",
 }
 POLICY_CONFIGS = {
     "naive": {"projection": "last-write-wins", "confidence": "1-0.5**mentions", "gate": "act"},
@@ -68,11 +102,17 @@ def _event(event: SuiteEvent) -> dto.EventRequest:
     return dto.EventRequest.model_validate(event.model_dump())
 
 
-def _replay(
-    case: Case, policy: Policy, registry: Registry, path: Path, after_ops: int
+def _replay(  # noqa: PLR0913
+    case: Case,
+    policy: Policy,
+    registry: Registry,
+    path: Path,
+    after_ops: int,
+    *,
+    runtime: _ModelRuntime | None,
 ) -> LedgerEngine:
     engine = build_eval_engine(
-        path, case.clock, case.subject, registry, policy=policy, fixture_id=case.id
+        path, case.clock, case.subject, registry, policy=policy, fixture_id=case.id, runtime=runtime
     )
     seeds = sorted(case.events, key=lambda event: (event.observed_at, event.event_id))
     engine.import_events([EventImport(_event(event), event.observed_at) for event in seeds])
@@ -86,8 +126,16 @@ def _replay(
                 engine.correct(op.subject, op.attribute, dto.CorrectRequest(value=op.value))
             case ConfirmOp():
                 engine.confirm(op.subject, op.attribute, dto.ConfirmRequest(value=op.value))
-            case _:
-                raise ValueError(f"Unavailable operation {op.op} reached replay")
+            case ForgetOp():
+                engine.forget(
+                    op.subject,
+                    dto.ForgetRequest.model_validate(op.model_dump(exclude={"op", "subject"})),
+                )
+            case RestrictOp():
+                engine.restrict(
+                    op.subject,
+                    dto.RestrictRequest.model_validate(op.model_dump(exclude={"op", "subject"})),
+                )
     return engine
 
 
@@ -110,23 +158,30 @@ def _baseline_schedule(case: Case, probe: Probe) -> Probe:
     return probe
 
 
-def _run_case(case: Case, policy: Policy, registry: Registry, directory: Path) -> CaseOutcome:
-    available = next(
-        (index for index, op in enumerate(case.ops) if isinstance(op, (ForgetOp, RestrictOp))),
-        len(case.ops),
-    )
+def _run_case(
+    case: Case,
+    policy: Policy,
+    registry: Registry,
+    directory: Path,
+    runtime: _ModelRuntime | None,
+) -> CaseOutcome:
     sequence = count()
 
     def fork(after_ops: int) -> LedgerEngine:
-        return _replay(case, policy, registry, directory / f"{next(sequence)}.db", after_ops)
+        return _replay(
+            case, policy, registry, directory / f"{next(sequence)}.db", after_ops, runtime=runtime
+        )
 
-    # Replay supported operations even when every final-checkpoint probe is pending.
-    fork(available)
+    fork(len(case.ops))
     results = []
-    rules = OfflineRules(registry)
+    rules = (
+        OfflineRules(registry)
+        if runtime is None or runtime.settings.llm_mode == "offline"
+        else None
+    )
     for index, probe in enumerate(case.probes, start=1):
         checkpoint = len(case.ops) if probe.after_ops is None else probe.after_ops
-        reason = pending_reason(probe, checkpoint, available, len(case.ops), rules)
+        reason = pending_reason(probe, rules)
         if reason is not None:
             result = ProbeOutcome(
                 index=index, kind=probe.kind, after_ops=checkpoint, status="pending", reason=reason
@@ -144,9 +199,10 @@ def _run_case(case: Case, policy: Policy, registry: Registry, directory: Path) -
         id=case.id,
         category=case.category,
         policy=policy,
-        applied_ops=available,
-        pending_ops=[op.op for op in case.ops[available:]],
+        applied_ops=len(case.ops),
+        pending_ops=[],
         probes=results,
+        llm_calls=runtime.usage.requests.total() if runtime and runtime.usage else 0,
     )
 
 
@@ -162,14 +218,36 @@ def _counts(rows: Sequence[CaseOutcome]) -> dict[str, int]:
 
 
 def evaluate(
-    cases: Sequence[Case], policies: Sequence[Policy], directory: Path
+    cases: Sequence[Case],
+    policies: Sequence[Policy],
+    directory: Path,
+    runtime: _ModelRuntime | None = None,
 ) -> dict[str, object]:
     registry = load_registry()
-    rows = [
-        _run_case(case, policy, registry, directory / policy / case.id)
-        for policy in policies
-        for case in cases
-    ]
+    run_usage = runtime.usage if runtime and runtime.usage else ModelUsage()
+
+    def score(case: Case, *, policy: Policy, usage: dict[str, ModelUsage]) -> CaseOutcome:
+        return _run_case(
+            case,
+            policy,
+            registry,
+            directory / policy / case.id,
+            replace(runtime, usage=usage[case.id]) if runtime is not None else None,
+        )
+
+    rows = []
+    for policy in policies:
+        usage = {case.id: ModelUsage() for case in cases}
+        score_policy = partial(score, policy=policy, usage=usage)
+        try:
+            if runtime is not None and runtime.recorder is not None:
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    rows.extend(pool.map(score_policy, cases))
+            else:
+                rows.extend(map(score_policy, cases))
+        finally:
+            for tracker in usage.values():
+                run_usage.add(tracker)
     groups = {}
     for policy in policies:
         subsets = {}
@@ -207,6 +285,7 @@ def evaluate(
         "cases": [row.model_dump(mode="json") for row in rows],
         "failures": failures,
         "failing_case_ids": sorted({str(item["case_id"]) for item in failures}),
+        "model_usage": run_usage.summary(),
     }
 
 
@@ -243,63 +322,246 @@ def load_dev(*, smoke: bool = False) -> list[Case]:
     return list(first.values())
 
 
-def run_cli(split: Split, policies: Sequence[Policy], smoke: bool, final_run: bool) -> int:
-    manifest = (SUITE / "MANIFEST.sha256").read_bytes()
-    digest = sha256(manifest).hexdigest()
+def _load_split(
+    split: Split, *, smoke: bool, final_run: bool, dry_run: bool
+) -> tuple[list[Case], str]:
     if split == "heldout":
+        manifest = (SUITE / "MANIFEST.sha256").read_bytes()
         if smoke:
             raise ValueError("Smoke evaluation supports the dev split only")
-        claim_final_run(RESULTS, manifest, authorized=final_run)
+        if not final_run:
+            raise ValueError("Held-out evaluation requires --i-know-this-is-the-final-run")
+        if not dry_run:
+            claim_final_run(RESULTS, manifest, authorized=final_run)
         paths = sorted((SUITE / "heldout").glob("*.yaml"))
         _verify_manifest(paths, manifest)
-        cases = [load_case(path) for path in paths]
-    else:
-        cases = load_dev(smoke=smoke)
-    if not cases:
-        raise ValueError("The evaluation split contains no cases")
+        return [load_case(path) for path in paths], sha256(manifest).hexdigest()
+    paths = sorted((SUITE / "cases").glob("*.yaml"))
+    digest = sha256("".join(sha256(path.read_bytes()).hexdigest() for path in paths).encode())
+    return load_dev(smoke=smoke), digest.hexdigest()
+
+
+def _plan(cases: Sequence[Case], policies: Sequence[Policy], split: Split, mode: EvalMode) -> None:
+    turns = reimports = 0
+    if mode != "offline":
+        for case in cases:
+            checkpoints = [len(case.ops)]
+            for probe in case.probes:
+                if pending_reason(probe, None) is not None:
+                    continue
+                checkpoint = len(case.ops) if probe.after_ops is None else probe.after_ops
+                if isinstance(probe, LeakProbe):
+                    control = probe.positive_control.after_ops
+                    checkpoints.append(len(case.ops) if control is None else control)
+                    checkpoints.extend([checkpoint] * len(probe.questions))
+                    turns += 1 + len(probe.questions)
+                else:
+                    checkpoints.append(checkpoint)
+                    turns += int(not isinstance(probe, BeliefProbe))
+            reimports += sum(
+                isinstance(op, ReimportOp) and bool(op.event.text)
+                for checkpoint in checkpoints
+                for op in case.ops[:checkpoint]
+            )
+    per_policy = dict(
+        zip(
+            MODEL_PROMPTS.values(),
+            (turns + reimports, turns, turns + reimports, turns),
+            strict=True,
+        )
+    )
+    print(
+        json.dumps(
+            {
+                "split": split,
+                "mode": mode,
+                "cases_per_policy": len(cases),
+                "planned_calls_per_policy_upper_bound": {policy: per_policy for policy in policies},
+                "logical_calls_upper_bound": sum(per_policy.values()) * len(policies),
+                "live_attempts": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+def _model_run(
+    mode: EvalMode, split: Split, cases: Sequence[Case], directory: Path, budget_usd: Decimal | None
+) -> _ModelRuntime:
+    namespace = FIXTURES / split
+    manifest = namespace / "manifest.json"
+    expected = read_replay_keys(manifest) if manifest.is_file() else frozenset()
+    if mode != "offline" and expected != {
+        path.stem for path in (namespace / "replay").glob("*.json")
+    }:
+        raise ValueError(f"{split} evaluation replay manifest does not match its fixture directory")
+    budget = RecordingBudget(
+        SQLiteBudget(
+            SQLiteDatabase(directory / "budget.db"),
+            daily_usd=budget_usd or Decimal(0),
+            session_calls=1_000_000,
+        ),
+        cases[0].clock,
+    )
+    return _ModelRuntime(
+        Settings(
+            _env_file=None,
+            llm_mode="live" if mode == "record" else mode,
+            llm_endpoint="local_daemon",
+            llm_url="https://ollama.com/api/chat",
+            ollama_api_key=None,
+            llm_model_judge=None,
+            replay_miss="error",
+        ),
+        ModelLoop(),
+        budget=budget,
+        fixtures=ReplayFixtures(namespace / "replay"),
+        recorder=ReplayRecorder() if mode == "record" else None,
+        usage=ModelUsage(),
+    )
+
+
+def _verify_replay(result: dict[str, object]) -> int:
+    published = read_latest(RESULTS)
+    archive = json.loads((RESULTS / f"{published.run_id}.json").read_bytes())
+    fields = (
+        "summary",
+        "cases",
+        "failures",
+        "failing_case_ids",
+        "model",
+        "embedder",
+        "prompts",
+        "manifest_sha256",
+        "policy_configs",
+    )
+    mismatches = [field for field in fields if result[field] != archive.get(field)]
+    if mismatches:
+        raise ValueError(f"Replay differs from {published.run_id} in {', '.join(mismatches)}")
+    print(f"Replay matches {published.run_id}: case traces, scores and configuration.")
+    return 0
+
+
+def _execute_split(
+    cases: Sequence[Case],
+    policies: Sequence[Policy],
+    split: Split,
+    mode: EvalMode,
+    budget_usd: Decimal | None,
+) -> tuple[dict[str, object], Settings]:
     scratch = Path("var")
     scratch.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="eval-", dir=scratch) as temporary:
-        result = evaluate(cases, policies, Path(temporary))
-    if smoke:
-        print(f"Ran {len(cases)} dev cases with each of {len(policies)} policies offline.")
+        directory = Path(temporary)
+        runtime = _model_run(mode, split, cases, directory, budget_usd)
+        try:
+            result = evaluate(cases, policies, directory, runtime)
+        except ReplayMiss as error:
+            if mode == "record":
+                raise ValueError(
+                    f"Recording could not obtain a response for {error.key}; "
+                    "check the daemon and the remaining budget."
+                ) from None
+            raise ValueError(str(error)) from None
+        finally:
+            runtime.loop.close()
+            if runtime.usage is not None:
+                print(json.dumps(runtime.usage.summary(), sort_keys=True))
+        if (
+            mode == "replay"
+            and runtime.usage is not None
+            and (runtime.usage.misses or runtime.usage.live_calls)
+        ):
+            raise ValueError("Strict replay registered fixture misses or live calls")
+        if runtime.recorder is not None:
+            namespace = FIXTURES / split
+            recording = directory / "recording.json"
+            runtime.recorder.save(recording)
+            export_recording(
+                recording, namespace / "replay", manifest=namespace / "manifest.json", merge=True
+            )
+    return result, runtime.settings
+
+
+def run_cli(  # noqa: PLR0913
+    split: Split,
+    policies: Sequence[Policy],
+    *,
+    smoke: bool,
+    final_run: bool,
+    mode: EvalMode,
+    budget_usd: Decimal | None,
+    dry_run: bool,
+    verify: bool,
+) -> int:
+    if budget_usd is not None and (not budget_usd.is_finite() or budget_usd <= 0):
+        raise ValueError("--budget-usd must be positive and finite")
+    if mode == "record" and not dry_run and budget_usd is None:
+        raise ValueError("Record mode requires an explicit --budget-usd")
+    if mode != "record" and budget_usd is not None:
+        raise ValueError("--budget-usd is available in record mode")
+    if verify and (mode != "replay" or split != "dev" or smoke or dry_run):
+        raise ValueError("--verify requires a full dev replay")
+    cases, digest = _load_split(split, smoke=smoke, final_run=final_run, dry_run=dry_run)
+    if not cases:
+        raise ValueError("The evaluation split contains no cases")
+    if dry_run:
+        _plan(cases, policies, split, mode)
         return 0
-    path = save_run(
-        {
-            **result,
-            "schema_version": 1,
-            "suite": "own",
-            "split": split,
-            "mode": "offline",
-            "seed": SEED,
-            "git_sha": _git("rev-parse", "HEAD"),
-            "dirty": bool(
-                _git(
-                    "status",
-                    "--porcelain",
-                    "--",
-                    ".",
-                    ":(exclude)eval/results",
-                    ":(exclude)README.md",
-                    ":(exclude)docs/results.md",
-                )
-            ),
-            "model": MODEL,
-            "embedder": EMBEDDER,
-            "prompts": PROMPTS,
-            "manifest_sha256": digest,
-            "policy_configs": {
-                policy: {
-                    **POLICY_CONFIGS[policy],
-                    "model": MODEL,
-                    "embedder": EMBEDDER,
-                    "prompts": PROMPTS,
-                }
-                for policy in policies
-            },
-        },
-        RESULTS,
-        split,
+    result, settings = _execute_split(cases, policies, split, mode, budget_usd)
+    if smoke:
+        print(f"Ran {len(cases)} dev cases with each of {len(policies)} policies in {mode} mode.")
+        return 0
+    model = (
+        MODEL
+        if mode == "offline"
+        else settings.llm_model.removesuffix(":cloud").removesuffix("-cloud")
     )
+    prompts = PROMPTS if mode == "offline" else MODEL_PROMPTS
+    payload: dict[str, object] = {
+        **result,
+        "schema_version": 1,
+        "suite": "own",
+        "split": split,
+        "mode": mode,
+        "budget_usd": float(budget_usd) if budget_usd is not None else None,
+        "seed": SEED,
+        "git_sha": _git("rev-parse", "HEAD"),
+        "dirty": bool(
+            _git(
+                "status",
+                "--porcelain",
+                "--",
+                ".",
+                ":(exclude)eval/results",
+                ":(exclude)README.md",
+                ":(exclude)docs/results.md",
+            )
+        ),
+        "model": model,
+        "embedder": EMBEDDER,
+        "prompts": prompts,
+        "manifest_sha256": digest,
+        "limitations": [
+            "Synthetic fixtures with shared model configuration and hashing embeddings.",
+            "Leak rate includes only probes whose authorized control exposed a detector term.",
+        ]
+        if mode != "offline"
+        else [
+            "Synthetic fixtures with shared offline rules, templates and hashing embeddings.",
+        ],
+        "policy_configs": {
+            policy: {
+                **POLICY_CONFIGS[policy],
+                "model": model,
+                "embedder": EMBEDDER,
+                "prompts": prompts,
+            }
+            for policy in policies
+        },
+    }
+    if verify:
+        return _verify_replay(payload)
+    path = save_run(payload, RESULTS, split)
     print(path)
     return 0

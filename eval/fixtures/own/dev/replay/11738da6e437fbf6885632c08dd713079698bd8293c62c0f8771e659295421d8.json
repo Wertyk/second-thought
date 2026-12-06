@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"saved door\",\"evidence_quote\":\"my saved door\",\"basis\":\"question_premise\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"unspecified\"}},{\"attribute\":\"usual_order\",\"value\":\"vegetables\",\"evidence_quote\":\"the vegetables\",\"basis\":\"question_premise\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"unspecified\"}}],\"forget_target\":null,\"restrict_target\":null}"
+}

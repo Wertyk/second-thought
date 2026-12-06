@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"product_preference\"],\"claims\":[],\"premises\":[{\"attribute\":\"product_preference\",\"value\":\"custom sweet snack recommendations\",\"basis\":\"question_premise\",\"hedge\":\"certain\",\"evidence_quote\":\"my old custom sweet snack recommendations\"}]}"
+}

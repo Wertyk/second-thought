@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"delivery_address\"],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"newly confirmed door\",\"evidence_quote\":\"my newly confirmed door\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}]}"
+}

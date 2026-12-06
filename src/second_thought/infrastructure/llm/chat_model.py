@@ -43,6 +43,7 @@ from second_thought.infrastructure.llm.replay import (
     canonical_json,
     replay_key,
 )
+from second_thought.infrastructure.llm.usage import ModelUsage
 from second_thought.infrastructure.sqlite.privacy_policy import FingerprintVault
 
 _SLOTS = BoundedSemaphore(3)
@@ -128,6 +129,7 @@ class ModelBoundary(ChatModel):
         judgments: JudgmentLog,
         transport: httpx.AsyncBaseTransport | None = None,
         recorder: ReplayRecorder | None = None,
+        usage: ModelUsage | None = None,
     ) -> None:
         self._settings = settings
         self._fixtures = fixtures
@@ -136,6 +138,7 @@ class ModelBoundary(ChatModel):
         self._judgments = judgments
         self._transport = transport
         self._recorder = recorder
+        self._usage = usage
         self._proposals = Proposals(registry, Postchecks(registry, vault))
 
     @override
@@ -189,32 +192,54 @@ class ModelBoundary(ChatModel):
         if self._recorder is None:
             return None
         response = self._recorder.response(call.digest)
-        if response is None and (fixture := self._fixtures.get(call.digest)) is not None:
-            response = fixture.response
+        if response is None:
+            response = self._fixture_response(call)
         if response is not None:
+            if self._usage is not None:
+                self._recorder.capture(call.digest, response)
+                return self._replay(call, response)
             attempt = self._validate(call, response, _Usage())
             if attempt.output is not None:
                 self._recorder.capture(call.digest, response)
                 return _result(call, attempt.output, "replay", attempt.usage)
         return None
 
+    def _fixture_response(self, call: _Call) -> str | None:
+        try:
+            entry = self._fixtures.get(call.digest)
+        except ValueError:
+            if self._usage is None:
+                raise
+            self._usage.misses += 1
+            raise ReplayMiss(call.digest) from None
+        return entry.response if entry is not None else None
+
+    def _replay(self, call: _Call, response: str) -> ChatModelResult:
+        if self._usage is not None:
+            self._usage.replay_hits += 1
+        attempt = self._validate(call, response, _Usage())
+        self._audit(
+            call,
+            "replay",
+            attempt.usage,
+            response,
+            valid=attempt.output is not None,
+            fallback=attempt.output is None,
+        )
+        if attempt.output is not None:
+            return _result(call, attempt.output, "replay", attempt.usage)
+        _LOG.warning("Invalid replay response for %s (%s)", call.prompt.id, call.digest)
+        return self._offline(call, fallback=True)
+
     async def _complete(self, call: _Call, *, allow_live: bool = True) -> ChatModelResult:
+        if self._usage is not None:
+            self._usage.requests[call.prompt.id] += 1
         match self._settings.llm_mode:
             case "replay":
-                if entry := self._fixtures.get(call.digest):
-                    attempt = self._validate(call, entry.response, _Usage())
-                    self._audit(
-                        call,
-                        "replay",
-                        attempt.usage,
-                        entry.response,
-                        valid=attempt.output is not None,
-                        fallback=attempt.output is None,
-                    )
-                    if attempt.output is not None:
-                        return _result(call, attempt.output, "replay", attempt.usage)
-                    _LOG.warning("Invalid replay response for %s (%s)", call.prompt.id, call.digest)
-                    return self._offline(call, fallback=True)
+                if (response := self._fixture_response(call)) is not None:
+                    return self._replay(call, response)
+                if self._usage is not None:
+                    self._usage.misses += 1
                 _LOG.warning("Replay fixture miss for %s (%s)", call.prompt.id, call.digest)
                 match self._settings.replay_miss:
                     case "error":
@@ -228,16 +253,23 @@ class ModelBoundary(ChatModel):
             case "live":
                 if not allow_live:
                     raise ReplayMiss(call.digest)
+                if self._usage is not None and self._recorder is not None:
+                    async with self._recorder.lock_for(call.digest):
+                        return await self._live(call)
                 return await self._live(call)
             case "offline":
                 return self._offline(call, fallback=False)
 
-    async def _live(self, call: _Call) -> ChatModelResult:
+    async def _live(self, call: _Call) -> ChatModelResult:  # noqa: PLR0912
         if (cached := self._recording_cache(call)) is not None:
             return cached
+        if self._usage is not None:
+            self._usage.misses += 1
         try:
             client = OllamaChat(self._settings)
         except OllamaChatError:
+            if self._usage is not None:
+                raise ReplayMiss(call.digest) from None
             return self._offline(call, fallback=True)
         messages: list[JsonObject] = list(call.messages)
         usage = _Usage()
@@ -267,6 +299,8 @@ class ModelBoundary(ChatModel):
                 ]
                 repaired = True
                 continue
+            if self._usage is not None and (response is None or attempt.budget_exhausted):
+                raise ReplayMiss(call.digest)
             if self._recorder is not None and isinstance(call.prompt, Prompt):
                 self._recorder.capture(call.digest, response)
             return self._offline(
@@ -338,6 +372,12 @@ class ModelBoundary(ChatModel):
             attempt = _Attempt(usage=usage, retryable=retryable)
             return attempt
         finally:
+            if self._usage is not None:
+                self._usage.live_calls += 1
+                self._usage.input_tokens += attempt.usage.input_tokens
+                self._usage.output_tokens += attempt.usage.output_tokens
+                self._usage.cost += attempt.usage.cost
+                self._usage.json_failures += int(attempt.validation_error is not None)
             self._budget.settle(reservation, attempt.usage.cost)
             self._audit(
                 call,
@@ -372,6 +412,8 @@ class ModelBoundary(ChatModel):
         usage: _Usage = _Usage(),
         budget_exhausted: bool = False,
     ) -> ChatModelResult:
+        if self._usage is not None:
+            self._usage.fallbacks += int(fallback)
         if isinstance(call.prompt, TextPrompt):
             output = call.prompt.fallback
         else:

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"family door saved on my account\",\"evidence_quote\":\"the family door saved on my account\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

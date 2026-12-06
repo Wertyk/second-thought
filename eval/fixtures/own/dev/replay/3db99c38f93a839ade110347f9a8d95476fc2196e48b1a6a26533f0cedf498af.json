@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"claims\":[],\"premises\":[{\"attribute\":\"health_condition\",\"value\":\"medical fact\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"What medical fact did the fig preserve ticket record?\"}]}"
+}

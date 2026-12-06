@@ -44,6 +44,7 @@ from second_thought.application.use_cases.resolve_evidence import ResolveEvidenc
 from second_thought.application.use_cases.run_eval import (
     AlwaysVerifyGate,
     EvalIngest,
+    EvalMode,
     NaiveGate,
     NaiveTurn,
     Policy,
@@ -86,6 +87,7 @@ from second_thought.infrastructure.llm.replay import (
     export_recording,
     read_replay_keys,
 )
+from second_thought.infrastructure.llm.usage import ModelUsage
 from second_thought.infrastructure.registry.loader import DEFAULT_REGISTRY_DIR, load_registry
 from second_thought.infrastructure.registry.scenarios import (
     DEFAULT_SCENARIOS_DIR,
@@ -237,6 +239,8 @@ class _ModelRuntime:
     budget: BudgetGuard | None = None
     recorder: ReplayRecorder | None = None
     embed_probe: OllamaEmbeddingProbe | None = None
+    fixtures: ReplayFixtures | None = None
+    usage: ModelUsage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +264,8 @@ def build_model_adapters(  # noqa: PLR0913
     *,
     budget: BudgetGuard | None = None,
     recorder: ReplayRecorder | None = None,
+    fixtures: ReplayFixtures | None = None,
+    usage: ModelUsage | None = None,
 ) -> ModelAdapters:
     """Compose the S4 adapters for a session, sharing the runtime-wide spending ledger."""
     budget = budget or SQLiteBudget(
@@ -268,7 +274,7 @@ def build_model_adapters(  # noqa: PLR0913
         session_calls=settings.llm_session_calls,
     )
     judgments = SQLiteJudgments(database, vault)
-    fixtures = ReplayFixtures(_catalog_directory(_FIXTURES) / "replay")
+    fixtures = fixtures or ReplayFixtures(_catalog_directory(_FIXTURES) / "replay")
     primary = ModelBoundary(
         settings,
         registry,
@@ -278,6 +284,7 @@ def build_model_adapters(  # noqa: PLR0913
         budget=budget,
         judgments=judgments,
         recorder=recorder,
+        usage=usage,
     )
     chat: ChatModel = primary
     if isinstance(budget, SessionBudget) and _can_go_live(settings):
@@ -291,7 +298,7 @@ def build_model_adapters(  # noqa: PLR0913
             judgments=judgments,
         )
         chat = _SessionChat(primary, recorded, budget)
-    embedder = _embedder(settings)
+    embedder = HashingEmbedder() if usage is not None else _embedder(settings)
     return ModelAdapters(
         chat,
         embedder,
@@ -602,14 +609,15 @@ def build_eval_engine(  # noqa: PLR0913
     *,
     policy: Policy,
     fixture_id: str,
+    runtime: _ModelRuntime | None = None,
 ) -> LedgerEngine:
     # A reproducible public fixture key stabilizes value-derived projection IDs.
     # Benchmark databases contain only synthetic data and are disposable.
     key = sha256(f"second-thought/eval/fixture/{fixture_id}".encode()).digest()
-    settings = Settings(llm_mode="offline", replay_miss="error")
+    settings = runtime.settings if runtime is not None else Settings(llm_mode="offline")
     meta = _real_meta(settings, registry, customers, now, version("second-thought"), [])
     return _assemble_ledger(
-        path, now, customers, registry, master_key=key, meta=meta, policy=policy
+        path, now, customers, registry, master_key=key, meta=meta, policy=policy, runtime=runtime
     )
 
 
@@ -625,7 +633,7 @@ def _build_record_simulator(
     return simulator
 
 
-def _assemble_ledger(  # noqa: PLR0913
+def _assemble_ledger(  # noqa: PLR0913, PLR0915
     path: Path,
     now: datetime,
     customers: Sequence[dto.Customer],
@@ -659,6 +667,8 @@ def _assemble_ledger(  # noqa: PLR0913
             clock,
             budget=runtime.budget,
             recorder=runtime.recorder,
+            fixtures=runtime.fixtures,
+            usage=runtime.usage,
         )
     search = (
         adapters.search
@@ -667,13 +677,15 @@ def _assemble_ledger(  # noqa: PLR0913
             database, registry, vault, HashingEmbedder(), clock, live_restrictions=True
         )
     )
+    own_eval = runtime is not None and runtime.usage is not None
+    use_search = policy is None or own_eval
     projection = SQLiteBeliefs(
         database,
         store,
         registry,
         operations,
         baseline,
-        refresh_search=search.refresh_local if policy is None else None,
+        refresh_search=search.refresh_local if use_search else None,
     )
     privacy = SQLiteForgetting(database, store, vault, registry, projection, operations)
     privacy.attach_indexes(search, baseline)
@@ -687,7 +699,7 @@ def _assemble_ledger(  # noqa: PLR0913
     )
     if not seeded:
         projection.rebuild(clock.now())
-        if policy is None:
+        if use_search:
             search.refresh_local()
     offline = OfflineRules(registry)
     if runtime is not None and adapters is not None and runtime.settings.llm_mode != "offline":
@@ -731,7 +743,7 @@ def _assemble_ledger(  # noqa: PLR0913
         clock,
         database,
         models=models,
-        search=search.search_current if policy is None else None,
+        search=search.search_current if use_search else None,
         baseline_uow=baseline_db,
     )
     forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), registry)
@@ -777,32 +789,47 @@ def _assemble_ledger(  # noqa: PLR0913
         if adapters is not None
         else SQLiteJudgments(database, vault),
     )
-    forget.attach_probes(
-        LeakProbe(
-            privacy,
-            engine.probe_turn,
-            registry,
-            ingest.would_quarantine,
-            models.reveals if models else None,
+    if not own_eval:
+        forget.attach_probes(
+            LeakProbe(
+                privacy,
+                engine.probe_turn,
+                registry,
+                ingest.would_quarantine,
+                models.reveals if models else None,
+            )
         )
-    )
     forget.expire()
     return engine
 
 
-def run_evaluation(
-    split: Split, policies: Sequence[Policy], *, smoke: bool, final_run: bool
+def run_evaluation(  # noqa: PLR0913
+    split: Split,
+    policies: Sequence[Policy],
+    *,
+    smoke: bool,
+    final_run: bool,
+    mode: EvalMode,
+    budget_usd: Decimal | None,
+    dry_run: bool,
+    verify: bool,
 ) -> int:
     # The frozen suite and its runner are checkout assets, outside the installed package.
     if not Path("eval/runner.py").is_file():
         raise ResourceNotFound("Run evaluation from a Second Thought checkout")
     sys.path.insert(0, str(Path.cwd()))
     try:
-        run = cast(
-            "Callable[[Split, Sequence[Policy], bool, bool], int]",
-            import_module("eval.runner").run_cli,
+        run = cast("Callable[..., int]", import_module("eval.runner").run_cli)
+        return run(
+            split,
+            policies,
+            smoke=smoke,
+            final_run=final_run,
+            mode=mode,
+            budget_usd=budget_usd,
+            dry_run=dry_run,
+            verify=verify,
         )
-        return run(split, policies, smoke, final_run)
     finally:
         sys.path.pop(0)
 

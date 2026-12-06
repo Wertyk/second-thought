@@ -1,4 +1,4 @@
-"""Offline evaluation policy adapters for the real ledger and turn pipeline."""
+"""Evaluation policy adapters for the real ledger and turn pipeline."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -13,6 +13,7 @@ from second_thought.application.use_cases.decide_action import DecideAction, Gat
 from second_thought.application.use_cases.ingest_event import IngestEvent
 
 type Policy = Literal["naive", "always-verify", "second-thought"]
+type EvalMode = Literal["offline", "replay", "record"]
 POLICIES: tuple[Policy, ...] = ("naive", "always-verify", "second-thought")
 EXECUTION = frozenset({dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT})
 
@@ -52,6 +53,8 @@ class NaiveGate(DecideAction):
 
 
 class NaiveTurn(ChatTurn):
+    _phrase_baseline = True
+
     @override
     def _reply(
         self,

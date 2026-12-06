@@ -1,6 +1,7 @@
 """Canonical replay keys and file-backed responses."""
 
 import json
+from asyncio import Lock
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -58,6 +59,7 @@ class ReplayRecorder:
     def __init__(self, fixtures: ReplayFixtures | None = None) -> None:
         self._entries: dict[str, str] = {}
         self._missing: set[str] = set()
+        self.locks: dict[str, Lock] = {}
         self._fixtures = fixtures
         self.calls = 0
         self.cost = Decimal(0)
@@ -72,6 +74,9 @@ class ReplayRecorder:
 
     def response(self, key: str) -> str | None:
         return self._entries.get(key)
+
+    def lock_for(self, key: str) -> Lock:
+        return self.locks.setdefault(key, Lock())
 
     def capture(self, key: str, response: str | None) -> None:
         if response is None and key not in self._entries:
@@ -100,6 +105,7 @@ def export_recording(
     *,
     manifest: Path | None = None,
     retain: frozenset[str] = frozenset(),
+    merge: bool = False,
 ) -> int:
     entries = TypeAdapter(dict[str, str]).validate_json(source.read_bytes())
     if not entries or not all(_valid_key(key) for key in entries):
@@ -116,9 +122,12 @@ def export_recording(
         )
         temporary.replace(target)
     if manifest is not None:
-        for key in sorted(previous - entries.keys() - retain):
+        keys = previous | entries.keys() if merge else entries.keys()
+        for key in sorted(previous - keys - retain):
             (destination / f"{key}.json").unlink(missing_ok=True)
-        manifest.write_text(json.dumps(sorted(entries), indent=2) + "\n", encoding="utf-8")
+        temporary = manifest.with_suffix(".tmp")
+        temporary.write_text(json.dumps(sorted(keys), indent=2) + "\n", encoding="utf-8")
+        temporary.replace(manifest)
     return len(entries)
 
 

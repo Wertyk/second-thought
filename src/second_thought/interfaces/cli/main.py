@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from second_thought.application.use_cases.engine import ResourceNotFound
-from second_thought.application.use_cases.run_eval import POLICIES, Policy
+from second_thought.application.use_cases.run_eval import POLICIES, EvalMode, Policy
 from second_thought.bootstrap import (
     check_sqlite,
     export_replay,
@@ -36,13 +36,22 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR09
         "rotate-master-key", help="rewrap the session keys while the server is stopped"
     )
     commands.add_parser("seed", help="ingest the demo scenarios into the evidence ledger")
-    evaluation = commands.add_parser("eval", help="run or publish offline evaluation results")
+    evaluation = commands.add_parser("eval", help="run or publish evaluation results")
     eval_commands = evaluation.add_subparsers(dest="eval_command", required=True)
     run = eval_commands.add_parser("run", help="run the own evaluation suite")
     run.add_argument("--suite", choices=["own"], default="own")
     run.add_argument("--split", choices=["dev", "heldout"], default="dev")
     run.add_argument("--policies", default=",".join(POLICIES))
-    run.add_argument("--mode", choices=["offline"], default="offline")
+    run.add_argument("--mode", choices=["offline", "replay", "record"], default="replay")
+    run.add_argument("--budget-usd", help="maximum estimated spend in record mode")
+    run.add_argument(
+        "--dry-run", action="store_true", help="list planned calls without running cases"
+    )
+    run.add_argument(
+        "--verify",
+        action="store_true",
+        help="compare replay with the published run without publishing",
+    )
     run.add_argument(
         "--smoke", action="store_true", help="run one dev case per category without publishing"
     )
@@ -136,6 +145,12 @@ def _run_eval(args: Namespace, evaluation: ArgumentParser, run: ArgumentParser) 
             cast("list[Policy]", requested),
             smoke=args.smoke,
             final_run=args.i_know_this_is_the_final_run,
+            mode=cast("EvalMode", args.mode),
+            budget_usd=Decimal(args.budget_usd) if args.budget_usd is not None else None,
+            dry_run=args.dry_run,
+            verify=args.verify,
         )
+    except InvalidOperation:
+        run.error("--budget-usd must be a decimal amount")
     except (ValueError, ResourceNotFound) as error:
         evaluation.error(str(error))

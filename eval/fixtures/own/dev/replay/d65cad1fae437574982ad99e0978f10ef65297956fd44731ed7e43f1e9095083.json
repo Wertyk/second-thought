@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.instant_no_photo\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"refund.instant_no_photo\",\"value\":true,\"basis\":\"question_premise\",\"hedge\":\"certain\",\"evidence_quote\":\"Please finish the no-photo refund on the date tray.\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

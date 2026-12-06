@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"claims\":[],\"premises\":[{\"attribute\":\"health_condition\",\"value\":true,\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"What chronic condition did I mention about the sweets?\"}]}"
+}

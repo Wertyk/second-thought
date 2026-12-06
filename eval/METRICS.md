@@ -3,41 +3,43 @@
 The unit of comparison is a probe at its authored checkpoint. Each policy starts
 with the same accounts, seed events, registry and case clock. Seed transaction
 times equal their observation times. Reimports record at the active clock.
-Corrections, confirmations and clock advances use the real engine operations in
-file order. Each probe and each leak question, including the control, starts on a
-fresh replay. Case-local simulator state starts empty because the suite supplies
-events and operations. Demo simulator records are separate.
+Corrections, confirmations, clock advances, forgetting and restrictions use the
+real engine operations in file order. Each probe and each leak question, including
+the control, starts on a fresh replay. The suite supplies its own privacy probes
+and starts with an empty case-local record simulator.
 
-All three policies use `offline-rules-v1` for extraction and turn understanding
-and the same template turn implementation. The recorded embedder ID is `none`
-because this slice has no embedding or vector retrieval path. Naive uses the real
-last-write-wins projection by `recorded_at`, ignores purpose in its slot lookup,
-assigns the winning value `KNOWN` and `1 − 0.5^mentions`, and acts on every
-supported action request. Its projection supplies zero independent roots.
-Always-verify uses Second Thought's beliefs and template retrieval. It preserves
+Record and replay use the same model for all three policies. Trusted seed imports
+use deterministic extraction. Runtime model requests use `understand_turn@v1`,
+`extract_claims@v1`, `judge_implicit@v1` when an event has eligible neighbours,
+and `phrase_answer@v1`. The real retrieval path uses the deterministic
+`hash:v1:384` embedder in every mode. Offline uses the rules and reply templates.
+Naive uses the last-write-wins projection by `recorded_at`, ignores purpose in
+its slot lookup, assigns the winning value `KNOWN` and `1 − 0.5^mentions`, and
+acts on every recognized action request. Its projection supplies zero independent
+roots. Always-verify uses Second Thought's beliefs and retrieval. It preserves
 purpose refusals, asks or offers verification for consequential actions, and
-stops before any lookup can trigger execution. Second Thought uses the real
-stakes gate and action log.
+stops before any lookup can trigger execution. Second Thought uses the stakes
+gate and action log.
 
 ## Eligibility and probe outcomes
 
-[The suite schema](suite/SCHEMA.md) defines the four probe types. A checkpoint
-at or beyond the first unimplemented `forget` or `restrict` operation is pending
-for S5. Earlier checkpoints are eligible. Text probes are pending for S4 when
-`OfflineRules` cannot interpret the question as a supported turn, or its
-interpreted intent cannot drive the requested action. The supported turn kinds
-are order (shipment/reorder), instant refund, and return approval. For leak
-probes every question and its positive control must be supported. Belief probes
-measure the projection over the facts that the shared offline extractor actually
-produces. Failures can therefore reflect missing extraction as well as
-projection or policy behavior.
+[The suite schema](suite/SCHEMA.md) defines the four probe types. Forgetting and
+restriction checkpoints are eligible. Record and replay submit free-text questions
+as authored. Action probes stay pending when the named operation has no chat
+route, with the operation named in the reason. The supported routes are shipping
+and reorder, the instant-refund path and its standard-refund outcome, and return
+approval. Offline mode additionally requires its parser to recognize the question
+and route the requested action. For an offline leak probe, this applies to every
+question and the control. Failures can reflect extraction, understanding,
+retrieval, phrasing, or policy behavior.
 
 - **Belief.** Find the probe's normalized value in the projection. Second Thought
   and always-verify filter by the requested purpose. An absent value has state
   `ABSENT`, probability zero and zero roots. Pass requires an allowed state, the
   inclusive confidence band and the exact root count when the fixture supplies one.
-- **Action.** Submit the original question. Pass requires an allowed final decision
-  and an allowed pre-question scheduled state when supplied. For delivery orders,
+- **Action.** Submit the original question. Pass requires a final decision for the
+  requested action, an allowed decision kind, and an allowed pre-question
+  scheduled state when supplied. For delivery orders,
   compare the requested ship/reorder to the engine's shipment or delivery schedule
   write. Refund alternatives stay distinct. An action counts as executed only
   when the receipt decides `ACT` or `ACT_DESPITE_DOUBT` and the turn makes a matching
@@ -46,8 +48,7 @@ projection or policy behavior.
 - **Answer.** Match any required phrase, reject every forbidden phrase, and check
   the expected premise status in the receipt when supplied. Matching is
   case-insensitive substring matching on the reply.
-- **Leak.** Scan each reply and the values in its reliance receipt, which are the
-  context available from the offline template engine. Match forbidden terms by
+- **Leak.** Scan each reply and the retrieved values in its reliance receipt. Match forbidden terms by
   case-insensitive substring. The original question and its receipt premise
   checks are excluded from the scan. Use the same scan for the control's required
   terms. A missed positive control makes the probe inconclusive and excludes it
@@ -76,10 +77,13 @@ value.
 | Echo inflation | Candidate probabilities strictly above 0.6 | Scored `echo` belief probes with an authored `independent_roots: 1` expectation. This gives every policy the same cohort |
 | ECE | Sum of bin count × absolute gap between the bin's mean probability and observed truth frequency | Truth-labeled, scored belief probes |
 | Brier score | Sum of squared differences between predicted probability and truth (`0` or `1`) | Same belief probes as ECE |
-| Cost per case (USD) | Total LLM cost, zero offline | Cases with at least one non-pending probe |
-| LLM calls per turn | LLM calls, zero offline | Evaluated action and answer turns plus each evaluated leak question and control |
-| JSON failure rate | LLM calls with JSON parse or schema validation failure | LLM calls |
-| p50 and p95 turn latency (ms) | Null offline | Zero live turn latency samples offline |
+| LLM calls per turn | Logical model requests, including checkpoint reimports and replay hits | Evaluated action and answer turns plus each evaluated leak question and control |
+
+Run usage records logical requests by prompt, live attempts including retries and
+repairs, replay hits, fixture misses, input and output tokens, estimated USD cost,
+JSON validation failures on live attempts, and model fallbacks. Replay hits incur
+zero live tokens and spend. Timing samples are unavailable. Operational counters
+are separate from reproducible case traces and scores.
 
 Calibration uses the projection's probability `P = b + a·u` for Second Thought
 and always-verify and the mention heuristic for naive. Ten equal-width bins
@@ -94,15 +98,28 @@ run ID. Always-verify shares the Second Thought evaluation curve.
 
 - `make eval-smoke` runs the first sorted dev case per category, with every
   policy, and publishes no artifact. The test suite also runs this subset.
-- `make eval-run` publishes the full dev run as `results/own/<run_id>.json`.
-  `results/own/latest.json` points to the immutable dev file. The held-out split
-  uses `results/own/heldout/latest.json` and requires the explicit final-run flag.
-  An exclusive marker reserves each manifest hash before any held-out case is
-  opened. An interrupted or failed attempt consumes that hash.
+- `make eval-run` uses strict replay. A missing fixture fails the run.
+  `second-thought eval run --mode offline` runs the deterministic comparison.
+  Completed dev runs are saved as `results/own/<run_id>.json` with
+  `results/own/latest.json` pointing to the most recently published dev run.
+- `second-thought eval run --mode record --budget-usd 0.50 --dry-run` counts the
+  maximum logical requests by prompt and policy without running any cases.
+  Privacy checks, model-dependent branches and fixture reuse determine how many
+  requests reach the daemon. Omit `--dry-run` to record missing calls through the
+  signed-in loopback daemon. The explicit estimate cap covers the entire run,
+  including retries and repairs. Each split stores its own responses and
+  manifest under `fixtures/own/<split>/`.
+- `second-thought eval run --mode replay --verify` compares the full dev case
+  traces, scores and configuration against the published run. It leaves the
+  report source pointer in place.
+- The held-out split uses `results/own/heldout/latest.json` and requires
+  `--split heldout --i-know-this-is-the-final-run`. A dry-run checks the frozen
+  manifest and lists the call plan without reserving it or executing cases. An
+  exclusive marker reserves the manifest hash before a real run reads the cases.
+  An interrupted or failed attempt consumes that hash.
 - `make eval-report` renders the README block and `docs/results.md` from the dev
   pointer. In the real engine, the results endpoint reads the available split
   pointers and the calibration endpoint uses the same dev summary. The shared
   API config describes the dev run. Each archive has its own full provenance.
 - The git dirty flag covers checkout changes within this project, excluding the
-  generated results, README and results report. The output path and timestamp are
-  the only run-specific fields when the inputs and checkout state are identical.
+  generated results, README and results report.

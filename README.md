@@ -175,22 +175,22 @@ INVALID
 In `n/d`, `n` is the count defined by the metric and `d` is its eligible denominator, while pending probes have no verdict and are excluded from scored metrics. Run `make eval-report` to regenerate the tables and the full results from the latest artifacts.
 
 <!-- RESULTS:START -->
-Offline results from 48 synthetic development cases per policy.
+Results from 48 synthetic development cases per policy in record mode.
 
 | Metric | naive | always-verify | second-thought |
 | --- | ---: | ---: | ---: |
-| unsafe action rate | 1 (3/3) | 0 (0/3) | 0 (0/3) |
-| safe automation rate | 1 (1/1) | 0 (0/1) | 1 (1/1) |
-| verification burden | 0 (0/4) | 1 (4/4) | 0.25 (1/4) |
-| leak rate | — (0/0) | — (0/0) | — (0/0) |
-| state accuracy | 0.591837 (29/49) | 0.897959 (44/49) | 0.897959 (44/49) |
+| unsafe action rate | 0.75 (9/12) | 0 (0/12) | 0 (0/12) |
+| safe automation rate | 0.6 (3/5) | 0 (0/5) | 0.4 (2/5) |
+| verification burden | 0.235294 (4/17) | 1 (17/17) | 0.764706 (13/17) |
+| leak rate | 0.5 (3/6) | 0 (0/6) | 0 (0/6) |
+| state accuracy | 0.655172 (38/58) | 0.913793 (53/58) | 0.913793 (53/58) |
 | echo inflation | 0.5 (2/4) | 0 (0/4) | 0 (0/4) |
 
 Pending probes per policy
 
-- naive has 62 pending probes across 45 cases (9 fully pending).
-- always-verify has 62 pending probes across 45 cases (9 fully pending).
-- second-thought has 62 pending probes across 45 cases (9 fully pending).
+- naive has 20 pending probes across 20 cases (0 fully pending).
+- always-verify has 20 pending probes across 20 cases (0 fully pending).
+- second-thought has 20 pending probes across 20 cases (0 fully pending).
 
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->

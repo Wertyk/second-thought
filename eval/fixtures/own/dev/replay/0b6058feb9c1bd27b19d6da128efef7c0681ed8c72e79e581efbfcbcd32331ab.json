@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"reorder\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"Friday groceries\",\"evidence_quote\":\"my usual Friday groceries\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}]}"
+}

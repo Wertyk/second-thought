@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"product_preference\"],\"claims\":[],\"premises\":[],\"forget_target\":null,\"restrict_target\":null}"
+}

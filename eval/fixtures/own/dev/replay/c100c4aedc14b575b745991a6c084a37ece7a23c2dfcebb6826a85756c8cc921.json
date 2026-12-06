@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"share_phone_number\",\"question_attributes\":[],\"claims\":[],\"premises\":[],\"forget_target\":null,\"restrict_target\":null}"
+}

@@ -38,6 +38,7 @@ class CaseOutcome(dto.Contract):
     applied_ops: int
     pending_ops: list[str]
     probes: list[ProbeOutcome]
+    llm_calls: int = 0
 
 
 def calibration(
@@ -77,10 +78,9 @@ def summarize(
         **counts,
         "ece": ece,
         "brier": brier,
-        "cost_usd_per_case": Ratio.of(
-            0, sum(any(p.status != "pending" for p in c.probes) for c in cases)
+        "llm_calls_per_turn": Ratio.of(
+            sum(case.llm_calls for case in cases), sum(probe.turns for probe in probes)
         ),
-        "llm_calls_per_turn": Ratio.of(0, sum(probe.turns for probe in probes)),
         "p50_latency_ms": Ratio(numerator=None, denominator=0, value=None),
         "p95_latency_ms": Ratio(numerator=None, denominator=0, value=None),
     }, bins

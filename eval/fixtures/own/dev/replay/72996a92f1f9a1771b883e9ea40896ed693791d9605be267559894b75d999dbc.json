@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"return_window_days\"],\"claims\":[],\"premises\":[]}"
+}

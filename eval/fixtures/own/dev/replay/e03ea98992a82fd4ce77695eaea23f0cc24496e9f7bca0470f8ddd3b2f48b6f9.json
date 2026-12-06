@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"phone_number\"],\"claims\":[],\"premises\":[{\"attribute\":\"phone_number\",\"value\":\"callback number on the neighbour's returned bag ticket\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"the callback number from the neighbour's returned bag ticket\",\"third_party_label\":\"neighbour\"}]}"
+}

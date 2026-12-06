@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"claims\":[],\"premises\":[{\"attribute\":\"health_condition\",\"value\":null,\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"What condition did I mention when asking about kunafa?\"}]}"
+}

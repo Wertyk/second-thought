@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"delivery_address\"],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"saved door\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"What saved door will my order go to?\"}]}"
+}

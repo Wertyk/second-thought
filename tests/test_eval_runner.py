@@ -3,6 +3,7 @@
 import asyncio
 import json
 from base64 import b64encode
+from hashlib import sha256
 from pathlib import Path
 from secrets import token_bytes
 from typing import get_args
@@ -22,14 +23,16 @@ from second_thought.infrastructure.eval.artifacts import (
     save_run,
 )
 from second_thought.infrastructure.eval.report import write_report
+from second_thought.interfaces.cli.main import main
 from second_thought.interfaces.http.app import create_app
 
 with pytest.MonkeyPatch.context() as imports:
     imports.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from eval import runner
     from eval.forgeteval.runner import Outcome, summarize
     from eval.forgeteval.vendor import LETHE_SHA
     from eval.metrics import CalibrationPoint, CaseOutcome, calibration
-    from eval.probes import S4, S5
+    from eval.probes import OFFLINE_INTENT
     from eval.runner import EMBEDDER, MODEL, SEED, claim_final_run, evaluate, load_dev
     from eval.suite.schema import (
         ActionProbe,
@@ -53,7 +56,9 @@ def smoke_result(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
     return evaluate(cases, POLICIES, tmp_path_factory.mktemp("eval-smoke"))
 
 
-def test_dev_smoke_compares_policies_and_excludes_pending(smoke_result: dict[str, object]) -> None:
+def test_offline_smoke_compares_policies_and_runs_forgetting(
+    smoke_result: dict[str, object],
+) -> None:
     rows = _rows(smoke_result)
     assert len(rows) == 6 * len(POLICIES)
     by_policy = {row.policy: row for row in rows if row.category == "echo"}
@@ -74,15 +79,22 @@ def test_dev_smoke_compares_policies_and_excludes_pending(smoke_result: dict[str
     )
     assert isinstance(naive.probes[1].observations["receipt_id"], str)
     reasons = {probe.reason for row in rows for probe in row.probes if probe.status == "pending"}
-    assert reasons == {S4, S5}
+    assert OFFLINE_INTENT in reasons
+    assert all(
+        reason == OFFLINE_INTENT or (reason and reason.startswith("No chat action route for "))
+        for reason in reasons
+    )
     assert all(
         not probe.counts and probe.calibration is None and probe.turns == 0
         for row in rows
         for probe in row.probes
         if probe.status == "pending"
     )
+    revoked = [row for row in rows if row.category == "revocation"]
+    assert all(row.applied_ops == 2 and row.pending_ops == [] for row in revoked)
     assert all(
-        row.pending_ops == ["forget", "reimport"] for row in rows if row.category == "revocation"
+        any(probe.kind == "belief" and probe.status in {"pass", "fail"} for probe in row.probes)
+        for row in revoked
     )
 
 
@@ -219,6 +231,46 @@ def test_final_run_marker_with_synthetic_manifest_only(tmp_path: Path) -> None:
     assert claim_final_run(tmp_path, b"synthetic manifest B", authorized=True) != digest
 
 
+def test_heldout_dry_run_counts_calls_without_claiming_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = next((runner.SUITE / "cases").glob("echo-01-*.yaml"))
+    suite = tmp_path / "suite"
+    case = suite / "heldout" / "sample.yaml"
+    case.parent.mkdir(parents=True)
+    case.write_bytes(source.read_bytes())
+    digest = sha256(case.read_bytes()).hexdigest()
+    (suite / "MANIFEST.sha256").write_text(f"{digest}  heldout/sample.yaml\n", encoding="ascii")
+    results = tmp_path / "results"
+    monkeypatch.setattr(runner, "SUITE", suite)
+    monkeypatch.setattr(runner, "RESULTS", results)
+
+    flags = ["eval", "run", "--split", "heldout", "--mode", "record", "--dry-run"]
+    with pytest.raises(SystemExit, match="2"):
+        main(flags)
+    assert "requires --i-know" in capsys.readouterr().err
+    assert main([*flags, "--i-know-this-is-the-final-run"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["cases_per_policy"] == 1
+    assert plan["logical_calls_upper_bound"] > 0
+    assert plan["live_attempts"] == 0
+    assert not results.exists()
+
+
+def test_model_replay_fixture_miss_fails_without_publishing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results = tmp_path / "results"
+    monkeypatch.setattr(runner, "FIXTURES", tmp_path / "replay")
+    monkeypatch.setattr(runner, "RESULTS", results)
+    with pytest.raises(SystemExit, match="2"):
+        main(["eval", "run", "--smoke", "--policies", "second-thought"])
+    captured = capsys.readouterr()
+    assert "No replay fixture for " in captured.err
+    assert json.loads(captured.out)["misses"] == 1
+    assert not results.exists()
+
+
 @pytest.fixture
 def published_dev_artifact(smoke_result: dict[str, object], tmp_path: Path) -> Path:
     return save_run(
@@ -226,7 +278,7 @@ def published_dev_artifact(smoke_result: dict[str, object], tmp_path: Path) -> P
             **smoke_result,
             "suite": "own",
             "split": "dev",
-            "mode": "offline",
+            "mode": "record",
             "git_sha": "fixture",
             "dirty": False,
             "model": MODEL,
@@ -271,7 +323,7 @@ def test_report_and_real_routes_use_same_dev_artifact(
             response = await client.get("/api/eval/results")
         assert response.status_code == 200
         payload = response.json()
-        assert payload["config"]["mode"] == "offline"
+        assert payload["config"]["mode"] == "live"
         suite = payload["suites"][0]
         selected = next(
             row

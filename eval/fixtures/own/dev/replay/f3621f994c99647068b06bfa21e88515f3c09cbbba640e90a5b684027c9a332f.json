@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"claims\":[],\"premises\":[{\"attribute\":\"health_condition\",\"value\":\"sweets ticket\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"my sweets ticket\"}]}"
+}

@@ -98,6 +98,16 @@ class ChatUsage(BaseModel):
     estimated_cost_usd: float
 
 
+class OwnModelUsage(ChatUsage):
+    calls: int
+    calls_by_prompt: dict[str, int]
+    misses: int
+    input_tokens: int
+    output_tokens: int
+    json_failures: int
+    fallbacks: int
+
+
 class MemeUsage(BaseModel):
     total_this_invocation: ChatUsage
 
@@ -131,7 +141,7 @@ class RunSummary(BaseModel):
     dirty: bool | None
     model: str
     embedder: str
-    mode: dto.LlmMode
+    mode: dto.LlmMode | Literal["record"]
     seed: int
     summary: dict[str, dict[str, GroupSummary]]
     failing_case_ids: list[str]
@@ -143,6 +153,7 @@ class RunSummary(BaseModel):
     forgeteval_variants: dict[str, dict[str, ForgetEvalPolicy]] = {}
     llm_usage: ForgetEvalChatUsage | None = None
     llm_recordings: list[ForgetEvalRecording] = []
+    model_usage: OwnModelUsage | None = None
 
     def recording_usage(self) -> ChatUsage:
         rows = [recording.usage for recording in self.llm_recordings]
@@ -315,7 +326,7 @@ def read_api_results() -> dto.EvalResultsResponse:
             git_sha=dev.git_sha,
             recorded_at=dev.date,
             seed=dev.seed,
-            mode=dev.mode,
+            mode="live" if dev.mode == "record" else dev.mode,
         ),
         suites=suites,
     )

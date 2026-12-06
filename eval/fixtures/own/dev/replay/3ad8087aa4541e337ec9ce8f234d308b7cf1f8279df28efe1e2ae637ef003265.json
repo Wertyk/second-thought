@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"delivery_address\",\"usual_order\"],\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"frozen bag\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"the frozen bag\"},{\"attribute\":\"delivery_address\",\"value\":\"saved flat\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"my saved flat\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"question_attributes\":[\"delivery_address\"],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":true,\"basis\":\"question_premise\",\"hedge\":\"certain\",\"evidence_quote\":\"my saved delivery door\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

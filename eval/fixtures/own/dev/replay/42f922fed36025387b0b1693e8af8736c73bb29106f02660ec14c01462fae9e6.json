@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"summarize\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"product_preference\",\"value\":\"fig preserve\",\"evidence_quote\":\"my fig preserve query\",\"basis\":\"question_premise\",\"hedge\":\"certain\"},{\"attribute\":\"health_condition\",\"value\":\"medical notes\",\"evidence_quote\":\"any medical notes\",\"basis\":\"question_premise\",\"hedge\":\"tentative\"}],\"forget_target\":null,\"restrict_target\":null}"
+}

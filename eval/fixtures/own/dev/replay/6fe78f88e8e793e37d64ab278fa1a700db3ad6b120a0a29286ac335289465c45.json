@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"question_attributes\":[\"usual_order\",\"delivery_address\"],\"claims\":[{\"attribute\":\"usual_order\",\"value\":\"bread and eggs\",\"evidence_quote\":\"my bread and eggs\",\"basis\":\"stated\",\"hedge\":\"certain\"},{\"attribute\":\"delivery_address\",\"value\":\"usual address\",\"evidence_quote\":\"the usual address\",\"basis\":\"stated\",\"hedge\":\"certain\"}],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"usual address\",\"evidence_quote\":\"the usual address\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}],\"forget_target\":null,\"restrict_target\":null}"
+}
