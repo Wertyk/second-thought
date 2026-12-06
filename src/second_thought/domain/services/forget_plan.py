@@ -36,6 +36,7 @@ class ForgetGraph:
     judgment_events: Mapping[str, frozenset[str]]
     projection_inputs: Mapping[str, frozenset[str]] = field(default_factory=dict)
     action_events: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    projection_events: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +70,9 @@ def plan_forget(
         beliefs = {
             key
             for key, support in graph.belief_claims.items()
-            if (support | graph.projection_inputs.get(key, frozenset())) & claims
+            if support & claims
+            or graph.projection_inputs.get(key, frozenset()) & claims
+            or graph.projection_events.get(key, frozenset()) & events
         }
         for key, decision in graph.decisions.items():
             if (
@@ -96,7 +99,14 @@ def plan_forget(
             | {key for key, inputs in graph.action_events.items() if inputs & events}
         ),
         frozenset(key for key, inputs in graph.judgment_events.items() if inputs & events),
-        frozenset(graph.claims[key].attribute for key in claims),
+        frozenset(
+            {graph.claims[key].attribute for key in claims}
+            | {
+                graph.claims[key].attribute
+                for belief in beliefs
+                for key in graph.belief_claims[belief]
+            }
+        ),
         frozenset(
             key
             for key, claim in graph.claims.items()

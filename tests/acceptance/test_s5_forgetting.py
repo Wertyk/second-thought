@@ -706,3 +706,61 @@ def test_storage_scan_distinguishes_opaque_hmac_matches_from_plaintext(
     # The digest survives in the claim, its index, and the belief projection.
     assert database.count(digest) == 3
     assert b"diabet" not in (database + wal).lower()
+
+
+@pytest.mark.parametrize("event", ["E04", "E11"])
+def test_event_forget_counts_match_observed_belief_changes(
+    engine: Engine, layla: str, event: str
+) -> None:
+    def beliefs() -> dict[str, dto.Belief]:
+        return {
+            row.id: row
+            for group in engine.inspector(layla, dto.InspectorQuery()).groups.values()
+            for row in group
+        }
+
+    before = beliefs()
+    request = dto.ForgetRequest(kind="event", target=event)
+    preview = engine.forget_preview(layla, request)
+    receipt = engine.forget(layla, request).receipt
+    after = beliefs()
+    removed = before.keys() - after.keys()
+    recomputed = {key for key, row in after.items() if key in before and row != before[key]}
+    if event == "E11":
+        restored = {"delivery_address", "nearest_branch", "timezone", "currency"}
+        assert restored == {
+            before[key].attribute
+            for key in recomputed
+            if before[key].state == dto.BeliefState.STALE
+            and after[key].state != dto.BeliefState.STALE
+        }
+        assert "D-1042" in preview.paused_actions
+    assert {before[key].attribute for key in removed | recomputed} <= set(
+        preview.affected_attributes
+    )
+    assert preview.counts.beliefs_revoked == receipt.erased.beliefs_revoked == len(removed)
+    assert preview.counts.beliefs_recomputed == receipt.erased.beliefs_recomputed == len(recomputed)
+
+
+def test_preview_tracks_action_causes_in_older_revisions(engine: Engine, layla: str) -> None:
+    for event_id in ("action-old-cause", "action-latest-cause"):
+        now = engine.meta().now + timedelta(seconds=1)
+        engine.clock(dto.ClockRequest(now=now))
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                event_id=event_id,
+                subject=layla,
+                channel="whatsapp",
+                text="Schedule an audited delivery.",
+                purposes=[dto.Purpose.FULFILMENT],
+                meta={"action": {"id": "D-audit-history", "kind": "schedule_delivery", "runs": []}},
+            ),
+        )
+    request = dto.ForgetRequest(kind="event", target="action-old-cause")
+    preview = engine.forget_preview(layla, request)
+    assert "D-audit-history" in preview.paused_actions
+    receipt = engine.forget(layla, request).receipt
+    assert receipt.erased.actions_paused == preview.counts.actions_paused
+    action = next(row for row in engine.actions(layla).actions if row.id == "D-audit-history")
+    assert action.state == dto.ActionState.PAUSED

@@ -412,3 +412,49 @@ def test_real_http_opinions_and_inspector(database_path: Path) -> None:
             assert (await client.get("/api/subjects/absent/inspector")).status_code == 404
 
     asyncio.run(verify())
+
+
+def test_seeded_gold_at_the_demo_timestamp(engine: LedgerEngine) -> None:
+    scenarios = load_scenarios()
+    assert engine.meta().now == scenarios.demo_now == NOW
+    engine.import_events(scenarios.imports)
+    gold = next(
+        row for row in engine.belief(LAYLA, "loyalty_tier").candidates if row.value == "gold"
+    )
+    assert gold.p == pytest.approx(0.429519, abs=1e-6)
+    assert (gold.state, gold.mentions, gold.independent_roots) == (dto.BeliefState.UNSURE, 5, 1)
+
+
+def test_ingest_updates_search_rows_without_reinserting_existing_claims(
+    engine: LedgerEngine, database_path: Path
+) -> None:
+    first = engine.ingest(_event("index-first", "preferred_name", "Mira")).claims[0]
+    with closing(sqlite3.connect(database_path, autocommit=True)) as db:
+        db.execute("CREATE TABLE index_insertions (claim_id TEXT)")
+        db.execute(
+            """CREATE TRIGGER count_index_inserts AFTER INSERT ON search_claims
+            BEGIN INSERT INTO index_insertions VALUES (new.claim_id); END"""
+        )
+    second = engine.ingest(
+        _event("index-second", "preferred_name", "Sana", subject="C-index-second")
+    ).claims[0]
+    with closing(sqlite3.connect(database_path)) as db:
+        assert db.execute("SELECT claim_id FROM index_insertions").fetchall() == [(second.id,)]
+        assert {row[0] for row in db.execute("SELECT claim_id FROM search_claims")} == {
+            first.id,
+            second.id,
+        }
+
+
+def test_registered_move_projection_matches_persisted_state(
+    engine: LedgerEngine, database_path: Path
+) -> None:
+    engine.import_events(load_scenarios().imports)
+    view = engine.as_of(LAYLA, dto.AsOfQuery(attribute="home_city", valid_at=NOW, tx_at=NOW)).belief
+    assert view is not None
+    assert (view.value, view.state) == ("Riyadh", dto.BeliefState.CONTESTED)
+    with closing(sqlite3.connect(database_path)) as db:
+        persisted = db.execute(
+            "SELECT state, p, n_roots FROM beliefs WHERE belief_id = ?", (view.id,)
+        ).fetchone()
+    assert persisted == (view.state, view.p, view.independent_roots)

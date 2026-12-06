@@ -429,44 +429,96 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         history = {}
         action_beliefs: dict[str, set[str]] = defaultdict(set)
         action_events: dict[str, set[str]] = defaultdict(set)
-        action_values: dict[tuple[str, bytes], str] = {
-            (row["attribute"], row["value_key"]): self.beliefs.identity_for_claim(row)
-            for row in claims.values()
-        }
+        action_values: dict[tuple[str, bytes], set[str]] = defaultdict(set)
+        for row in claims.values():
+            action_values[row["attribute"], row["value_key"]].add(
+                self.beliefs.identity_for_claim(row)
+            )
         for action in self.operations.action_history(subject):
             history[action.action.id] = action
             if (cause := action.action.cause_event_id) is not None:
                 action_events[action.action.id].add(cause)
             for attr, value in action.values.items():
                 key = self.vault.value_key(subject, attr, _canonical(value, attr))
-                if (belief_id := action_values.get((attr, key))) is not None:
-                    action_beliefs[action.action.id].add(belief_id)
+                action_beliefs[action.action.id].update(action_values[attr, key])
         for row in conn.execute(
             """SELECT u.action_id, u.belief_id FROM action_uses u JOIN actions a USING(action_id)
             WHERE a.subject_id = ? AND u.belief_id IS NOT NULL""",
             (subject,),
         ):
             action_beliefs[row["action_id"]].add(row["belief_id"])
-        belief_claims: dict[str, set[str]] = defaultdict(set)
-        evidence = {}
-        for key, row in claims.items():
-            parent = row["parent_claim_id"]
-            evidence[key] = Evidence(
+        evidence = {
+            key: Evidence(
                 row["event_id"],
                 row["attribute"],
                 _independent(row),
-                premises.get(key, frozenset()) | ({parent} if parent is not None else set()),
+                premises.get(key, frozenset())
+                | ({parent} if (parent := row["parent_claim_id"]) is not None else set()),
             )
-            if row["status"] == "active":
-                belief_claims[self.beliefs.identity_for_claim(row)].add(key)
+            for key, row in claims.items()
+        }
+        belief_claims, projection_inputs, projection_events = self._projection_links(
+            conn, subject, claims
+        )
         return ForgetGraph(
             evidence,
             _links(conn.execute("SELECT child_event_id, parent_event_id FROM event_links")),
-            {key: frozenset(value) for key, value in belief_claims.items()},
+            belief_claims,
             decisions,
             {key: frozenset(value) for key, value in action_beliefs.items()},
             inputs,
+            projection_inputs=projection_inputs,
+            action_events={key: frozenset(value) for key, value in action_events.items()},
+            projection_events=projection_events,
         ), history
+
+    def _projection_links(
+        self, conn: Connection, subject: str, claims: dict[str, Row]
+    ) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+        belief_claims: dict[str, set[str]] = defaultdict(set)
+        scopes: dict[tuple[str, str, str | None], dict[bytes, str]] = defaultdict(dict)
+        claims_by_value: dict[bytes, set[str]] = defaultdict(set)
+        for key, row in claims.items():
+            value = row["value_key"]
+            claims_by_value[value].add(key)
+            if row["status"] == "active":
+                belief = self.beliefs.identity_for_claim(row)
+                belief_claims[belief].add(key)
+                scopes[row["attribute"], row["scope_kind"], row["scope_ref"]][value] = belief
+        projection_inputs: dict[str, frozenset[str]] = {}
+        for (attribute, _, _), beliefs in scopes.items():
+            if (
+                spec := self.registry.attributes.get(attribute)
+            ) and spec.cardinality == "functional":
+                rivals = frozenset(
+                    claim for belief in beliefs.values() for claim in belief_claims[belief]
+                )
+                projection_inputs.update(dict.fromkeys(beliefs.values(), rivals))
+
+        invalidation_claims: dict[str, set[str]] = defaultdict(set)
+        projection_events: dict[str, set[str]] = defaultdict(set)
+        for row in conn.execute(
+            """SELECT attribute, scope_kind, scope_ref, value_key, cause_claim_id, cleared_by
+            FROM invalidations WHERE subject_id = ?""",
+            (subject,),
+        ):
+            scope = (row["attribute"], row["scope_kind"], row["scope_ref"])
+            value = row["value_key"]
+            dependencies = claims_by_value[value] | (
+                {row["cause_claim_id"], row["cleared_by"]} & claims.keys()
+            )
+            for key, belief in scopes.get(scope, {}).items():
+                if value is None or value == key:
+                    invalidation_claims[belief].update(dependencies)
+                    if row["cleared_by"] is not None:
+                        projection_events[belief].add(row["cleared_by"])
+        for belief, dependencies in invalidation_claims.items():
+            projection_inputs[belief] = projection_inputs.get(belief, frozenset()) | dependencies
+        return (
+            {key: frozenset(value) for key, value in belief_claims.items()},
+            projection_inputs,
+            {key: frozenset(value) for key, value in projection_events.items()},
+        )
 
     def _erased_deks(  # noqa: PLR0913, PLR0917
         self,
@@ -743,13 +795,15 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             conn.execute("VACUUM")
             _checkpoint(conn)
             wal = self.path.with_name(f"{self.path.name}-wal")
-            wal_contents = b""
-            with suppress(FileNotFoundError):
-                wal_contents = wal.read_bytes()
+            wal_size = 0
+            wal_hits = 0
+            with suppress(FileNotFoundError), wal.open("rb") as stream:
+                wal_size = wal.stat().st_size
+                wal_hits = count_raw_hits(stream, tokens)
         storage_hits = None
         if tokens:
-            storage_hits = count_raw_hits(self.path.read_bytes(), tokens)
-            storage_hits += count_raw_hits(wal_contents, tokens)
+            with self.path.open("rb") as stream:
+                storage_hits = count_raw_hits(stream, tokens) + wal_hits
             with self.db.snapshot() as conn:
                 storage_hits += count_short_text_hits(conn, self.vault, tokens)
         return dto.Hygiene(
@@ -758,7 +812,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             secure_delete=secure,
             wal_checkpointed=True,
             vacuumed=True,
-            wal_bytes_after=len(wal_contents),
+            wal_bytes_after=wal_size,
             storage_hits=storage_hits,
         )
 

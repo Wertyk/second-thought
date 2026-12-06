@@ -1,8 +1,10 @@
 """Regression coverage for turn staging, scoped answers, and privacy receipts."""
 
+import asyncio
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -10,13 +12,16 @@ from typing import cast
 import pytest
 from fastapi.testclient import TestClient
 
+from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.ports.models import ReplayMiss
+from second_thought.application.ports.storage import SearchRequest
 from second_thought.application.use_cases.engine import Engine
 from second_thought.application.use_cases.ingest_event import EventImport
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.llm.replay import ReplayEntry, ReplayFixtures
+from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 from second_thought.interfaces.http.app import create_app
 
@@ -150,6 +155,61 @@ def test_phrasing_failure_rolls_back_action_and_retries_same_turn(
         ).fetchone() == (1,)
 
 
+def test_turn_capture_indexes_incrementally_and_rolls_back_until_receipt_commits(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = cast("LedgerEngine", engine)
+    path = ledger.session_db_path()
+    with closing(sqlite3.connect(path, autocommit=True)) as conn:
+        conn.executescript(
+            """CREATE TABLE original_search_rows AS SELECT claim_id FROM search_claims;
+            CREATE TRIGGER keep_original_index_rows BEFORE INSERT ON search_claims
+            WHEN new.claim_id IN (SELECT claim_id FROM original_search_rows)
+            BEGIN SELECT RAISE(ABORT, 'existing claim was reindexed'); END;"""
+        )
+
+    request = _message("C-audit-turn-index", "My name is Asterledger.")
+    get = ReplayFixtures.get
+    responses: dict[str, ReplayEntry] = {}
+    monkeypatch.setattr(
+        ReplayFixtures, "get", lambda self, key: responses.get(key) or get(self, key)
+    )
+    for response in (
+        '{"intent":"smalltalk"}',
+        '{"claims":[{"attribute":"preferred_name","value":"Asterledger",'
+        '"evidence_quote":"My name is Asterledger."}]}',
+        '{"reply":"Thanks for telling me."}',
+    ):
+        with pytest.raises(ReplayMiss) as missing:
+            ledger.chat_turn(request)
+        responses[missing.value.key] = ReplayEntry(response=response)
+
+    pending = _pending_id(path, request.subject)
+    new_index_rows = (
+        "SELECT claim_id FROM search_claims EXCEPT SELECT claim_id FROM original_search_rows"
+    )
+    with closing(sqlite3.connect(path)) as conn:
+        assert not conn.execute("SELECT 1 FROM claims WHERE event_id = ?", (pending,)).fetchall()
+        assert conn.execute(new_index_rows).fetchone() is None
+        assert not conn.execute(
+            "SELECT 1 FROM decisions WHERE turn_event_id = ?", (pending,)
+        ).fetchall()
+
+    turn = ledger.chat_turn(request).second_thought
+    assert turn is not None
+    assert [trace.prompt for trace in turn.receipt.llm] == [
+        "understand_turn@v1",
+        "extract_claims@v1",
+        "phrase_answer@v1",
+    ]
+    assert ledger.receipt(turn.receipt.id) == turn.receipt
+    with closing(sqlite3.connect(path)) as conn:
+        (added,) = conn.execute(new_index_rows).fetchall()
+        assert conn.execute("SELECT event_id FROM claims WHERE claim_id = ?", added).fetchone() == (
+            pending,
+        )
+
+
 def test_forgetting_turn_preserves_unrelated_understanding_judgment(
     engine: Engine, layla: str, scenarios: ScenarioSet
 ) -> None:
@@ -211,6 +271,63 @@ def test_eid_turn_and_probe_retrieve_same_purpose_scoped_evidence(
         assert actual.receipt.relied_on == probe.receipt.relied_on
         assert {row.value for row in actual.receipt.relied_on} == {"Eid coffee"}
         assert "Eid coffee" in actual.reply
+
+
+def test_chat_and_probe_retrieval_apply_both_clocks_and_exact_scope(
+    scenarios: ScenarioSet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    registry = load_registry()
+    attributes = dict(
+        registry.attributes,
+        product_preference=replace(
+            registry.attributes["product_preference"], scope_kinds=("account",)
+        ),
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "load_registry",
+        lambda *_args, **_kwargs: replace(registry, attributes=attributes),
+    )
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_MODE", "replay")
+    monkeypatch.setenv("REPLAY_MISS", "error")
+    monkeypatch.setenv("DEMO_NOW", scenarios.demo_now.isoformat())
+    subject, purpose = "C-audit-turn-scope", dto.Purpose.RECOMMENDATIONS
+    request = _message(subject, "Suggest an Eid gift box with dates.", purpose)
+    with _seeded(scenarios) as (ledger, _):
+        now = ledger.meta().now
+        for value, observed_at, meta in (
+            ("Eid coffee", now - timedelta(hours=2), {}),
+            ("Eid dates", now + timedelta(hours=1), {}),
+            ("Eid gift box dates", now, {"scope": {"kind": "account", "ref": "account-b"}}),
+        ):
+            result = ledger.ingest(
+                dto.EventRequest(
+                    subject=subject,
+                    channel="whatsapp",
+                    observed_at=observed_at,
+                    fields={"product_preference": value},
+                    purposes=[purpose],
+                    meta=meta,
+                )
+            )
+        scoped_query = SearchRequest(subject, purpose, request.text, account_ref="account-b")
+        direct = asyncio.run(ledger.search(scoped_query))
+        assert [hit.id for hit in direct.hits] == [result.claims[0].id]
+
+        for when, expected in (
+            (now - timedelta(hours=3), []),
+            (now - timedelta(hours=1), []),
+            (now, ["Eid coffee"]),
+            (now + timedelta(hours=1), ["Eid dates"]),
+        ):
+            ledger.clock(dto.ClockRequest(now=when))
+            probe = ledger.probe_turn(request).second_thought
+            turn = ledger.chat_turn(request).second_thought
+            assert probe is not None
+            assert turn is not None
+            assert [row.value for row in turn.receipt.relied_on] == expected
+            assert probe.receipt.relied_on == turn.receipt.relied_on
 
 
 def test_free_text_phone_erasure_uses_the_existing_preview(engine: Engine, layla: str) -> None:

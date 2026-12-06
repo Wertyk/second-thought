@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import JsonValue
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import KeyVault
+from second_thought.application.ports.storage import Clock, KeyVault
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
@@ -17,7 +17,7 @@ from second_thought.domain.services.forget_plan import in_category
 from second_thought.domain.services.normalization import normalized_key
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 from second_thought.infrastructure.sqlite.learning import SQLiteLearning
-from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
+from second_thought.infrastructure.sqlite.ledger import SQLiteLedger, purpose_consent_allows
 
 TERMINAL_ACTIONS = {dto.ActionState.EXECUTED, dto.ActionState.CANCELLED}
 
@@ -29,12 +29,18 @@ class _ActionBody(dto.Contract):
 
 class SQLiteOperations:
     def __init__(
-        self, database: SQLiteDatabase, ledger: SQLiteLedger, vault: KeyVault, registry: Registry
+        self,
+        database: SQLiteDatabase,
+        ledger: SQLiteLedger,
+        vault: KeyVault,
+        registry: Registry,
+        clock: Clock,
     ) -> None:
         self._db = database
         self._ledger = ledger
         self._vault = vault
         self._registry = registry
+        self._clock = clock
         self.learning = SQLiteLearning(database, registry)
 
     def actions(
@@ -222,6 +228,19 @@ class SQLiteOperations:
                 WHERE subject_id = ? AND lifted_at IS NULL""",
                 (row["subject_id"],),
             ).fetchall()
+            now = self._clock.now()
+            denied = any(
+                not purpose_consent_allows(
+                    connection,
+                    self._registry,
+                    self._vault,
+                    row["subject_id"],
+                    purpose,
+                    valid_at=now,
+                    tx_at=now,
+                )
+                for purpose in purposes
+            )
             attributes = {item.attribute for item in receipt.relied_on}
             attributes.update(attr for branch in receipt.branches for attr in branch.assignment)
             attributes.update(check.attribute for check in receipt.premise_checks)
@@ -235,7 +254,7 @@ class SQLiteOperations:
                     for r in restrictions
                 )
             }
-            if not excluded:
+            if not denied and not excluded:
                 return receipt
             # A decision, premise check or branch can encode the same restricted value.
             return receipt.model_copy(
@@ -252,7 +271,8 @@ class SQLiteOperations:
                     ),
                     "excluded": dto.Excluded(
                         revoked=receipt.excluded.revoked,
-                        restricted=receipt.excluded.restricted + len(excluded),
+                        restricted=receipt.excluded.restricted
+                        + (len(attributes) if denied else len(excluded)),
                     ),
                 }
             )

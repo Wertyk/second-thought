@@ -431,3 +431,107 @@ def test_rrf_fuses_before_truncating_the_result(ledger: _Ledger) -> None:
     result = asyncio.run(search.search(SearchRequest(_SUBJECT, dto.Purpose.SUPPORT, "target")))
     assert len(result.hits) == 8
     assert {hit.id: hit.score for hit in result.hits}[combined] == pytest.approx(2 / 69)
+
+
+def test_search_rewinds_to_before_observation_and_recording(ledger: _Ledger) -> None:
+    observed = _NOW - timedelta(days=2)
+    result = ledger.ingest.execute(
+        dto.EventRequest(
+            event_id="recorded-later",
+            channel="chat",
+            subject=_SUBJECT,
+            observed_at=observed,
+            fields={"preferred_name": "Mira"},
+        )
+    )
+    search = SQLiteHybridSearch(
+        ledger.db, ledger.registry, ledger.vault, HashingEmbedder(), ledger.clock
+    )
+    request = SearchRequest(_SUBJECT, dto.Purpose.SUPPORT, "Mira")
+    assert [hit.id for hit in asyncio.run(search.search(request)).hits] == [result.claims[0].id]
+    for when in (observed - timedelta(days=1), observed, _NOW - timedelta(milliseconds=1)):
+        ledger.clock.set(when)
+        assert not asyncio.run(search.search(request)).hits
+    ledger.clock.set(_NOW)
+    future = _NOW + timedelta(days=1)
+    later = ledger.ingest.execute(
+        dto.EventRequest(
+            event_id="observed-later",
+            channel="chat",
+            subject=_SUBJECT,
+            observed_at=future,
+            fields={"preferred_name": "Sana"},
+        )
+    )
+    assert [hit.id for hit in asyncio.run(search.search(request)).hits] == [result.claims[0].id]
+    ledger.clock.set(future)
+    assert {hit.id for hit in asyncio.run(search.search(request)).hits} == {
+        result.claims[0].id,
+        later.claims[0].id,
+    }
+
+
+@pytest.mark.parametrize(
+    ("attribute", "kind", "value", "purpose"),
+    [
+        ("authorized_pickup", "household", "Mira", dto.Purpose.FULFILMENT),
+        ("loyalty_tier", "account", "gold", dto.Purpose.SUPPORT),
+        ("return_window_days", "policy", 21, dto.Purpose.SUPPORT),
+    ],
+)
+def test_ingested_scope_references_filter_search(
+    ledger: _Ledger, attribute: str, kind: str, value: dto.JsonValue, purpose: dto.Purpose
+) -> None:
+    search = SQLiteHybridSearch(
+        ledger.db, ledger.registry, ledger.vault, HashingEmbedder(), ledger.clock
+    )
+    claim_ids = {}
+    for ref in ("first", "second"):
+        result = ledger.ingest.execute(
+            dto.EventRequest(
+                event_id=f"{kind}-{ref}",
+                channel="chat",
+                subject=_SUBJECT,
+                fields={attribute: value},
+                meta={"scope": {"kind": kind, "ref": ref}},
+                purposes=[purpose],
+            )
+        )
+        claim_ids[ref] = result.claims[0].id
+
+    for ref, claim_id in claim_ids.items():
+        request = SearchRequest(_SUBJECT, purpose, str(value), **{f"{kind}_ref": ref})
+        assert [hit.id for hit in asyncio.run(search.search(request)).hits] == [claim_id]
+    assert not asyncio.run(search.search(SearchRequest(_SUBJECT, purpose, str(value)))).hits
+
+
+def test_legacy_account_claim_cannot_match_an_explicit_account(ledger: _Ledger) -> None:
+    claim = ledger.add("legacy-account", fields={"loyalty_tier": "gold"})
+    search = SQLiteHybridSearch(
+        ledger.db, ledger.registry, ledger.vault, HashingEmbedder(), ledger.clock
+    )
+    request = SearchRequest(_SUBJECT, dto.Purpose.SUPPORT, "gold")
+    assert [hit.id for hit in asyncio.run(search.search(request)).hits] == [claim]
+    assert not asyncio.run(search.search(replace(request, account_ref="different-account"))).hits
+
+
+def test_retrieval_embeds_only_new_documents_when_model_is_unchanged(ledger: _Ledger) -> None:
+    ledger.add("initial", fields={"preferred_name": "Mira"})
+    document_counts = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return _tags()
+        inputs = json.loads(request.content)["input"]
+        if inputs[0].startswith("search_document:"):
+            document_counts.append(len(inputs))
+        return httpx.Response(200, json={"embeddings": [[1.0, 0.0] for _ in inputs]})
+
+    embedder = OllamaEmbedder(_HOST, expected_dim=2, transport=httpx.MockTransport(respond))
+    search = SQLiteHybridSearch(ledger.db, ledger.registry, ledger.vault, embedder, ledger.clock)
+    request = SearchRequest(_SUBJECT, dto.Purpose.SUPPORT, "Mira")
+    first = asyncio.run(search.search(request))
+    second_id = ledger.add("added", fields={"preferred_name": "Mira"})
+    second = asyncio.run(search.search(request))
+    assert {hit.id for hit in second.hits} == {first.hits[0].id, second_id}
+    assert document_counts == [1, 1]

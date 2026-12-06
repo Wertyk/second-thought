@@ -1,7 +1,9 @@
 import json
+from io import BytesIO
 from pathlib import Path
 from random import Random
 from secrets import token_bytes
+from typing import override
 
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
@@ -40,3 +42,17 @@ def test_short_scan_checks_fts_and_decoded_receipt_text(tmp_path: Path) -> None:
             ),
         )
         assert count_short_text_hits(conn, vault, (b"t2d",)) == 2
+
+
+def test_raw_scan_streams_boundary_spanning_matches_without_double_counting() -> None:
+    class ShortReads(BytesIO):
+        @override
+        def read(self, size: int | None = -1, /) -> bytes:
+            assert size is not None
+            assert size > 0
+            return super().read(min(size, 5))
+
+    raw = b"___AAaaaaaAAAAA_BoUnDaRy_boundary___"
+    tokens = (b"aaaaaa", b"boundary", b"short")
+    with ShortReads(raw) as stream:
+        assert count_raw_hits(stream, tokens) == count_raw_hits(raw, tokens) == 4

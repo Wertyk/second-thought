@@ -39,6 +39,10 @@ class Projection(Protocol):
         self, subject: str, attribute: str, *, valid_at: datetime, tx_at: datetime
     ) -> list[dto.Belief]: ...
 
+    def purpose_allowed(
+        self, subject: str, purpose: dto.Purpose, *, valid_at: datetime, tx_at: datetime
+    ) -> bool: ...
+
     def baseline(self, subject: str, attribute: str) -> BaselineFact | None: ...
     def baseline_events(self, subject: str) -> dict[str, dto.EventRequest]: ...
 
@@ -154,12 +158,16 @@ class ReadBeliefs:
                     groups.setdefault(belief.category, []).append(belief)
             policies = self._privacy
             if (purpose := query.purpose) is not None:
-                events = [
-                    event
-                    for event in events
-                    if purpose in event.purposes
-                    and (policies is None or policies.event_visible(event.id, purpose))
-                ]
+                events = (
+                    [
+                        event
+                        for event in events
+                        if purpose in event.purposes
+                        and (policies is None or policies.event_visible(event.id, purpose))
+                    ]
+                    if self.purpose_allowed(subject, purpose, now)
+                    else []
+                )
             revoked = policies.revoked(subject) if policies else []
             restrictions = policies.restrictions(subject) if policies else []
             pending = policies.pending(subject) if policies else []
@@ -171,6 +179,9 @@ class ReadBeliefs:
             pending_consents=pending,
             events=events,
         )
+
+    def purpose_allowed(self, subject: str, purpose: dto.Purpose, now: datetime) -> bool:
+        return self.projection.purpose_allowed(subject, purpose, valid_at=now, tx_at=now)
 
     def restricted(self, subject: str, attribute: str, purpose: dto.Purpose) -> bool:
         spec = self._registry.attributes.get(attribute)

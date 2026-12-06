@@ -154,6 +154,7 @@ class LedgerEngine:
             actions=[
                 row.action
                 for row in self._operations.actions(subject, agent, valid_at=now, tx_at=now)
+                if self._beliefs.purpose_allowed(subject, row.action.purpose, now)
             ]
         )
 

@@ -643,7 +643,7 @@ def _assemble_ledger(  # noqa: PLR0913
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
     clock = SimClock(now)
-    operations = SQLiteOperations(database, store, vault, registry)
+    operations = SQLiteOperations(database, store, vault, registry, clock)
     baseline_db = SQLiteDatabase(path.with_suffix(".baseline.db"), initialize=not seeded)
     baseline = SQLiteBaseline(baseline_db, SQLiteKeyVault(baseline_db, master_key))
     if not seeded:

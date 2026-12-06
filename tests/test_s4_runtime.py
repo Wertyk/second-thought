@@ -5,6 +5,8 @@ import json
 import socket
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
 from datetime import timedelta
 from os import getenv
 from pathlib import Path
@@ -19,6 +21,9 @@ from pydantic import JsonValue
 from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.ports.models import ReplayMiss
+from second_thought.application.ports.storage import SearchRequest
+from second_thought.application.use_cases.ingest_event import EventImport
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.llm.prompts import models
 from second_thought.infrastructure.llm.recording import CASES, RecordCases
@@ -530,3 +535,305 @@ def test_live_daemon_turn_is_opt_in_before_http(
     monkeypatch.setattr(httpx, "get", _deny_network)
     with pytest.raises(pytest.skip.Exception, match="ST_TEST_LIVE_OLLAMA"):
         test_live_local_daemon_turn_returns_a_phrased_receipt(isolated_env, monkeypatch)
+
+
+@pytest.fixture
+def live_model_env(isolated_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "1")
+
+
+@pytest.mark.usefixtures("live_model_env")
+def test_marketing_consent_gates_search_conversation_and_saved_receipts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    subject, name = "C-audit-consent", "Mirasentinel"
+    support, marketing = dto.Purpose.SUPPORT, dto.Purpose.MARKETING
+    registry = load_registry()
+    actions = dict(
+        registry.actions,
+        recommend_products=replace(
+            registry.actions["recommend_products"], purpose=marketing, slots=("preferred_name",)
+        ),
+    )
+    monkeypatch.setattr(
+        bootstrap, "load_registry", lambda *_args, **_kwargs: replace(registry, actions=actions)
+    )
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        body = json.loads(request.content)
+        inputs = json.loads(body["messages"][-1]["content"])
+        if "actions" in inputs:
+            output = {"intent": "question", "question_attributes": ["preferred_name"]}
+        elif "role" in inputs:
+            output = {"claims": []}
+        else:
+            output = {"reply": inputs.get("draft") or "I can help with another request."}
+        return httpx.Response(200, json={"message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    with closing(bootstrap.build_runtime("real")) as runtime:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        claim = engine.ingest(
+            dto.EventRequest(
+                subject=subject,
+                channel="whatsapp",
+                fields={"preferred_name": name},
+                purposes=[support, marketing],
+            )
+        ).claims[0]
+
+        def consent(value: bool) -> None:
+            engine.clock(dto.ClockRequest(now=engine.meta().now + timedelta(hours=1)))
+            engine.ingest(
+                dto.EventRequest(
+                    subject=subject,
+                    channel="whatsapp",
+                    fields={"marketing_consent": value},
+                )
+            )
+
+        def hits(purpose: dto.Purpose) -> list[str]:
+            return [
+                hit.id
+                for hit in asyncio.run(engine.search(SearchRequest(subject, purpose, name))).hits
+            ]
+
+        def ask(purpose: dto.Purpose) -> dto.TurnResult:
+            response = engine.chat_turn(
+                dto.ChatTurnRequest(
+                    subject=subject,
+                    channel="whatsapp",
+                    text="What is my preferred name?",
+                    purpose=purpose,
+                    agents=[dto.Agent.SECOND_THOUGHT],
+                )
+            ).second_thought
+            assert response is not None
+            return response
+
+        consent(False)
+        assert not hits(marketing)
+        denied = ask(marketing)
+        assert denied.decision.kind == dto.DecisionKind.REFUSE_PURPOSE
+        assert name not in denied.model_dump_json()
+        assert name in ask(support).reply
+        consent(True)
+        assert claim.id in hits(marketing)
+        allowed = ask(marketing)
+        assert name in allowed.reply
+        assert name in engine.receipt(allowed.receipt.id).model_dump_json()
+        engine.import_events(
+            [
+                EventImport(
+                    dto.EventRequest(
+                        subject=subject,
+                        channel="whatsapp",
+                        text="Schedule fixture follow-up.",
+                        purposes=[marketing],
+                        meta={
+                            "action": {
+                                "id": "marketing-follow-up",
+                                "kind": "recommend_products",
+                                "runs": [],
+                            }
+                        },
+                    ),
+                    engine.meta().now,
+                )
+            ]
+        )
+        assert {row.id for row in engine.actions(subject).actions} == {"marketing-follow-up"}
+        consent(False)
+        assert not hits(marketing)
+        assert name not in ask(marketing).model_dump_json()
+        withheld = engine.receipt(allowed.receipt.id)
+        assert isinstance(withheld, dto.RelianceReceipt)
+        assert withheld.decision.kind == dto.DecisionKind.REFUSE_PURPOSE
+        assert name not in withheld.model_dump_json()
+        assert hits(support) == [claim.id]
+        assert not engine.actions(subject).actions
+        assert (
+            name
+            not in engine.inspector(
+                subject, dto.InspectorQuery(purpose=marketing)
+            ).model_dump_json()
+        )
+
+
+@pytest.mark.usefixtures("live_model_env")
+def test_denial_cannot_supply_required_sor_root_or_capture_purpose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    action = "refund.instant_no_photo"
+    support, fulfilment = dto.Purpose.SUPPORT, dto.Purpose.FULFILMENT
+    registry = load_registry()
+    actions = dict(registry.actions)
+    actions[action] = replace(
+        actions[action], p_min=0.01, forbid_states=(), verifications=(), alternatives=()
+    )
+    monkeypatch.setattr(
+        bootstrap, "load_registry", lambda *_args, **_kwargs: replace(registry, actions=actions)
+    )
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        inputs = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        if "actions" in inputs:
+            output = {"intent": "action_request", "action_type": action}
+        elif "role" in inputs:
+            output = {"claims": []}
+            if inputs["channel"] == "loyalty_import":
+                output = {
+                    "claims": [
+                        {
+                            "attribute": "loyalty_tier",
+                            "value": "gold",
+                            "polarity": -1,
+                            "evidence_quote": inputs["text"],
+                        }
+                    ]
+                }
+        else:
+            output = {"reply": inputs.get("draft") or "Please verify your loyalty tier."}
+        return httpx.Response(200, json={"message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    subject = "C-audit-denial"
+    with closing(bootstrap.build_runtime("real")) as runtime:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        stated = engine.ingest(
+            dto.EventRequest(
+                subject=subject,
+                channel="whatsapp",
+                verified=True,
+                fields={"loyalty_tier": "gold"},
+                purposes=[support],
+            )
+        ).event
+        denied = engine.ingest(
+            dto.EventRequest(
+                subject=subject,
+                channel="loyalty_import",
+                who="system:loyalty",
+                verified=True,
+                text="The system of record denies that this membership is Gold.",
+                purposes=[fulfilment],
+            )
+        ).event
+
+        turn = engine.chat_turn(
+            dto.ChatTurnRequest(
+                subject=subject,
+                channel="whatsapp",
+                text="Can I get a refund?",
+                purpose=support,
+                agents=[dto.Agent.SECOND_THOUGHT],
+            )
+        ).second_thought
+        assert turn is not None
+        (reliance,) = turn.receipt.relied_on
+        assert reliance.gate is not None
+        assert reliance.p >= reliance.gate.p_min
+        assert not reliance.gate.met
+        assert turn.decision.kind != dto.DecisionKind.ACT
+        (belief,) = engine.belief(subject, "loyalty_tier").candidates
+        assert belief.purposes == [support]
+        for row in (belief, reliance):
+            assert row.d > 0
+            assert row.independent_roots == 1
+            assert [root.event_id for root in row.roots] == [stated.id]
+            assert [(flag.code, flag.event_id) for flag in row.flags] == [
+                ("opposing_evidence", denied.id)
+            ]
+
+
+@pytest.mark.usefixtures("live_model_env")
+def test_live_scoped_extraction_requires_the_validated_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def daemon(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        inputs = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        proposal = {
+            "attribute": "authorized_pickup",
+            "value": "Mira",
+            "scope": {"kind": "household", "ref": "household-a"},
+            "evidence_quote": inputs["text"],
+        }
+        return httpx.Response(
+            200, json={"message": {"content": json.dumps({"claims": [proposal]})}}
+        )
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    with closing(bootstrap.build_runtime("real")) as runtime:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        subject, purpose = "C-audit-scope", dto.Purpose.FULFILMENT
+        request = dto.EventRequest(
+            subject=subject,
+            channel="whatsapp",
+            text="Authorize Mira for household-a pickup.",
+            purposes=[purpose],
+            meta={"scope": {"kind": "household", "ref": "household-a"}},
+        )
+        (claim,) = engine.ingest(request).claims
+        other = request.model_copy(
+            update={"meta": {"scope": {"kind": "household", "ref": "household-b"}}}
+        )
+        assert not engine.ingest(other).claims
+        for ref, ids in (("household-a", [claim.id]), ("household-b", [])):
+            result = asyncio.run(
+                engine.search(SearchRequest(subject, purpose, "Mira", household_ref=ref))
+            )
+            assert [hit.id for hit in result.hits] == ids
+
+
+def test_search_consent_exception_still_requires_purpose_consent(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    subject, name = "C-audit-search-exception", "Tombstonesentinel"
+    support, marketing = dto.Purpose.SUPPORT, dto.Purpose.MARKETING
+    evidence = dto.EventRequest(
+        subject=subject,
+        channel="whatsapp",
+        fields={"preferred_name": name},
+        purposes=[support, marketing],
+    )
+
+    with closing(bootstrap.build_runtime("real")) as runtime:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+
+        def hits(purpose: dto.Purpose) -> set[str]:
+            result = asyncio.run(engine.search(SearchRequest(subject, purpose, name)))
+            return {hit.id for hit in result.hits}
+
+        engine.ingest(evidence)
+        engine.ingest(
+            dto.EventRequest(
+                subject=subject, channel="whatsapp", fields={"marketing_consent": False}
+            )
+        )
+        engine.forget(subject, dto.ForgetRequest(target="preferred_name"))
+        (pending,) = engine.ingest(evidence).pending_consents
+        assert not hits(support)
+        assert not hits(marketing)
+
+        result = engine.consent(subject, pending.id, dto.ConsentRequest(allow=True))
+        assert result.status == "allowed"
+        restored = hits(support)
+        assert len(restored) == 1
+        assert not hits(marketing)
+
+        engine.ingest(
+            dto.EventRequest(
+                subject=subject, channel="whatsapp", fields={"marketing_consent": True}
+            )
+        )
+        assert hits(marketing) == restored

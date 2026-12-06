@@ -152,3 +152,10 @@ def test_verification_costs_source_priors_and_lexicons() -> None:
     )
     assert "I think" in registry.lexicons.hedges["probable"]
     assert "VIP Gold" in registry.lexicons.normalisation["loyalty_tier"]["gold"]
+
+
+def test_published_unverified_email_prior_matches_the_registry() -> None:
+    source = "customer/email/none"
+    prior = load_registry(DATA).sources[source]
+    readme = (DATA.parents[1] / "README.md").read_text()
+    assert f"`{source}`) is Beta({prior.alpha:g}, {prior.beta:g})" in readme

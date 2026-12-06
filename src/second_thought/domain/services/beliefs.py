@@ -49,6 +49,7 @@ class Candidate:
     state: State
     mentions: int
     roots: tuple[Evidence, ...]
+    opposing_roots: tuple[Evidence, ...]
     freshest: datetime
     valid_from: datetime | None
     valid_to: datetime | None
@@ -450,6 +451,8 @@ def project_slot(  # noqa: PLR0913
     invalidations: Mapping[bytes | None, Invalidation],
     revoked: frozenset[bytes] = frozenset(),
     resolutions: frozenset[str] = frozenset(),
+    announced_changes: frozenset[str] = frozenset(),
+    action_derived: frozenset[str] = frozenset(),
 ) -> SlotProjection:
     """Project one subject/scope/attribute using only observations visible at valid time."""
     visible = [claim for claim in claims if claim.provenance.observed_at <= now]
@@ -482,9 +485,25 @@ def project_slot(  # noqa: PLR0913
         if weighted
         else set()
     )
+    support: dict[bytes, list[Evidence]] = defaultdict(list)
+    opposition: dict[bytes, list[Evidence]] = defaultdict(list)
+    for (key, _, polarity), evidence in sorted(current.items()):
+        if evidence.mass:
+            (support if polarity == 1 else opposition)[key].append(evidence)
     grouped: dict[bytes, list[_WeightedReport]] = defaultdict(list)
     for row in weighted:
         grouped[row.report.lane[0]].append(row)
+    announcement = max(
+        (
+            claim.provenance.observed_at
+            for claim in visible
+            if claim.claim_id in announced_changes
+            and claim.slot.polarity == 1
+            and claim.slot.value_key in grouped
+            and all(row.report.plan for row in grouped[claim.slot.value_key])
+        ),
+        default=None,
+    )
     visible_by_value: dict[bytes, list[ClaimOrigin]] = defaultdict(list)
     for claim in visible:
         visible_by_value[claim.slot.value_key].append(claim)
@@ -493,8 +512,8 @@ def project_slot(  # noqa: PLR0913
         if key not in grouped and key not in revoked:
             continue
         rivals = spec.cardinality == "functional"
-        positive = fsum(e.mass for lane, e in current.items() if lane[0] == key and lane[2] == 1)
-        negative = fsum(e.mass for lane, e in current.items() if lane[0] == key and lane[2] == -1)
+        positive = fsum(evidence.mass for evidence in support[key])
+        negative = fsum(evidence.mass for evidence in opposition[key])
         other = fsum(
             evidence.mass
             for lane, evidence in current.items()
@@ -509,14 +528,17 @@ def project_slot(  # noqa: PLR0913
                 key,
                 grouped[key],
                 mentions,
-                current,
                 opinion,
+                roots=tuple(support[key]),
+                opposing=tuple(opposition[key]),
                 spec=spec,
                 now=now,
                 positive=positive,
                 negative=negative,
                 contested=key in contests,
                 revoked=key in revoked,
+                announcement=announcement,
+                action_derived=action_derived,
             )
         )
     return SlotProjection(tuple(candidates), conflicts)
@@ -526,25 +548,19 @@ def _candidate(  # noqa: PLR0913
     key: bytes,
     rows: Sequence[_WeightedReport],
     mentions: Sequence[ClaimOrigin],
-    current: Mapping[Lane, Evidence],
     opinion: _Opinion,
     *,
+    roots: tuple[Evidence, ...],
+    opposing: tuple[Evidence, ...],
     spec: AttributeSpec,
     now: datetime,
     positive: float,
     negative: float,
     contested: bool,
     revoked: bool,
+    announcement: datetime | None,
+    action_derived: frozenset[str],
 ) -> Candidate:
-    roots: dict[str, Evidence] = {}
-    for (value, root, _), evidence in current.items():
-        if (
-            value == key
-            and evidence.mass
-            and (root not in roots or evidence.mass > roots[root].mass)
-        ):
-            roots[root] = evidence
-
     factual = [row for row in rows if not row.report.plan]
     supporting = [row for row in factual if row.report.lane[2] == 1] or factual
     fresh_rows = (
@@ -568,15 +584,24 @@ def _candidate(  # noqa: PLR0913
         spec.half_life_days is not None
         and age_days(freshest, now) > spec.stale_after_half_lives * spec.half_life_days
     )
+    announced = bool(rows) and not factual
+    competes = (
+        announcement is not None
+        and not announced
+        and not any(
+            root.claim.provenance.observed_at > announcement
+            and root.claim.claim_id not in action_derived
+            for root in roots
+        )
+    )
     state = _state(
         revoked=revoked,
         superseded=ended,
         stale=invalidation is not None or aged,
-        contested=contested,
+        contested=contested or competes,
         p=opinion.p,
         u=opinion.u,
     )
-    announced = bool(rows) and not factual
     return Candidate(
         key,
         opinion.b,
@@ -588,7 +613,8 @@ def _candidate(  # noqa: PLR0913
         negative,
         state,
         len(mentions),
-        tuple(roots[root] for root in sorted(roots)),
+        roots,
+        opposing,
         freshest,
         min((row.report.start for row in fresh_rows), default=None),
         max((row.end for row in supporting if row.end is not None), default=None)

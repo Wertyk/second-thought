@@ -64,6 +64,19 @@ class _Projected:
     belief: dto.Belief
 
 
+def _ordered_beliefs(projection: Sequence[_Projected]) -> list[dto.Belief]:
+    return sorted(
+        (row.belief for row in projection),
+        key=lambda row: (
+            row.state == dto.BeliefState.REVOKED,
+            row.state == dto.BeliefState.SUPERSEDED,
+            any(flag.code == "announced" for flag in row.flags),
+            -row.p,
+            row.id,
+        ),
+    )
+
+
 class SQLiteBeliefs:
     def __init__(  # noqa: PLR0913
         self,
@@ -73,7 +86,7 @@ class SQLiteBeliefs:
         operations: SQLiteOperations,
         baseline: SQLiteBaseline,
         *,
-        refresh_search: Callable[[], bool] | None = None,
+        refresh_search: Callable[[str], bool] | None = None,
     ) -> None:
         self._database = database
         self._ledger = ledger
@@ -97,11 +110,19 @@ class SQLiteBeliefs:
         if resolution and learn:
             for claim in claims:
                 slot = _Slot(
-                    claim.subject, claim.origin.slot.attribute, (claim.origin.slot.scope_kind, None)
+                    claim.subject,
+                    claim.origin.slot.attribute,
+                    (claim.origin.slot.scope_kind, claim.origin.slot.scope_ref),
                 )
                 time = _Time(event.observed_at, event.recorded_at)
-                prior = self._project(slot.subject, slot.attribute, time, excluded_event=event.id)
                 rows = self._claim_rows(slot.subject, slot.attribute, time, event.id)
+                rows = [row for row in rows if (row["scope_kind"], row["scope_ref"]) == slot.scope]
+                prior = [
+                    row.belief
+                    for row in self._scope(
+                        slot, rows, self._registry.attributes[slot.attribute], time, None
+                    )
+                ]
                 sources = self._learning_sources(slot, rows)
                 self._operations.learning.resolve(claim, prior, sources)
         attributes = {claim.origin.slot.attribute for claim in claims}
@@ -110,7 +131,7 @@ class SQLiteBeliefs:
             for attribute in sorted(attributes):
                 self._project(event.subject, attribute, _Time(now, now), _Cause("event", event.id))
         if claims and self._refresh_search is not None:
-            self._refresh_search()
+            self._refresh_search(event.id)
 
     def _record_effects(
         self,
@@ -178,18 +199,20 @@ class SQLiteBeliefs:
         ):
             return
         time = _Time(event.observed_at, event.recorded_at)
-        prior = self._project(subject, attribute, time, excluded_event=event.id)
-        current = self._project(subject, attribute, time)
+        slot = _Slot(subject, attribute, (claim.slot.scope_kind, claim.slot.scope_ref))
+        rows = [
+            row
+            for row in self._claim_rows(subject, attribute, time)
+            if (row["scope_kind"], row["scope_ref"]) == slot.scope
+        ]
+        spec = self._registry.attributes[attribute]
+        prior = self._scope_beliefs(
+            slot, [row for row in rows if row["event_id"] != event.id], spec, time
+        )
+        current = self._scope_beliefs(slot, rows, spec, time)
         before = next((b for b in prior if self._factual(b)), None)
         value = next(
-            (
-                b
-                for b in current
-                if b.id
-                == self._identity(
-                    _Slot(subject, attribute, (claim.slot.scope_kind, None)), claim.slot.value_key
-                )
-            ),
+            (b for b in current if b.id == self._identity(slot, claim.slot.value_key)),
             None,
         )
         if value is None or (before is not None and before.id == value.id):
@@ -389,6 +412,13 @@ class SQLiteBeliefs:
             event_dto(event) for event in self._ledger.subject_events(subject, tx_at, attribute)
         ]
 
+    def purpose_allowed(
+        self, subject: str, purpose: dto.Purpose, *, valid_at: datetime, tx_at: datetime
+    ) -> bool:
+        return self._ledger.purpose_allowed(
+            self._registry, subject, purpose, valid_at=valid_at, tx_at=tx_at
+        )
+
     def current(
         self, subject: str, now: datetime, attribute: str | None = None
     ) -> list[dto.Belief]:
@@ -460,16 +490,12 @@ class SQLiteBeliefs:
         ]
         if cause is not None:
             self._persist(subject, attribute, projection, time, cause)
-        return sorted(
-            (row.belief for row in projection),
-            key=lambda row: (
-                row.state == dto.BeliefState.REVOKED,
-                row.state == dto.BeliefState.SUPERSEDED,
-                any(flag.code == "announced" for flag in row.flags),
-                -row.p,
-                row.id,
-            ),
-        )
+        return _ordered_beliefs(projection)
+
+    def _scope_beliefs(
+        self, slot: _Slot, rows: list[Row], spec: AttributeSpec, time: _Time
+    ) -> list[dto.Belief]:
+        return _ordered_beliefs(self._scope(slot, rows, spec, time, None))
 
     def _scope(
         self, slot: _Slot, rows: list[Row], spec: AttributeSpec, time: _Time, cause: _Cause | None
@@ -489,6 +515,13 @@ class SQLiteBeliefs:
             for key, value in values.items()
             if spec.domain.kind == "closed"
         }
+        announcements = frozenset(
+            row["claim_id"]
+            for row in rows
+            if row["basis"] == "intent"
+            and row["observed_at"] <= to_millis(time.valid_at)
+            and self._marks(row["event_id"])
+        )
         result = project_slot(
             [_with_retirement(row) for row in rows],
             self._operations.learning.registry(time.tx_at),
@@ -498,48 +531,27 @@ class SQLiteBeliefs:
             invalidations=self._invalidations(slot, time, rows),
             revoked=revoked,
             resolutions=frozenset(row["claim_id"] for row in rows if row["resolution"]),
+            announced_changes=announcements,
+            action_derived=frozenset(
+                row["claim_id"]
+                for row in rows
+                if announcements
+                and row["root_id"] == "sor:orders"
+                and self._cascade.order_action(self._root_source(row)["event_id"]) is not None
+            ),
         )
         if cause is not None:
             self._write_conflicts(result.conflicts, claims)
-        rendered = [
+        return [
             _Projected(
                 slot.scope,
                 candidate,
                 self._belief(
-                    slot,
-                    spec,
-                    _Rendered(candidate, values.get(candidate.key), claims),
-                    time.valid_at,
+                    slot, spec, _Rendered(candidate, values.get(candidate.key), claims), time
                 ),
             )
             for candidate in result.candidates
         ]
-        # A registered change announcement competes with the current value
-        # while remaining a plan. Verified facts at or after the call settle it.
-        plans = [
-            row["observed_at"]
-            for row in rows
-            if row["basis"] == "intent"
-            and row["value_key"]
-            in {item.candidate.key for item in rendered if item.candidate.announced}
-            and row["observed_at"] <= to_millis(time.valid_at)
-            and self._marks(row["event_id"])
-        ]
-        if plans:
-            for item in rendered:
-                belief = item.belief
-                independent = any(
-                    to_millis(root.observed_at) > max(plans)
-                    and self._cascade.order_action(root.event_id) is None
-                    for root in belief.roots
-                )
-                if (
-                    self._factual(belief)
-                    and not independent
-                    and belief.state != dto.BeliefState.STALE
-                ):
-                    belief.state = dto.BeliefState.CONTESTED
-        return rendered
 
     def _invalidations(
         self, slot: _Slot, time: _Time, claims: list[Row]
@@ -631,7 +643,7 @@ class SQLiteBeliefs:
             return result
 
     def _belief(
-        self, slot: _Slot, spec: AttributeSpec, rendered: _Rendered, now: datetime
+        self, slot: _Slot, spec: AttributeSpec, rendered: _Rendered, time: _Time
     ) -> dto.Belief:
         candidate = rendered.candidate
         flags = []
@@ -651,6 +663,14 @@ class SQLiteBeliefs:
                     event_id=candidate.invalidation.event_id,
                 )
             )
+        flags.extend(
+            dto.BeliefFlag(
+                code="opposing_evidence",
+                reason="Evidence denies this value",
+                event_id=self._root_source(rendered.claims[evidence.claim.claim_id])["event_id"],
+            )
+            for evidence in candidate.opposing_roots
+        )
         roots = [
             self._root(evidence.claim.claim_id, evidence.mass, rendered.claims)
             for evidence in candidate.roots
@@ -668,13 +688,19 @@ class SQLiteBeliefs:
         captured = {
             purpose
             for row in rendered.claims.values()
-            if row["value_key"] == candidate.key and row["observed_at"] <= to_millis(now)
+            if row["value_key"] == candidate.key
+            and row["polarity"] == 1
+            and row["observed_at"] <= to_millis(time.valid_at)
             for purpose in json.loads(row["capture_purposes"])
         }
         purposes = [
             dto.Purpose(purpose)
             for purpose in spec.allowed_purposes
-            if purpose in captured and purpose not in restricted
+            if purpose in captured
+            and purpose not in restricted
+            and self.purpose_allowed(
+                slot.subject, dto.Purpose(purpose), valid_at=time.valid_at, tx_at=time.tx_at
+            )
         ]
         return dto.Belief(
             id=self._identity(slot, candidate.key),
@@ -692,7 +718,7 @@ class SQLiteBeliefs:
             independent_roots=len(roots),
             roots=roots,
             freshness=dto.Freshness(
-                age_days=age_days(candidate.freshest, now),
+                age_days=age_days(candidate.freshest, time.valid_at),
                 half_life_days=spec.half_life_days,
             ),
             flags=flags,
@@ -701,8 +727,7 @@ class SQLiteBeliefs:
             would_change_my_mind=[],
         )
 
-    def _root(self, claim_id: str, mass: float, claims: dict[str, Row]) -> dto.EvidenceRoot:
-        row = claims[claim_id]
+    def _root_source(self, row: Row) -> Row:
         source = row
         parent = row["parent_claim_id"]
         with self._database.connection() as connection:
@@ -714,8 +739,13 @@ class SQLiteBeliefs:
                 ).fetchone()
                 if ancestor is None:
                     break
-                source = ancestor
+                source = cast("Row", ancestor)
                 parent = source["parent_claim_id"]
+        return source
+
+    def _root(self, claim_id: str, mass: float, claims: dict[str, Row]) -> dto.EvidenceRoot:
+        row = claims[claim_id]
+        source = self._root_source(row)
         event = self._ledger.get(source["event_id"])
         request = event.request if event else None
         return dto.EvidenceRoot(

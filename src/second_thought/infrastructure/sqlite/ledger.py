@@ -3,14 +3,15 @@
 import json
 from collections.abc import Sequence
 from datetime import datetime
-from sqlite3 import Row
+from sqlite3 import Connection, Row
 from typing import override
 from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import EventStore, LedgerClaim, LedgerEvent
+from second_thought.application.ports.storage import EventStore, KeyVault, LedgerClaim, LedgerEvent
+from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.provenance import ClaimOrigin, ClaimSlot, Provenance
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, from_millis, to_millis
@@ -29,7 +30,9 @@ def _optional_datetime(when: int | None) -> datetime | None:
 def claim_origin(row: Row) -> ClaimOrigin:
     return ClaimOrigin(
         row["claim_id"],
-        ClaimSlot(row["attribute"], row["value_key"], row["scope_kind"], row["polarity"]),
+        ClaimSlot(
+            row["attribute"], row["value_key"], row["scope_kind"], row["polarity"], row["scope_ref"]
+        ),
         Provenance(
             row["root_id"],
             row["root_kind"],
@@ -46,10 +49,71 @@ def claim_origin(row: Row) -> ClaimOrigin:
     )
 
 
+def purpose_consent_allows(  # noqa: PLR0913
+    conn: Connection,
+    registry: Registry,
+    vault: KeyVault,
+    subject: str,
+    purpose: str,
+    *,
+    valid_at: datetime,
+    tx_at: datetime,
+) -> bool:
+    """Apply the latest visible explicit consent signal for every gate on the purpose."""
+    for attribute, spec in registry.attributes.items():
+        if spec.gates_purpose != purpose:
+            continue
+        row = conn.execute(
+            """SELECT c.value_key, c.polarity FROM claims c
+            JOIN deks d USING (dek_id) JOIN events e ON e.event_id = c.event_id
+            WHERE c.subject_id = ? AND c.attribute = ? AND c.status = 'active'
+            AND (e.status = 'extracted' OR EXISTS (
+                SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
+            ))
+            AND c.scope_kind = 'self' AND (c.scope_ref IS NULL OR c.scope_ref = c.subject_id)
+            AND c.root_kind IN ('self', 'verify') AND c.basis IN ('stated', 'verified')
+            AND c.parent_claim_id IS NULL AND c.observed_at <= ? AND c.recorded_at <= ?
+            AND e.observed_at <= ? AND e.recorded_at <= ?
+            AND (c.valid_from IS NULL OR c.valid_from <= ?)
+            AND (c.valid_to IS NULL OR c.valid_to > ?)
+            AND NOT EXISTS (
+                SELECT 1 FROM claim_retirements r WHERE r.claim_id = c.claim_id
+                AND r.valid_to <= ? AND r.valid_to <= ?
+            )
+            ORDER BY c.observed_at DESC, c.recorded_at DESC, e.rowid DESC, c.polarity
+            LIMIT 1""",
+            (
+                subject,
+                attribute,
+                to_millis(valid_at),
+                to_millis(tx_at),
+                to_millis(valid_at),
+                to_millis(tx_at),
+                to_millis(valid_at),
+                to_millis(valid_at),
+                to_millis(valid_at),
+                to_millis(tx_at),
+            ),
+        ).fetchone()
+        if row is not None:
+            expected = b"true" if row["polarity"] == 1 else b"false"
+            if row["value_key"] != vault.value_key(subject, attribute, expected):
+                return False
+    return True
+
+
 class SQLiteLedger(EventStore):
     def __init__(self, database: SQLiteDatabase, vault: SQLiteKeyVault) -> None:
         self._database = database
         self._vault = vault
+
+    def purpose_allowed(
+        self, registry: Registry, subject: str, purpose: str, *, valid_at: datetime, tx_at: datetime
+    ) -> bool:
+        with self._database.connection() as conn:
+            return purpose_consent_allows(
+                conn, registry, self._vault, subject, purpose, valid_at=valid_at, tx_at=tx_at
+            )
 
     @override
     def append(self, event: LedgerEvent) -> None:
@@ -168,18 +232,19 @@ class SQLiteLedger(EventStore):
                 )
                 connection.execute(
                     """INSERT INTO claims (
-                        claim_id, event_id, subject_id, scope_kind, attribute, value_key,
+                        claim_id, event_id, subject_id, scope_kind, scope_ref, attribute, value_key,
                         value_ct, quote_ct, dek_id, polarity, basis, hedge, attributed_to,
                         source_type, relay_chain, root_id, root_kind, parent_claim_id,
                         valid_from, valid_from_hi, valid_to, future_dated, observed_at,
                         recorded_at, status, extractor
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?)""",
+                        ?, ?, ?, ?, ?)""",
                     (
                         origin.claim_id,
                         claim.event_id,
                         claim.subject,
                         slot.scope_kind,
+                        slot.scope_ref,
                         slot.attribute,
                         slot.value_key,
                         sealed.ciphertexts["value_ct"],
@@ -293,7 +358,7 @@ class SQLiteLedger(EventStore):
                     AND ((? IS NULL AND a.executed_at = ?) OR
                          (a.action_id = ? AND a.executed_at <= ?))
                     AND u.value_key = ? AND c.value_key = u.value_key
-                    AND c.attribute = ? AND c.scope_kind = ? AND c.polarity = ?
+                    AND c.attribute = ? AND c.scope_kind = ? AND c.scope_ref IS ? AND c.polarity = ?
                     AND c.status = 'active'""",
                 (
                     event.subject,
@@ -304,6 +369,7 @@ class SQLiteLedger(EventStore):
                     slot.value_key,
                     slot.attribute,
                     slot.scope_kind,
+                    slot.scope_ref,
                     slot.polarity,
                 ),
             )

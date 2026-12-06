@@ -23,6 +23,7 @@ from second_thought.infrastructure.embeddings.vectors import unit_vector
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.capabilities import load_sqlite_vec
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
+from second_thought.infrastructure.sqlite.ledger import purpose_consent_allows
 from second_thought.infrastructure.sqlite.privacy_policy import (
     FingerprintVault,
     read_tombstones,
@@ -34,8 +35,10 @@ _TERMS = re.compile(r"[^\W_]+")
 _LIMIT = 8
 _RRF_K = 60
 
+# Keep historical claims indexed so clock changes only affect eligibility.
 _LIVE_CLAIMS = """
-SELECT c.*, e.capture_purposes FROM claims c
+SELECT c.*, e.capture_purposes, e.observed_at AS event_observed_at,
+    e.recorded_at AS event_recorded_at FROM claims c
 JOIN events e ON c.event_id = e.event_id AND c.subject_id = e.subject_id
 JOIN deks ck ON c.dek_id = ck.dek_id
 WHERE c.status = 'active' AND (e.status = 'extracted' OR EXISTS (
@@ -44,10 +47,9 @@ WHERE c.status = 'active' AND (e.status = 'extracted' OR EXISTS (
 AND NOT EXISTS (
     SELECT 1 FROM beliefs b WHERE b.subject_id = c.subject_id AND b.attribute = c.attribute
     AND b.scope_kind = c.scope_kind AND b.scope_ref IS c.scope_ref
-    AND (b.value_key = c.value_key OR (b.state = 'REVOKED' AND b.value_key IS NULL))
-    AND b.state IN ('REVOKED', 'SUPERSEDED')
+    AND (b.value_key = c.value_key OR b.value_key IS NULL)
+    AND b.state = 'REVOKED'
 )
-ORDER BY c.claim_id
 """
 
 
@@ -133,33 +135,44 @@ class SQLiteHybridSearch(HybridSearchIndex):
         while True:
             with self._db.transaction(), self._db.connection() as conn:
                 rows = self._live_rows(conn)
-                ids = [row["claim_id"] for row in rows]
-                if self._is_current(conn, query, ids):
+                ids = {row["claim_id"] for row in rows}
+                indexed = _indexed(conn, query)
+                missing = [row for row in rows if indexed is None or row["claim_id"] not in indexed]
+                if not missing and indexed is not None:
+                    self._remove(conn, indexed - ids)
                     return self._rank(conn, query, request, rows)
-                texts = [self._claim_text(row) for row in rows]
+                texts = [self._claim_text(row) for row in missing]
 
             embedder = self._hashing if query.model_id == self._hashing.model_id else self._embedder
             docs = await embedder.embed_batch(texts, prefix="search_document")
             if _identity(docs) != _identity(query):
                 query_texts = [request.query] if request is not None else []
                 query = await self._hashing.embed_batch(query_texts, prefix="search_query")
-                docs = await self._hashing.embed_batch(texts, prefix="search_document")
+                continue
 
             with self._db.transaction(), self._db.connection() as conn:
                 current = self._live_rows(conn)
-                if [row["claim_id"] for row in current] != ids:
+                if [(row["claim_id"], row["dek_id"]) for row in current] != [
+                    (row["claim_id"], row["dek_id"]) for row in rows
+                ] or _indexed(conn, docs) != indexed:
                     continue
-                if not self._is_current(conn, docs, ids):
-                    self._replace(conn, docs, ids, texts)
+                new_ids = [row["claim_id"] for row in missing]
+                if indexed is None:
+                    self._replace(conn, docs, new_ids, texts)
+                else:
+                    self._remove(conn, (indexed - ids).union(new_ids))
+                    self._insert(conn, docs, new_ids, texts)
                 return self._rank(conn, query, request, current)
 
-    def refresh_local(self, *, rebuild: bool = False) -> bool:
-        """Rebuild offline projections within the caller's write transaction."""
+    def refresh_local(self, event_id: str | None = None, *, rebuild: bool = False) -> bool:
+        """Index new rows in the write transaction, or rebuild during erasure hygiene."""
         with self._db.transaction(), self._db.connection() as conn:
-            rows = self._live_rows(conn)
-            ids = [row["claim_id"] for row in rows]
             hashing = self._hashing
             identity = EmbeddingBatch(hashing.model_id, hashing.dim, (), True)
+            active = _marker(conn, "claim_embedding_model")
+            if not rebuild and active not in (None, _identity_json(identity)):
+                # The async refresh can append documents using the active embedder.
+                return False
             if rebuild:
                 conn.execute("INSERT INTO fts_claims(fts_claims) VALUES ('optimize')")
                 conn.execute("DROP TABLE fts_claims")
@@ -168,25 +181,45 @@ class SQLiteHybridSearch(HybridSearchIndex):
                     "body, content='', contentless_delete=1)"
                 )
                 conn.execute("INSERT INTO fts_claims(fts_claims, rank) VALUES ('secure-delete', 1)")
-            if rebuild or not self._is_current(conn, identity, ids):
-                texts = [self._claim_text(row) for row in rows]
-                batch = EmbeddingBatch(
-                    hashing.model_id, hashing.dim, tuple(_hash(text) for text in texts), True
-                )
-                self._replace(conn, batch, ids, texts)
+            replace_all = rebuild or active != _identity_json(identity)
+            selected_event = None if replace_all else event_id
+            rows = self._live_rows(conn, selected_event)
+            indexed = None if replace_all else _indexed(conn, identity, selected_event)
+            missing = [row for row in rows if indexed is None or row["claim_id"] not in indexed]
+            texts = [self._claim_text(row) for row in missing]
+            batch = EmbeddingBatch(
+                hashing.model_id, hashing.dim, tuple(_hash(text) for text in texts), True
+            )
+            new_ids = [row["claim_id"] for row in missing]
+            if indexed is None:
+                self._replace(conn, batch, new_ids, texts)
+            else:
+                self._remove(conn, (indexed - {row["claim_id"] for row in rows}).union(new_ids))
+                self._insert(conn, batch, new_ids, texts)
             if self._enable_vec and load_sqlite_vec(conn):
                 _ensure_vec(conn, identity)
                 return True
             return False
 
-    def _live_rows(self, conn: Connection) -> list[Row]:
+    def _live_rows(self, conn: Connection, event_id: str | None = None) -> list[Row]:
+        if event_id is None:
+            rows = conn.execute(_LIVE_CLAIMS + " ORDER BY c.claim_id")
+            subjects = conn.execute("SELECT DISTINCT subject_id FROM tombstones")
+        else:
+            rows = conn.execute(
+                _LIVE_CLAIMS + " AND c.event_id = ? ORDER BY c.claim_id", (event_id,)
+            )
+            subjects = conn.execute(
+                """SELECT DISTINCT subject_id FROM tombstones
+                WHERE subject_id = (SELECT subject_id FROM events WHERE event_id = ?)""",
+                (event_id,),
+            )
         tombstones = {
-            subject: read_tombstones(conn, self._vault, subject)
-            for (subject,) in conn.execute("SELECT DISTINCT subject_id FROM tombstones")
+            subject: read_tombstones(conn, self._vault, subject) for (subject,) in subjects
         }
         return [
             row
-            for row in conn.execute(_LIVE_CLAIMS)
+            for row in rows
             if (spec := self._registry.attributes.get(row["attribute"])) is not None
             and (
                 (marks := tombstones.get(row["subject_id"])) is None
@@ -212,45 +245,69 @@ class SQLiteHybridSearch(HybridSearchIndex):
             filter(None, (self._registry.attributes[row["attribute"]].label, value, quote))
         )
 
-    @staticmethod
-    def _is_current(conn: Connection, batch: EmbeddingBatch, ids: list[str]) -> bool:
-        active = conn.execute(
-            "SELECT value FROM meta WHERE key = 'claim_embedding_model'"
-        ).fetchone()
-        if active is None or active[0] != _identity_json(batch):
-            return False
-        return ids == [
-            row[0]
-            for row in conn.execute(
-                """SELECT s.claim_id FROM search_claims s JOIN embeddings e
-                ON e.item_kind = 'claim' AND e.item_id = s.claim_id AND e.model_id = s.model_id
-                WHERE s.model_id = ? AND e.dim = ? ORDER BY s.claim_id""",
-                (batch.model_id, batch.dim),
-            )
-        ]
-
-    @staticmethod
-    def _replace(conn: Connection, batch: EmbeddingBatch, ids: list[str], texts: list[str]) -> None:
+    def _replace(
+        self, conn: Connection, batch: EmbeddingBatch, ids: list[str], texts: list[str]
+    ) -> None:
         conn.execute("DELETE FROM meta WHERE key = 'vec_claims_model'")
         conn.execute("DELETE FROM fts_claims")
         conn.execute("DELETE FROM search_claims")
         conn.execute("DELETE FROM embeddings WHERE item_kind = 'claim'")
-        for row_id, (claim_id, text, vector) in enumerate(
-            zip(ids, texts, batch.vectors, strict=True), 1
-        ):
-            conn.execute(
-                "INSERT INTO search_claims VALUES (?, ?, ?)", (row_id, claim_id, batch.model_id)
-            )
-            conn.execute("INSERT INTO fts_claims(rowid, body) VALUES (?, ?)", (row_id, text))
-            conn.execute(
-                "INSERT INTO embeddings VALUES ('claim', ?, ?, ?, ?)",
-                (claim_id, batch.model_id, batch.dim, _pack(vector, batch.dim)),
-            )
+        self._insert(conn, batch, ids, texts)
         conn.execute(
             """INSERT INTO meta VALUES ('claim_embedding_model', ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
             (_identity_json(batch),),
         )
+
+    def _vec_current(self, conn: Connection) -> bool:
+        if _marker(conn, "vec_claims_model") is None:
+            return False
+        if self._enable_vec and load_sqlite_vec(conn):
+            return True
+        conn.execute("DELETE FROM meta WHERE key = 'vec_claims_model'")
+        return False
+
+    def _insert(
+        self, conn: Connection, batch: EmbeddingBatch, ids: list[str], texts: list[str]
+    ) -> None:
+        use_vec = bool(ids) and self._vec_current(conn)
+        for claim_id, text, vector in zip(ids, texts, batch.vectors, strict=True):
+            row_id = conn.execute(
+                """INSERT INTO search_claims (claim_id, model_id) VALUES (?, ?)
+                RETURNING search_id""",
+                (claim_id, batch.model_id),
+            ).fetchone()[0]
+            blob = _pack(vector, batch.dim)
+            conn.execute("INSERT INTO fts_claims(rowid, body) VALUES (?, ?)", (row_id, text))
+            conn.execute(
+                "INSERT INTO embeddings VALUES ('claim', ?, ?, ?, ?)",
+                (claim_id, batch.model_id, batch.dim, blob),
+            )
+            if use_vec:
+                conn.execute(
+                    "INSERT INTO vec_claims(rowid, embedding) VALUES (?, ?)", (row_id, blob)
+                )
+
+    def _remove(self, conn: Connection, ids: set[str]) -> None:
+        if not ids:
+            return
+        rows = conn.execute(
+            """SELECT search_id, claim_id FROM search_claims
+            WHERE claim_id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(sorted(ids)),),
+        ).fetchall()
+        self._delete_rows(conn, rows)
+
+    def _delete_rows(self, conn: Connection, rows: list[Row]) -> None:
+        use_vec = bool(rows) and self._vec_current(conn)
+        for row_id, claim_id in rows:
+            if use_vec:
+                conn.execute("DELETE FROM vec_claims WHERE rowid = ?", (row_id,))
+            conn.execute("DELETE FROM fts_claims WHERE rowid = ?", (row_id,))
+            conn.execute("DELETE FROM search_claims WHERE search_id = ?", (row_id,))
+            conn.execute(
+                "DELETE FROM embeddings WHERE item_kind = 'claim' AND item_id = ?", (claim_id,)
+            )
 
     @override
     def delete(self, subject: str, ids: Sequence[str]) -> None:
@@ -261,15 +318,7 @@ class SQLiteHybridSearch(HybridSearchIndex):
                 WHERE c.subject_id = ? AND c.claim_id IN (SELECT value FROM json_each(?))""",
                 (subject, json.dumps(list(ids))),
             ).fetchall()
-            if rows:
-                conn.execute("DELETE FROM meta WHERE key = 'vec_claims_model'")
-                for row_id, claim_id in rows:
-                    conn.execute("DELETE FROM fts_claims WHERE rowid = ?", (row_id,))
-                    conn.execute("DELETE FROM search_claims WHERE search_id = ?", (row_id,))
-                    conn.execute(
-                        "DELETE FROM embeddings WHERE item_kind = 'claim' AND item_id = ?",
-                        (claim_id,),
-                    )
+            self._delete_rows(conn, rows)
 
     def drop_vec(self) -> None:
         with self._db.connection() as conn:
@@ -306,22 +355,85 @@ class SQLiteHybridSearch(HybridSearchIndex):
         return HybridSearchResult(hits, query.model_id, query.degraded)
 
     def _eligible(self, conn: Connection, request: SearchRequest, rows: list[Row]) -> list[str]:
+        when = self._clock.now()
+        if not purpose_consent_allows(
+            conn,
+            self._registry,
+            self._vault,
+            request.subject,
+            request.purpose,
+            valid_at=when,
+            tx_at=when,
+        ):
+            return []
+        now = to_millis(when)
         restrictions = restricted_attributes(
             conn,
             self._registry,
             request.subject,
             request.purpose,
-            lifted_after=None if self._live_restrictions else to_millis(self._clock.now()),
+            lifted_after=None if self._live_restrictions else now,
         )
+        superseded = {
+            (row["attribute"], row["scope_kind"], row["scope_ref"], row["value_key"])
+            for row in conn.execute(
+                """SELECT attribute, scope_kind, scope_ref, value_key FROM beliefs
+                WHERE subject_id = ? AND state = 'SUPERSEDED'
+                AND valid_to <= ? AND recorded_at <= ?""",
+                (request.subject, now, now),
+            )
+        }
+        retired = {
+            row[0]
+            for row in conn.execute(
+                """SELECT r.claim_id FROM claim_retirements r JOIN claims c USING (claim_id)
+                WHERE c.subject_id = ? AND r.valid_to <= ?""",
+                (request.subject, now),
+            )
+        }
         return [
             row["claim_id"]
             for row in rows
             if row["subject_id"] == request.subject
+            and max(
+                row["observed_at"],
+                row["recorded_at"],
+                row["event_observed_at"],
+                row["event_recorded_at"],
+            )
+            <= now
+            and (row["valid_to"] is None or now < row["valid_to"])
+            and row["claim_id"] not in retired
+            and (row["attribute"], row["scope_kind"], row["scope_ref"], row["value_key"])
+            not in superseded
             and _in_scope(row, request)
             and request.purpose in json.loads(row["capture_purposes"])
             and request.purpose in self._registry.attributes[row["attribute"]].allowed_purposes
             and row["attribute"] not in restrictions
         ]
+
+
+def _marker(conn: Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _indexed(
+    conn: Connection, batch: EmbeddingBatch, event_id: str | None = None
+) -> set[str] | None:
+    if _marker(conn, "claim_embedding_model") != _identity_json(batch):
+        return None
+    sql = """SELECT s.claim_id FROM search_claims s JOIN claims c USING (claim_id)
+        JOIN embeddings e ON e.item_kind = 'claim' AND e.item_id = s.claim_id
+            AND e.model_id = s.model_id
+        WHERE s.model_id = ? AND e.dim = ?"""
+    params = (batch.model_id, batch.dim)
+    rows = (
+        conn.execute(sql, params)
+        if event_id is None
+        else conn.execute(sql + " AND c.event_id = ?", (*params, event_id))
+    )
+    return {row[0] for row in rows}
 
 
 def _identity(batch: EmbeddingBatch) -> tuple[str, int]:
@@ -345,7 +457,7 @@ def _in_scope(row: Row, request: SearchRequest) -> bool:
     if kind == "self":
         return ref is None or bool(ref == request.subject)
     if kind == "account":
-        return ref is None or bool(ref == request.account_ref)
+        return bool(ref == request.account_ref)
     scopes = {
         "household": request.household_ref,
         "order": request.order_ref,

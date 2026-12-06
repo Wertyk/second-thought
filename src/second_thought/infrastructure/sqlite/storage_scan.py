@@ -4,12 +4,15 @@ import json
 import re
 from base64 import b64decode
 from collections.abc import Iterator, Sequence
+from io import BytesIO
 from sqlite3 import Connection
+from typing import BinaryIO
 
 from second_thought.application.ports.storage import KeyVault
 from second_thought.domain.services.normalization import normalized_key
 
 _MIN_RAW_BYTES = 6
+_SCAN_CHUNK_BYTES = 1024 * 1024
 
 # Table, record ID used for AAD, DEK reference, and sealed text fields.
 _SEALED_TEXT = (
@@ -24,15 +27,34 @@ _SEALED_TEXT = (
 )
 
 
-def count_raw_hits(data: bytes, tokens: Sequence[bytes]) -> int:
+def count_raw_hits(data: bytes | BinaryIO, tokens: Sequence[bytes]) -> int:
     """Scan needles of at least six bytes without interpreting the file format.
 
     For uniform random bytes, an n-byte needle with k ASCII case variants has
     chance-hit probability at most max(S - n + 1, 0) * k / 256**n in S bytes.
     Since k <= 2**n, the worst-case bound is S / 128**n per needle.
     """
-    lower = data.lower()
-    return sum(lower.count(token.lower()) for token in tokens if len(token) >= _MIN_RAW_BYTES)
+    needles = [token.lower() for token in tokens if len(token) >= _MIN_RAW_BYTES]
+    if not needles:
+        return 0
+    stream = BytesIO(data) if isinstance(data, bytes) else data
+    overlap = max(map(len, needles)) - 1
+    offsets = [0] * len(needles)
+    tail = b""
+    hits = 0
+    while True:
+        chunk = stream.read(_SCAN_CHUNK_BYTES)
+        window = tail + chunk.lower()
+        limit = max(len(window) - overlap, 0) if chunk else len(window)
+        for index, needle in enumerate(needles):
+            end = offsets[index]
+            while 0 <= (found := window.find(needle, end)) < limit:
+                hits += 1
+                end = found + len(needle)
+            offsets[index] = max(end - limit, 0)
+        if not chunk:
+            return hits
+        tail = window[limit:]
 
 
 def count_short_text_hits(conn: Connection, vault: KeyVault, tokens: Sequence[bytes]) -> int:

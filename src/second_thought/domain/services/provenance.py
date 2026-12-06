@@ -119,6 +119,7 @@ class ClaimSlot:
     value_key: bytes
     scope_kind: ScopeKind
     polarity: Literal[-1, 1] = 1
+    scope_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

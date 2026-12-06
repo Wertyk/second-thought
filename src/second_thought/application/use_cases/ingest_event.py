@@ -25,7 +25,7 @@ from second_thought.application.ports.storage import (
 )
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.application.use_cases.read_beliefs import Projection, event_dto
-from second_thought.domain.model.registry import AttributeSpec, Registry
+from second_thought.domain.model.registry import AttributeSpec, Registry, ScopeKind
 from second_thought.domain.services.normalization import normalize_text, normalized_key
 from second_thought.domain.services.provenance import (
     ClaimOrigin,
@@ -81,6 +81,25 @@ def _normalize(
             None,
         )
     return value
+
+
+def explicit_scope(request: dto.EventRequest) -> tuple[ScopeKind, str] | None:
+    if "scope" not in request.meta:
+        return None
+    scope = request.meta["scope"]
+    if isinstance(scope, dict):
+        kind, ref = scope.get("kind"), scope.get("ref")
+        if (
+            isinstance(kind, str)
+            and kind in ("self", "account", "household", "order", "policy")
+            and isinstance(ref, str)
+            and ref
+            and ref == ref.strip()
+            and ref.isprintable()
+            and (kind != "self" or ref == request.subject)
+        ):
+            return kind, ref
+    raise OperationConflict("Scope requires a supported kind and a valid reference")
 
 
 class IngestEvent:
@@ -297,6 +316,7 @@ class IngestEvent:
     def _record(self, request: dto.EventRequest, *, imported_at: datetime | None) -> LedgerEvent:
         if request.subject == "":
             raise OperationConflict("A subject identifier cannot be empty")
+        explicit_scope(request)
         previous = None
         if request.idempotency_key is not None:
             previous = self._store.by_idempotency_key(request.idempotency_key)
@@ -376,7 +396,9 @@ class IngestEvent:
             else json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         )
         key = self._vault.value_key(subject, attribute, canonical.encode())
-        slot = ClaimSlot(attribute, key, spec.scope_kinds[0], candidate.polarity)
+        scope = explicit_scope(event.payload())
+        kind, ref = scope if scope and scope[0] in spec.scope_kinds else (spec.scope_kinds[0], None)
+        slot = ClaimSlot(attribute, key, kind, candidate.polarity, ref if kind != "self" else None)
         matches = [parent for parent in parents if parent.slot == slot]
         action_ref = event.payload().meta.get("crm_writeback_id")
         action_id = action_ref if isinstance(action_ref, str) else None
@@ -412,9 +434,10 @@ class IngestEvent:
             basis=basis,
             parent=parent,
         )
-        claim_id = uuid5(
-            NAMESPACE_URL, json.dumps([event.id, attribute, key.hex(), slot.polarity])
-        ).hex
+        identity = [event.id, attribute, key.hex(), slot.polarity]
+        if slot.scope_ref is not None:
+            identity.extend((slot.scope_kind, slot.scope_ref))
+        claim_id = uuid5(NAMESPACE_URL, json.dumps(identity)).hex
         valid_from, valid_from_hi, valid_to = _validity(candidate, slot, parent)
         return LedgerClaim(
             event.id,

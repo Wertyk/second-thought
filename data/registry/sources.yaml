@@ -7,6 +7,9 @@ sources:
     customer/voice/otp: {alpha: 40, beta: 3}
     customer/voice/caller_id: {alpha: 40, beta: 3}
     customer/email/channel_match: {alpha: 40, beta: 3}
+    # Calibrated from the original Beta(7, 5) proposal. With the loyalty cap and decay,
+    # this prior keeps the five Gold echoes at P=0.429519, UNSURE, at DEMO_NOW.
+    # An unverified email stays below the refund gate until verified evidence arrives.
     customer/email/none: {alpha: 4.68, beta: 5}
     operator_relay: {alpha: 19, beta: 2}
     summary_relay: {alpha: 19, beta: 2}

@@ -117,19 +117,21 @@ class SQLiteCascade:
             for attribute, depth in marked.items():
                 spec = self._registry.attributes[attribute]
                 for scope in spec.scope_kinds:
+                    ref = cause.slot.scope_ref if scope == cause.slot.scope_kind else None
                     invalidation_id = uuid5(
                         NAMESPACE_URL, f"{cause.claim_id}/{attribute}/{scope}"
                     ).hex
                     connection.execute(
                         """INSERT INTO invalidations(invalidation_id, subject_id, attribute,
-                        scope_kind, reason, cause_claim_id, cause_observed_at, origin, depth,
-                        recorded_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 'registry', ?, ?) ON CONFLICT DO NOTHING""",
+                        scope_kind, scope_ref, reason, cause_claim_id, cause_observed_at, origin,
+                        depth, recorded_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'registry', ?, ?) ON CONFLICT DO NOTHING""",
                         (
                             invalidation_id,
                             subject,
                             attribute,
                             scope,
+                            ref,
                             reason,
                             cause.claim_id,
                             to_millis(observed),

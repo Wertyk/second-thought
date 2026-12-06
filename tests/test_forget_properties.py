@@ -145,16 +145,20 @@ class ForgettingMachine(RuleBasedStateMachine):
                 dto.GraphQuery(valid_at=check_at, tx_at=check_at),
             ).model_dump_json()
         )
-        if self.revoked or now >= self.start:
-            for purpose in (_SUPPORT, _MARKETING):
-                allowed = not self.revoked and (purpose == _SUPPORT or self.restriction is None)
+        for purpose in (_SUPPORT, _MARKETING):
+            allowed = (
+                not self.revoked
+                and now >= self.start
+                and (purpose == _SUPPORT or self.restriction is None)
+            )
+            if self.revoked or now >= self.start:
                 with suppress(ResourceNotFound):
                     inspector = self.engine.inspector(_SUBJECT, dto.InspectorQuery(purpose=purpose))
                     assert (self.value in inspector.model_dump_json()) == allowed
-                hits = asyncio.run(
-                    self.engine.search(SearchRequest(_SUBJECT, purpose, self.value))
-                ).hits
-                assert bool(hits) == allowed
+            hits = asyncio.run(
+                self.engine.search(SearchRequest(_SUBJECT, purpose, self.value))
+            ).hits
+            assert bool(hits) == allowed
         if self.revoked:
             with suppress(ResourceNotFound):
                 values.append(self.engine.belief(_SUBJECT, _ATTR).model_dump_json())

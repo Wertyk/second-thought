@@ -105,9 +105,11 @@ class ChatTurn:
     def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
         template = self._template(request)
         action = _intent_action(template) if template is not None else None
+        purpose = self._gate.effective_purpose(action, request.purpose)
         if (
             template is None
             and self._models is None
+            and self._beliefs.purpose_allowed(request.subject, purpose, self._clock.now())
             and not self._ingest.would_quarantine(
                 dto.EventRequest(
                     subject=request.subject, channel=request.channel, text=request.text
@@ -115,9 +117,7 @@ class ChatTurn:
             )
         ):
             raise OperationConflict("This intent is unavailable in the current engine slice")
-        pending = self._ingest.begin_turn(
-            request, self._gate.effective_purpose(action, request.purpose)
-        )
+        pending = self._ingest.begin_turn(request, purpose)
         # The input commit survives failed model calls. All operational writes
         # and both receipts belong to the same decision transaction.
         with (
@@ -153,6 +153,10 @@ class ChatTurn:
                 subject=request.subject, channel=request.channel, text=request.text
             )
         )
+        initial_purpose = self._gate.effective_purpose(
+            _intent_action(template) if template is not None else None, request.purpose
+        )
+        denied = not self._beliefs.purpose_allowed(request.subject, initial_purpose, now)
         quarantine = self._ingest.would_quarantine(message)
         interpreted = (
             self._models.interpret(
@@ -160,7 +164,7 @@ class ChatTurn:
                 pending.observed_at.astimezone(now.tzinfo) if pending else now,
                 pending.id if pending else None,
             )
-            if self._models and not quarantine and not recommend
+            if self._models and not quarantine and not recommend and not denied
             else None
         )
         explicit_address = (
@@ -176,10 +180,23 @@ class ChatTurn:
         intent = intent or TurnIntent("question")
         action = _intent_action(intent)
         purpose = self._gate.effective_purpose(action, request.purpose)
+        order = (
+            self._operations.order(request.subject, intent.order_id, now)
+            if intent.order_id is not None
+            else None
+        )
+        scope = order[1] if order else request.subject
+        denied = denied or any(
+            not self._beliefs.purpose_allowed(subject, purpose, now)
+            for subject in {request.subject, scope}
+        )
         traces = [interpreted.trace] if interpreted else []
         captured = (
             self._ingest.finish_turn(
-                pending, traces, capture=intent.kind == "smalltalk", extract=not recommend
+                pending,
+                traces,
+                capture=intent.kind == "smalltalk" and not denied,
+                extract=not recommend and not denied,
             )
             if pending
             else None
@@ -199,28 +216,31 @@ class ChatTurn:
                 purposes=[purpose],
             )
         )
-        order = (
-            self._operations.order(request.subject, intent.order_id, now)
-            if intent.order_id is not None
-            else None
-        )
         context = _Context(
             request,
             intent,
             event,
-            order[1] if order else request.subject,
+            scope,
             now,
             purpose,
             (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
             persist=pending is not None,
         )
-        baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
-        actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
+        baseline = None
+        if dto.Agent.BASELINE in request.agents:
+            baseline = _refuse_purpose(action, 1) if denied else self._baseline(context)
+        actual = None
+        if dto.Agent.SECOND_THOUGHT in request.agents:
+            actual = _refuse_purpose(action, 1) if denied else self._run(context)
         if actual is not None and captured is not None and not actual.delta.changed_beliefs:
             actual.delta = captured.cascade
         return dto.ChatTurnResponse(
             second_thought=self._save(
-                context, dto.Agent.SECOND_THOUGHT, actual, traces, phrase=not recommend
+                context,
+                dto.Agent.SECOND_THOUGHT,
+                actual,
+                traces,
+                phrase=not recommend and not denied,
             ),
             baseline=self._save(context, dto.Agent.BASELINE, baseline, []),
         )
@@ -530,7 +550,11 @@ class ChatTurn:
             if top is None:
                 continue
             relevant = [root.observed_at for root in top.roots if root.channel != "orders"]
-            relevant.extend(events[flag.event_id] for flag in top.flags if flag.event_id in events)
+            relevant.extend(
+                events[flag.event_id]
+                for flag in top.flags
+                if flag.code == "invalidation" and flag.event_id in events
+            )
             if relevant:
                 since[attr] = max(relevant)
         return GateRequest(

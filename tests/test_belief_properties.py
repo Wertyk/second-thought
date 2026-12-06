@@ -291,3 +291,39 @@ def test_asof_prefix_and_incremental_projection_match_rebuild(
         assert isinstance(rebuilt, LedgerEngine)
         assert _projection_rows(database) == incremental
         assert rebuilt.baseline_fact(subject, attribute) == engine.baseline_fact(subject, attribute)
+
+
+def test_projection_separates_supporting_and_opposing_roots() -> None:
+    spec = REGISTRY.attributes["home_city"]
+    positive, negative = _origins(
+        [(0, "Riyadh", 0, 1, "report"), (3, "Riyadh", 0, -1, "report")], "home_city"
+    )
+    opinion = _project([positive, negative], spec, NOW)[b"Riyadh"]
+    assert opinion.d > 0
+    assert [item.claim for item in opinion.roots] == [positive]
+    assert [item.claim for item in opinion.opposing_roots] == [negative]
+
+
+def test_projection_contests_a_registered_announcement_until_independent_support() -> None:
+    spec = REGISTRY.attributes["home_city"]
+    current, plan, later = _origins(
+        [(0, "Riyadh", 4, 1, "report"), (0, "Dubai", 2, 1, "plan"), (1, "Riyadh", 1, 1, "report")],
+        "home_city",
+    )
+
+    def project(reports: list[ClaimOrigin], *, order: bool) -> str:
+        result = project_slot(
+            reports,
+            REGISTRY,
+            spec,
+            now=NOW,
+            base_rates={},
+            invalidations={},
+            announced_changes=frozenset({plan.claim_id}),
+            action_derived=frozenset({later.claim_id}) if order else frozenset(),
+        )
+        return next(row.state for row in result.candidates if row.key == b"Riyadh")
+
+    assert project([current, plan], order=False) == "CONTESTED"
+    assert project([current, plan, later], order=True) == "CONTESTED"
+    assert project([current, plan, later], order=False) == "KNOWN"
