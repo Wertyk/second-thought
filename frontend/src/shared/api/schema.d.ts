@@ -869,6 +869,8 @@ export interface components {
         };
         /** EvalConfig */
         EvalConfig: {
+            /** Artifact Mode */
+            artifact_mode?: components["schemas"]["LlmMode"] | "record" | null;
             /** Embedder */
             embedder: string;
             /** Git Sha */
@@ -881,6 +883,8 @@ export interface components {
              * Format: date-time
              */
             recorded_at: string;
+            /** Run Id */
+            run_id?: string | null;
             /** Seed */
             seed: number;
         };
@@ -919,6 +923,7 @@ export interface components {
         };
         /** EvalSuite */
         EvalSuite: {
+            config?: components["schemas"]["EvalConfig"] | null;
             /** Failing Case Ids */
             failing_case_ids: string[];
             /** Limitations */
@@ -1406,6 +1411,8 @@ export interface components {
             now: string;
             /** Registry Version */
             registry_version: string;
+            /** Replay Miss */
+            replay_miss?: ("offline" | "live" | "error") | null;
             signing_key: components["schemas"]["SigningKey"];
             /** Suggestions */
             suggestions?: components["schemas"]["ChatSuggestion"][];

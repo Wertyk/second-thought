@@ -1015,6 +1015,21 @@
       "EvalConfig": {
         "additionalProperties": false,
         "properties": {
+          "artifact_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LlmMode"
+              },
+              {
+                "const": "record",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Mode"
+          },
           "embedder": {
             "title": "Embedder",
             "type": "string"
@@ -1041,6 +1056,17 @@
             "format": "date-time",
             "title": "Recorded At",
             "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
           },
           "seed": {
             "title": "Seed",
@@ -1171,6 +1197,16 @@
       "EvalSuite": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "failing_case_ids": {
             "items": {
               "type": "string"
@@ -2653,6 +2689,22 @@
           "registry_version": {
             "title": "Registry Version",
             "type": "string"
+          },
+          "replay_miss": {
+            "anyOf": [
+              {
+                "enum": [
+                  "offline",
+                  "live",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Miss"
           },
           "signing_key": {
             "$ref": "#/components/schemas/SigningKey"

@@ -11,6 +11,7 @@ import {
 import { useTour } from "@/features/tour/tour-context";
 import { clearTour } from "@/features/tour/tour-state";
 import { metaQuery } from "@/shared/api/meta";
+import type { components } from "@/shared/api/schema";
 import { demoClock, usd } from "@/shared/lib/format";
 
 const moments = [
@@ -33,6 +34,34 @@ const moments = [
     icon: ShieldCheck,
   },
 ] as const;
+
+function ModelStatus({
+  mode,
+  miss,
+}: {
+  mode: components["schemas"]["MetaResponse"]["llm_mode"];
+  miss: components["schemas"]["MetaResponse"]["replay_miss"];
+}) {
+  if (mode === "offline")
+    return <span>Deterministic rules (no live model spend)</span>;
+  if (mode !== "replay") return null;
+
+  const policy = {
+    live: "Replay misses can call the live model.",
+    offline: "Replay misses use deterministic rules.",
+    error: "Replay misses return an error.",
+  };
+  return (
+    <>
+      <span>
+        {miss === "offline" || miss === "error"
+          ? "Recorded responses (no live model spend)"
+          : "Recorded responses"}
+      </span>
+      {miss && <span>{policy[miss]}</span>}
+    </>
+  );
+}
 
 export function Landing() {
   const { data, error, isPending } = useQuery(metaQuery);
@@ -107,15 +136,12 @@ export function Landing() {
                   <span className="rounded border border-teal-200 bg-teal-50 px-1.5 font-medium text-teal-950">
                     {data.llm_mode}
                   </span>
-                  {(data.llm_mode === "replay" ||
-                    data.llm_mode === "offline") && (
-                    <span className="text-stone-600">
-                      Recorded responses (no live model spend)
-                    </span>
-                  )}
+                  <ModelStatus mode={data.llm_mode} miss={data.replay_miss} />
                 </dd>
               </div>
-              {data.llm_mode === "live" && (
+              {(data.llm_mode === "live" ||
+                (data.llm_mode === "replay" &&
+                  data.replay_miss === "live")) && (
                 <div className="flex gap-1">
                   <dt className="text-stone-600">Daily budget remaining:</dt>
                   <dd className="font-medium tabular-nums">

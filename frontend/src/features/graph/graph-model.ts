@@ -41,6 +41,16 @@ export function beliefMatches(node: GraphNode, beliefs: readonly string[]) {
   );
 }
 
+export function receiptCauseEvents(receipt: Schema["RelianceReceipt"]) {
+  return new Set(
+    receipt.relied_on.flatMap(({ state, flags }) =>
+      state === "STALE"
+        ? flags.flatMap(({ event_id }) => (event_id ? [event_id] : []))
+        : [],
+    ),
+  );
+}
+
 export function graphNodes(graph: Graph, beliefs: readonly string[]) {
   const stale = new Set(
     graph.nodes

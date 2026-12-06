@@ -120,6 +120,7 @@ class MetaResponse(_RuntimeStatus):
     daily_budget_remaining_usd: float
     suggestions: list[ChatSuggestion] = Field(default_factory=list)
     live_model_paused: bool = False
+    replay_miss: Literal["offline", "live", "error"] | None = None
 
 
 class ClockRequest(Contract):
@@ -746,6 +747,17 @@ class EvalMeasurement(Contract):
     value: float | None
 
 
+class EvalConfig(Contract):
+    model: str
+    embedder: str
+    git_sha: str | None
+    recorded_at: AwareDatetime
+    seed: int
+    mode: LlmMode
+    run_id: str | None = None
+    artifact_mode: LlmMode | Literal["record"] | None = None
+
+
 class EvalSuite(Contract):
     name: str
     split: str
@@ -755,15 +767,7 @@ class EvalSuite(Contract):
     measurements: list[EvalMeasurement] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-
-
-class EvalConfig(Contract):
-    model: str
-    embedder: str
-    git_sha: str | None
-    recorded_at: AwareDatetime
-    seed: int
-    mode: LlmMode
+    config: EvalConfig | None = None
 
 
 class EvalResultsResponse(Contract):

@@ -1,6 +1,7 @@
 import { Copy, ShieldCheck } from "lucide-react";
 import { BeliefDetails } from "@/entities/belief/belief-details";
 import type { components } from "@/shared/api/schema";
+import { type EchoSource, goldEchoSource } from "./chat-data";
 
 type Schema = components["schemas"];
 
@@ -21,17 +22,9 @@ export function LoyaltyEvidence({
   error?: string;
   guided?: boolean;
   verify: () => void;
-  echo: (root: Schema["EvidenceRoot"]) => void;
+  echo: (source: EchoSource) => void;
 }) {
-  const gold = candidates.find(
-    ({ value, state, roots, independent_roots }) =>
-      value === "Gold" &&
-      (state === "UNSURE" || state === "LIKELY") &&
-      independent_roots === 1 &&
-      roots.length === 1 &&
-      !roots[0]?.verified,
-  );
-  const root = gold?.roots[0];
+  const source = goldEchoSource(candidates);
 
   return (
     <section
@@ -52,14 +45,14 @@ export function LoyaltyEvidence({
         </button>
         <button
           type="button"
-          disabled={pending || !root}
-          onClick={() => root && echo(root)}
+          disabled={pending || !source}
+          onClick={() => source && echo(source)}
           className="chat-control"
         >
           <Copy aria-hidden="true" size={15} /> Echo it 10×
         </button>
       </div>
-      {!root && candidates.length > 0 && (
+      {!source && candidates.length > 0 && (
         <p className="text-xs text-stone-700">
           Echo is available for the unverified Gold claim while it has one
           independent root.

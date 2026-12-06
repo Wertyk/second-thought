@@ -50,7 +50,11 @@ test("reset restores the demo clock and a new tour starts at step one", async ({
 
 test("shows the recorded-response banner when the live model is paused", async ({
   page,
-}) => {
+}, { project }) => {
+  test.skip(
+    project.metadata.engine !== "fake",
+    "isolates banner rendering with a fixed UI fixture",
+  );
   await page.route("**/api/meta", async (route) => {
     const response = await route.fetch();
     const meta = await response.json();
@@ -117,4 +121,33 @@ test("starts a visibly new demo when the browser returns with an ended session",
   );
   expect(renewed?.value.split(".")[0]).toBeTruthy();
   expect(renewed?.value.split(".")[0]).not.toBe(id);
+});
+
+test("pauses the real live fallback when the model budget is exhausted", async ({
+  page,
+}, { project }) => {
+  test.skip(
+    !project.metadata.paused,
+    "requires a real server with a live fallback and zero budget",
+  );
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/meta" && response.ok(),
+    ),
+    page.goto("/"),
+  ]);
+  expect(await response.json()).toMatchObject({
+    engine: "real",
+    llm_mode: "replay",
+    live_model_paused: true,
+    replay_miss: "offline",
+    daily_budget_remaining_usd: 0,
+  });
+  await expect(
+    page.getByText("Live model paused — showing recorded responses"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Replay misses use deterministic rules."),
+  ).toBeVisible();
 });

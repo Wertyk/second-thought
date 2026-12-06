@@ -1,4 +1,5 @@
 import { Tabs } from "radix-ui";
+import { useId } from "react";
 import type { components } from "@/shared/api/schema";
 import { label, percent } from "@/shared/lib/format";
 import { Disclosure } from "@/shared/ui/disclosure";
@@ -117,7 +118,15 @@ function MetricTable({ metrics, name }: { metrics: Metric[]; name: string }) {
   );
 }
 
-function SplitResults({ suite }: { suite: Suite }) {
+function SplitResults({
+  suite,
+  config,
+  synthetic,
+}: {
+  suite: Suite;
+  config?: Schema["EvalConfig"] | null;
+  synthetic: boolean;
+}) {
   const title = splitTitle(suite.split);
   const metrics = [...suite.metrics, ...(suite.measurements ?? [])];
   const overall = metrics.filter((metric) => metric.category === "overall");
@@ -129,6 +138,7 @@ function SplitResults({ suite }: { suite: Suite }) {
       className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
     >
       <h2>{title}</h2>
+      {config && <RunConfig config={config} synthetic={synthetic} />}
       {metrics.length > 0 ? (
         <MetricTable
           name={`${title} metrics`}
@@ -158,9 +168,10 @@ function RunConfig({
   config: Schema["EvalConfig"];
   synthetic: boolean;
 }) {
+  const headingId = useId();
   const fields = [
     ["Git SHA", config.git_sha ?? "Unavailable"],
-    ["Mode", config.mode],
+    ["Mode", config.artifact_mode ?? config.mode],
     ["Model", config.model],
     ["Embedder", config.embedder],
     [
@@ -168,15 +179,18 @@ function RunConfig({
       <time dateTime={config.recorded_at}>{config.recorded_at}</time>,
     ],
     ["Seed", config.seed],
+    ...(config.run_id ? [["Run ID", config.run_id] as const] : []),
   ] as const;
 
   return (
     <section
-      aria-labelledby="run-configuration"
-      className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
+      aria-labelledby={headingId}
+      className="space-y-2 rounded-md bg-stone-50 p-2.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="run-configuration">Run configuration</h2>
+        <h3 id={headingId} className="font-semibold">
+          Run configuration
+        </h3>
         {synthetic && <p className="text-xs text-stone-700">Synthetic data</p>}
       </div>
       <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
@@ -242,57 +256,69 @@ export function EvaluationResults({
   }
 
   return (
-    <>
-      <RunConfig config={data.config} synthetic={data.synthetic} />
-      <Tabs.Root
-        defaultValue={[...groups.keys()][0] ?? "own"}
-        className="space-y-3"
+    <Tabs.Root
+      defaultValue={[...groups.keys()][0] ?? "own"}
+      className="space-y-3"
+    >
+      <Tabs.List
+        aria-label="Evaluation suites"
+        className="flex flex-wrap gap-2"
       >
-        <Tabs.List
-          aria-label="Evaluation suites"
-          className="flex flex-wrap gap-2"
-        >
-          {[...tabs].map(([id, name]) => (
-            <Tabs.Trigger
-              key={id}
-              value={id}
-              className="chat-control data-[state=active]:border-teal-900 data-[state=active]:bg-teal-900 data-[state=active]:text-white"
-            >
-              {name}
-            </Tabs.Trigger>
-          ))}
-        </Tabs.List>
-        {[...tabs.keys()].map((id) => {
-          const suites = groups.get(id) ?? [];
-          const heldOut = suites.filter(
-            (suite) => splitTitle(suite.split) === "Held-out",
-          );
-          const other = suites.filter(
-            (suite) => splitTitle(suite.split) !== "Held-out",
-          );
-          return (
-            <Tabs.Content key={id} value={id} className="space-y-3">
-              <WhereItBreaks suites={suites} />
-              {other.map((suite) => (
-                <SplitResults key={suite.split} suite={suite} />
-              ))}
-              {other.length === 0 && (
-                <p className="text-sm text-stone-700">
-                  No development results published yet.
-                </p>
-              )}
-              {heldOut.map((suite) => (
-                <SplitResults key={suite.split} suite={suite} />
-              ))}
-              {heldOut.length === 0 && (
-                <p className="text-sm text-stone-700">
-                  Held-out evaluation not run yet.
-                </p>
-              )}
-            </Tabs.Content>
-          );
-        })}
-      </Tabs.Root>
-    </>
+        {[...tabs].map(([id, name]) => (
+          <Tabs.Trigger
+            key={id}
+            value={id}
+            className="chat-control data-[state=active]:border-teal-900 data-[state=active]:bg-teal-900 data-[state=active]:text-white"
+          >
+            {name}
+          </Tabs.Trigger>
+        ))}
+      </Tabs.List>
+      {[...tabs.keys()].map((id) => {
+        const suites = groups.get(id) ?? [];
+        const heldOut = suites.filter(
+          (suite) => splitTitle(suite.split) === "Held-out",
+        );
+        const other = suites.filter(
+          (suite) => splitTitle(suite.split) !== "Held-out",
+        );
+        return (
+          <Tabs.Content key={id} value={id} className="space-y-3">
+            <WhereItBreaks suites={suites} />
+            {other.map((suite) => (
+              <SplitResults
+                key={suite.split}
+                suite={suite}
+                synthetic={data.synthetic}
+                config={
+                  suite.config ??
+                  (id === "own" && suite.split === "dev"
+                    ? data.config
+                    : undefined)
+                }
+              />
+            ))}
+            {other.length === 0 && (
+              <p className="text-sm text-stone-700">
+                No development results published yet.
+              </p>
+            )}
+            {heldOut.map((suite) => (
+              <SplitResults
+                key={suite.split}
+                suite={suite}
+                synthetic={data.synthetic}
+                config={suite.config}
+              />
+            ))}
+            {heldOut.length === 0 && (
+              <p className="text-sm text-stone-700">
+                Held-out evaluation not run yet.
+              </p>
+            )}
+          </Tabs.Content>
+        );
+      })}
+    </Tabs.Root>
   );
 }

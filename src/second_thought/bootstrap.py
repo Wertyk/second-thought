@@ -834,9 +834,15 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         else:
             daily = budget.remaining("default", now=base.now)
             paused = False
+        mode = "replay" if paused else runtime.settings.llm_mode
         return base.model_copy(
             update={
-                "llm_mode": "replay" if paused else runtime.settings.llm_mode,
+                "llm_mode": mode,
+                "replay_miss": (
+                    ("offline" if paused else runtime.settings.replay_miss)
+                    if mode == "replay"
+                    else None
+                ),
                 "embedder": embedder,
                 "daily_budget_remaining_usd": float(daily),
                 "live_model_paused": paused,

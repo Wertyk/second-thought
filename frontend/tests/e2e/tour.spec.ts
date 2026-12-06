@@ -50,6 +50,27 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   await expect(
     page.getByRole("button", { name: "Blast radius" }),
   ).toHaveAttribute("aria-pressed", "true");
+  if (real) {
+    await page.getByText("Highlighted nodes", { exact: true }).click();
+    const highlighted = page.getByRole("list", {
+      name: "Highlighted graph nodes",
+    });
+    for (const name of [
+      "Delivery address",
+      "Nearest branch",
+      "Timezone",
+      "Currency",
+    ]) {
+      await expect(
+        highlighted.getByText(new RegExp(`^${name} · .* · STALE$`, "i")),
+      ).toBeVisible();
+    }
+    await expect(highlighted.getByText(/^E11 · /)).toBeVisible();
+    await expect(
+      highlighted.getByText(/^D-1042 · .* · Paused$/i),
+    ).toBeVisible();
+    await page.getByText("Highlighted nodes", { exact: true }).click();
+  }
   await step(1);
 
   await next.click();

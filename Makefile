@@ -1,6 +1,6 @@
 UV_RUN = uv run --locked
 
-.PHONY: check check-fast check-frontend fmt test run dev-fake openapi api-types frontend-build e2e hooks
+.PHONY: check check-fast check-frontend fmt test run dev-fake openapi api-types frontend-build e2e e2e-fake hooks
 
 check: check-fast test check-frontend
 
@@ -84,7 +84,10 @@ failure-tests:
 	@$(UV_RUN) --offline --no-env-file python -m scripts.failure_tests
 
 e2e:
-	pnpm -C frontend exec playwright test
+	E2E_ENGINE=real pnpm -C frontend exec playwright test
+
+e2e-fake:
+	E2E_ENGINE=fake pnpm -C frontend exec playwright test
 
 hooks:
 	@sh scripts/install-hooks

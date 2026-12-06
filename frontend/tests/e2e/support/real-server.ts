@@ -34,7 +34,10 @@ function waitForServer(
   return ready.finally(() => clearTimeout(timeout));
 }
 
-export async function withRealServer(use: (baseURL: string) => Promise<void>) {
+export async function withRealServer(
+  use: (baseURL: string) => Promise<void>,
+  paused: boolean,
+) {
   const varDir = join(projectRoot, "var");
   await mkdir(varDir, { recursive: true });
   const dataDir = await mkdtemp(join(varDir, "e2e-real-"));
@@ -43,6 +46,7 @@ export async function withRealServer(use: (baseURL: string) => Promise<void>) {
     [
       "run",
       "--locked",
+      "--no-env-file",
       "uvicorn",
       "second_thought.interfaces.http.app:create_app",
       "--factory",
@@ -63,8 +67,11 @@ export async function withRealServer(use: (baseURL: string) => Promise<void>) {
         DATA_DIR: dataDir,
         ENGINE: "real",
         EMBED_PROBE: "0",
+        DEMO_NOW: "2026-12-06T09:00:00+03:00",
         LLM_MODE: "replay",
-        REPLAY_MISS: "offline",
+        REPLAY_MISS: paused ? "live" : "offline",
+        LLM_DAILY_BUDGET_USD: "0",
+        LLM_SESSION_CALLS: "0",
       },
       stdio: ["ignore", "inherit", "pipe"],
     },

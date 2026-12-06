@@ -8,6 +8,7 @@ import {
   graphEdges,
   graphElements,
   graphNodes,
+  receiptCauseEvents,
 } from "@/features/graph/graph-model";
 import { beliefStyles, graphStyles } from "@/features/graph/graph-styles";
 import type { components } from "@/shared/api/schema";
@@ -211,4 +212,40 @@ test("resolves Why links by belief ID or attribute and follows all downstream ed
       new Set(["STALE", "UNSURE", "D1", "E1", "E2", "C1", "C2"]),
     );
   }
+});
+
+test("links a stale receipt to its causal event even when some dependent beliefs were omitted", () => {
+  const stale = beliefNodes.find(({ state }) => state === "STALE")?.belief;
+  if (!stale) throw new Error("Missing stale belief");
+  const decision = {
+    kind: "ASK",
+    reason_code: "needs_confirmation",
+    action: null,
+  } as const;
+  const events = receiptCauseEvents({
+    type: "reliance",
+    id: "synthetic-turn",
+    decision,
+    relied_on: [
+      {
+        ...stale,
+        flags: [{ code: "invalidation", reason: "Moved", event_id: "E1" }],
+      },
+    ],
+    premise_checks: [],
+    branches: [],
+    verification: { chosen: null, cost: null, rejected: [] },
+    outcome_invariant: false,
+    excluded: { revoked: 0, restricted: 0 },
+    llm: [],
+  });
+  expect(events).toEqual(new Set(["E1"]));
+  const edges = graphEdges({
+    ...fixture,
+    edges: [...fixture.edges, edge("sibling", "E1", "LIKELY", "depends_on")],
+  });
+  const highlighted = blastRadius(edges, [...events]);
+  expect(highlighted.nodes).toEqual(
+    new Set(["E1", "E2", "C1", "C2", "STALE", "LIKELY", "D1"]),
+  );
 });

@@ -3,8 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Expand, GitFork } from "lucide-react";
 import { useCallback, useId, useMemo, useState } from "react";
 import { BeliefState } from "@/entities/belief/belief-state";
+import { receiptQuery } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import { label, valueLabel } from "@/shared/lib/format";
+import { Disclosure } from "@/shared/ui/disclosure";
 import { GraphCanvas } from "./graph-canvas";
 import { asOfQuery, graphQuery, type Snapshot } from "./graph-data";
 import {
@@ -15,6 +17,7 @@ import {
   graphNodes,
   nodeName,
   nodeTypes,
+  receiptCauseEvents,
 } from "./graph-model";
 import { edgeStyles } from "./graph-styles";
 import { BeliefOpinion, NodeDetail } from "./node-detail";
@@ -71,7 +74,7 @@ export function GraphView({
     tourDate?: string;
     snapshot?: Snapshot;
   }>();
-  const [blast, setBlast] = useState(beliefs.length > 0);
+  const [blast, setBlast] = useState(beliefs.length > 0 || Boolean(receipt));
   const [selection, setSelection] = useState<string>();
   const [fit, setFit] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(Boolean(tourDate));
@@ -102,8 +105,18 @@ export function GraphView({
   const edges = useMemo(() => (data ? graphEdges(data) : []), [data]);
   const elements = useMemo(() => graphElements(nodes, edges), [nodes, edges]);
   const linked = nodes.filter((node) => beliefMatches(node, beliefs));
+  const turn = useQuery({
+    ...receiptQuery(customer, receipt ?? ""),
+    enabled: Boolean(receipt),
+  });
+  const causes =
+    turn.data?.type === "reliance" ? receiptCauseEvents(turn.data) : undefined;
+  const causalEvents = nodes.filter(
+    (node) => node.type === "event" && causes?.has(node.id),
+  );
   const defaultNode =
     linked[0] ??
+    causalEvents[0] ??
     nodes.find((node) =>
       edges.some(
         (edge) => edge.type === "depends_on" && edge.source === node.id,
@@ -112,9 +125,10 @@ export function GraphView({
     nodes.find((node) => node.type === "belief") ??
     nodes[0];
   const selected = nodes.find(({ id }) => id === selection) ?? defaultNode;
-  const selectingWhy = selection === undefined && linked.length > 0;
+  const selectingWhy =
+    selection === undefined && (linked.length > 0 || causalEvents.length > 0);
   const seeds = selectingWhy
-    ? linked.map(({ id }) => id)
+    ? (causalEvents.length ? causalEvents : linked).map(({ id }) => id)
     : selected
       ? [selected.id]
       : [];
@@ -317,6 +331,20 @@ export function GraphView({
                   {linked.length === 1 ? "belief" : "beliefs"}
                   {receipt && ` · Receipt ${receipt}`}
                 </p>
+              )}
+              {blast && seeds.length > 0 && (
+                <Disclosure label="Highlighted nodes">
+                  <ul
+                    aria-label="Highlighted graph nodes"
+                    className="space-y-1 text-xs"
+                  >
+                    {nodes
+                      .filter(({ id }) => highlight.nodes.has(id))
+                      .map((node) => (
+                        <li key={node.id}>{nodeName(node)}</li>
+                      ))}
+                  </ul>
+                </Disclosure>
               )}
               <div className="space-y-1.5 rounded-md bg-stone-50 px-2.5 py-2">
                 <p

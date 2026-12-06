@@ -1,4 +1,4 @@
-import { ArrowUp, MessageCircle } from "lucide-react";
+import { ArrowUp, LoaderCircle, MessageCircle } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import type { components } from "@/shared/api/schema";
 
@@ -59,8 +59,20 @@ export function Composer({
             disabled={pending || !message.trim()}
             className="inline-flex items-center gap-2 rounded-md bg-teal-800 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-900 disabled:opacity-55"
           >
-            Send <ArrowUp aria-hidden="true" size={16} />
+            Send{" "}
+            {pending ? (
+              <LoaderCircle
+                aria-hidden="true"
+                size={16}
+                className="motion-safe:animate-spin"
+              />
+            ) : (
+              <ArrowUp aria-hidden="true" size={16} />
+            )}
           </button>
+          <span role="status" className="sr-only">
+            {pending ? "Updating the comparison…" : ""}
+          </span>
         </div>
       </div>
       {suggestions.length > 0 && (

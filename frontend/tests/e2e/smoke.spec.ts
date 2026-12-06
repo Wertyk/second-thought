@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
 import type { components } from "@/shared/api/schema";
 import { demoClock, usd } from "@/shared/lib/format";
+import { expect, test } from "./support/test";
 
 test("the built SPA renders demo metadata and supports a direct route", async ({
   page,
@@ -20,15 +20,26 @@ test("the built SPA renders demo metadata and supports a direct route", async ({
   await expect(page).toHaveTitle(/Second Thought/);
   await expect(page.getByText(meta.llm_mode, { exact: true })).toBeVisible();
   await expect(page.locator("time")).toHaveText(demoClock(meta.now));
-  if (meta.llm_mode === "live") {
+  if (
+    meta.llm_mode === "live" ||
+    (meta.llm_mode === "replay" && meta.replay_miss === "live")
+  ) {
     await expect(
       page.getByText(usd(meta.daily_budget_remaining_usd), { exact: true }),
     ).toBeVisible();
   } else {
     await expect(page.getByText("Daily budget remaining:")).toHaveCount(0);
-    if (meta.llm_mode === "replay" || meta.llm_mode === "offline") {
+    if (
+      meta.llm_mode === "replay" &&
+      (meta.replay_miss === "offline" || meta.replay_miss === "error")
+    ) {
       await expect(
         page.getByText("Recorded responses (no live model spend)"),
+      ).toBeVisible();
+    }
+    if (meta.llm_mode === "offline") {
+      await expect(
+        page.getByText("Deterministic rules (no live model spend)"),
       ).toBeVisible();
     }
   }

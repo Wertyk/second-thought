@@ -11,15 +11,34 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { routeTree } from "@/app/routeTree.gen";
-import { receiptByIdQuery } from "@/shared/api/memory-queries";
+import { receiptByIdQuery, receiptQuery } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
 
 type Agent = components["schemas"]["Agent"];
 type Action = components["schemas"]["Action"];
+const erasure: components["schemas"]["ErasureCounts"] = {
+  actions_flagged: 0,
+  actions_paused: 0,
+  beliefs_recomputed: 0,
+  beliefs_revoked: 1,
+  claims_deleted: 1,
+  decisions_shredded: 0,
+  deks_destroyed: 1,
+  derived_claims_deleted: 0,
+  edges_deleted: 0,
+  events_shredded: 1,
+  fts_docs_deleted: 0,
+  fts_rebuilt: false,
+  judgments_deleted: 0,
+  siblings_redacted: 0,
+  summaries_rewritten: 0,
+  vectors_deleted: 1,
+};
 
 beforeEach(() => {
   // jsdom has no layout or scrolling implementation.
@@ -35,6 +54,7 @@ function renderRoute(
   path: string,
   actions: Partial<Record<Agent, Action[]>> = {},
   mode: components["schemas"]["MetaResponse"]["llm_mode"] = "replay",
+  miss: components["schemas"]["MetaResponse"]["replay_miss"] = "offline",
 ) {
   const router = createRouter({
     routeTree,
@@ -47,6 +67,7 @@ function renderRoute(
     now: "2026-12-06T09:00:00+03:00",
     engine: "real",
     llm_mode: mode,
+    replay_miss: miss,
     daily_budget_remaining_usd: 0.125,
     customers: [
       { id: "C-1001", name: "Layla Al-Harbi" },
@@ -156,6 +177,160 @@ test("renders each agent's logged actions and reasons in its own column", async 
   }
 });
 
+test("shows the ordinary chat forget preview and clears it when the visitor cancels", async () => {
+  const customer = "C-1001";
+  const client = renderRoute(`/c/${customer}`);
+  const answer = {
+    decision: { kind: "ASK", reason_code: "confirm_forget", action: null },
+    reply: "Review the records affected and confirm.",
+    graph_delta: {},
+    forget_preview: {
+      subject: customer,
+      request: {
+        kind: "fact",
+        target: "health_condition",
+        restrict_purpose: "recommendations",
+        restrict_target: "health",
+      },
+      affected_attributes: ["health_condition"],
+      affected_events: ["E04"],
+      paused_actions: [],
+      counts: erasure,
+      judgments_deleted: 0,
+    },
+  } satisfies Omit<components["schemas"]["TurnResult"], "receipt">;
+  client.setQueryData(
+    ["chat-turns", customer],
+    [
+      {
+        message:
+          "Forget that health detail and restrict health recommendations.",
+        now: "2026-12-06T09:00:00+03:00",
+        answers: {
+          second_thought: {
+            ...answer,
+            receipt: {
+              type: "reliance",
+              id: "synthetic-preview",
+              decision: answer.decision,
+              relied_on: [],
+              premise_checks: [],
+              branches: [],
+              verification: { chosen: null, cost: null, rejected: [] },
+              outcome_invariant: false,
+              excluded: { revoked: 0, restricted: 0 },
+              llm: [],
+            },
+          } satisfies components["schemas"]["TurnResult"],
+        },
+      },
+    ],
+  );
+  const review = within(
+    await screen.findByRole("region", { name: "Review forget request" }),
+  );
+  expect(review.getByText("Forget health condition")).toBeDefined();
+  expect(
+    review.getByText("Restrict recommendations for health."),
+  ).toBeDefined();
+  expect(
+    review.getByRole("button", { name: "Confirm forgetting" }),
+  ).toBeDefined();
+  fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("region", { name: "Review forget request" }),
+    ).toBeNull();
+  });
+});
+
+test("shows destroyed ledger payloads and links only the events listed on the forget receipt", async () => {
+  const customer = "C-1001";
+  const client = renderRoute(`/log/${customer}`);
+  const timestamp = "2026-11-20T09:00:00+03:00";
+  const archived = {
+    subject: customer,
+    status: "shredded",
+    channel: "shredded",
+    who: "redacted",
+    observed_at: timestamp,
+    recorded_at: timestamp,
+    verified: false,
+    purposes: [],
+  } satisfies Omit<components["schemas"]["Event"], "id">;
+  client.setQueryData(["inspector", customer], {
+    customer: { id: customer, name: "Synthetic customer" },
+    events: [
+      { ...archived, id: "E-1" },
+      { ...archived, id: "E-2" },
+    ],
+    revoked: [
+      {
+        attribute: "health_condition",
+        receipt_id: "R-1",
+        forgotten_at: timestamp,
+      },
+    ],
+    groups: {},
+    pending_consents: [],
+    restrictions: [],
+  } satisfies components["schemas"]["InspectorResponse"]);
+  const receipt: components["schemas"]["ForgetReceipt"] = {
+    id: "R-1",
+    subject: customer,
+    type: "forget",
+    events_shredded: ["E-1"],
+    synthetic: true,
+    operation: "forget",
+    receipt_version: 1,
+    issued_at: timestamp,
+    request: { kind: "fact", target: "health_condition" },
+    tombstone: { category: "health_condition", value_hmac: "synthetic-hmac" },
+    erased: erasure,
+    hygiene: {
+      fts_rebuilt: true,
+      wal_checkpointed: true,
+      vacuumed: true,
+      secure_delete: true,
+      vec_rebuilt: true,
+      wal_bytes_after: 0,
+    },
+    leak_probe: {
+      subject: customer,
+      synthetic: true,
+      status: "not_run",
+      total: 0,
+      leaked: 0,
+      baseline_leaked: 0,
+      positive_control: 0,
+      probes: [],
+    },
+    not_covered: [],
+    signer: {
+      algorithm: "Ed25519",
+      key_id: "synthetic",
+      public_key: "synthetic",
+    },
+    signature: "synthetic",
+  };
+  client.setQueryData(receiptQuery(customer, "R-1").queryKey, receipt);
+  const table = within(
+    await screen.findByRole("table", { name: "Ledger events" }),
+  );
+  const first = within(table.getByRole("row", { name: /^E-1 / }));
+  const second = within(table.getByRole("row", { name: /^E-2 / }));
+  expect(first.getByText("Payload destroyed")).toBeDefined();
+  expect(second.getByText("Payload destroyed")).toBeDefined();
+  expect(
+    first
+      .getByRole("link", { name: "View forget receipt" })
+      .getAttribute("href"),
+  ).toBe("/receipts/R-1");
+  expect(
+    second.queryByRole("link", { name: "View forget receipt" }),
+  ).toBeNull();
+});
+
 test("shows the landing pitch, offset-aware demo clock and customers", async () => {
   renderRoute("/");
   expect(
@@ -198,10 +373,37 @@ test.each(["live", "replay", "offline"] as const)(
       expect(budget).not.toBeNull();
       expect(session.getByText("$0.125", { exact: true })).toBeDefined();
       expect(recorded).toBeNull();
-    } else {
+    } else if (mode === "replay") {
       expect(recorded).not.toBeNull();
       expect(budget).toBeNull();
+    } else {
+      expect(recorded).toBeNull();
+      expect(
+        session.getByText("Deterministic rules (no live model spend)"),
+      ).toBeDefined();
+      expect(budget).toBeNull();
     }
+  },
+);
+
+test.each([
+  ["live", "Replay misses can call the live model.", true],
+  ["offline", "Replay misses use deterministic rules.", false],
+  ["error", "Replay misses return an error.", false],
+] as const)(
+  "shows the effective %s replay-miss policy and its spending implication",
+  async (miss, description, canSpend) => {
+    renderRoute("/", {}, "replay", miss);
+    const session = within(
+      await screen.findByRole("region", { name: "Demo session" }),
+    );
+    expect(session.getByText(description)).toBeDefined();
+    expect(
+      Boolean(session.queryByText("Recorded responses (no live model spend)")),
+    ).toBe(!canSpend);
+    expect(Boolean(session.queryByText("Daily budget remaining:"))).toBe(
+      canSpend,
+    );
   },
 );
 

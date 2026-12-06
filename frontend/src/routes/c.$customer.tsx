@@ -11,6 +11,7 @@ import { ReceiptCard } from "@/features/receipt-card/receipt-card";
 import { useTour } from "@/features/tour/tour-context";
 import { receiptQuery } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
+import { label } from "@/shared/lib/format";
 import { Disclosure } from "@/shared/ui/disclosure";
 
 type TurnResult = components["schemas"]["TurnResult"];
@@ -81,6 +82,8 @@ function Chat({ customer }: { customer: string }) {
     loyalty,
     usedLoyalty,
     command,
+    forget,
+    cancelForget,
   } = useChat(customer);
   const name = meta.data?.customers.find(({ id }) => id === customer)?.name;
   const suggestions = (meta.data?.suggestions ?? []).filter(
@@ -89,18 +92,20 @@ function Chat({ customer }: { customer: string }) {
   const olderTurns = turns.slice(0, -1).reverse();
   const baseline = latest?.answers.baseline;
   const thought = latest?.answers.second_thought;
+  const preview = step !== 3 ? thought?.forget_preview : undefined;
+  const pending = command.isPending || forget.isPending || Boolean(tour?.busy);
   const loyaltyEvidence = usedLoyalty && (
     <LoyaltyEvidence
       candidates={loyalty.data ?? []}
       now={meta.data?.now ?? null}
-      pending={command.isPending || loyalty.isFetching || Boolean(tour?.busy)}
+      pending={pending || loyalty.isFetching}
       loading={loyalty.isPending}
       error={loyalty.error?.message}
       guided={verifyStep && !tour?.search.autoplay}
       verify={
         verifyStep && tour ? tour.act : () => command.mutate({ kind: "verify" })
       }
-      echo={(root) => command.mutate({ kind: "echo", root })}
+      echo={(source) => command.mutate({ kind: "echo", ...source })}
     />
   );
 
@@ -136,21 +141,23 @@ function Chat({ customer }: { customer: string }) {
               >
                 Justification graph
               </Link>
+              <Link
+                to="/log/$customer"
+                params={{ customer }}
+                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+              >
+                Event ledger
+              </Link>
             </div>
           }
           suggestions={suggestions}
-          pending={command.isPending || Boolean(tour?.busy)}
+          pending={pending}
           send={async (text, channel) => {
             await command.mutateAsync({ kind: "turn", text, channel });
           }}
         />
       )}
       <div aria-live="polite" className="space-y-2 empty:hidden">
-        {command.isPending && (
-          <p role="status" className="text-sm text-stone-700">
-            Updating the comparison…
-          </p>
-        )}
         {command.data && (
           <p role="status" className="text-sm text-teal-900">
             {command.data}
@@ -163,6 +170,18 @@ function Chat({ customer }: { customer: string }) {
           className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900"
         >
           {command.error.message}
+        </p>
+      )}
+      {forget.data && !forget.isPending && (
+        <p role="status" className="text-sm text-teal-900">
+          The request was completed.{" "}
+          <Link
+            to="/receipts/$id"
+            params={{ id: forget.data.id }}
+            className="font-medium underline underline-offset-2"
+          >
+            View signed forget receipt
+          </Link>
         </p>
       )}
       {latest && (
@@ -224,6 +243,50 @@ function Chat({ customer }: { customer: string }) {
               <div className="rounded-lg border border-stone-200 bg-white p-3">
                 <BlastRadius preview={tour.forgetPreview} />
               </div>
+            )}
+            {preview && (
+              <section
+                aria-label="Review forget request"
+                className="space-y-3 rounded-lg border border-stone-200 bg-white p-3"
+              >
+                <p className="text-sm font-medium">
+                  {preview.request.target
+                    ? `Forget ${label(preview.request.target).toLowerCase()}`
+                    : `Forget all memory for ${name ?? customer}`}
+                </p>
+                <BlastRadius preview={preview} />
+                {preview.request.restrict_purpose && (
+                  <p className="text-sm">
+                    Restrict{" "}
+                    {label(preview.request.restrict_purpose).toLowerCase()} for{" "}
+                    {label(
+                      preview.request.restrict_target ??
+                        preview.request.target ??
+                        customer,
+                    ).toLowerCase()}
+                    .
+                  </p>
+                )}
+                {forget.error && <p role="alert">{forget.error.message}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="chat-control"
+                    disabled={pending}
+                    onClick={cancelForget}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="memory-destructive"
+                    disabled={pending}
+                    onClick={() => forget.mutate(preview.request)}
+                  >
+                    {forget.isPending ? "Forgetting…" : "Confirm forgetting"}
+                  </button>
+                </div>
+              </section>
             )}
             {showVerifiedFirst && loyaltyEvidence}
             <div

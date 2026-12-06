@@ -101,3 +101,46 @@ test("switches suites and calls out preliminary or missing runs", () => {
     screen.queryByRole("table", { name: "Development metrics" }),
   ).toBeNull();
 });
+
+test("displays the run configuration for each suite and split beside its metrics", () => {
+  const dev = data.suites[0];
+  const heldout = data.suites[1];
+  if (!dev || !heldout) throw new Error("Missing evaluation fixture");
+  render(
+    <EvaluationResults
+      data={{
+        ...data,
+        suites: [
+          { ...dev, config: { ...data.config, model: "dev-model", seed: 1 } },
+          {
+            ...heldout,
+            config: { ...data.config, model: "heldout-model", seed: 2 },
+          },
+          {
+            ...dev,
+            name: "MEME",
+            config: {
+              ...data.config,
+              model: "transcript-model",
+              seed: 7,
+              mode: "live",
+            },
+          },
+        ],
+      }}
+    />,
+  );
+  const run = (split: string) =>
+    within(
+      within(screen.getByRole("region", { name: split })).getByRole("region", {
+        name: "Run configuration",
+      }),
+    );
+  expect(run("Development").getByText("dev-model")).toBeDefined();
+  expect(run("Held-out").getByText("heldout-model")).toBeDefined();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "MEME" }), { button: 0 });
+  expect(run("Development").getByText("transcript-model")).toBeDefined();
+  expect(run("Development").getByText("7")).toBeDefined();
+  expect(run("Development").getByText("live")).toBeDefined();
+  expect(screen.queryByText("dev-model")).toBeNull();
+});

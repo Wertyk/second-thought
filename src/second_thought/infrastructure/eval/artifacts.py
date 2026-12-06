@@ -222,6 +222,19 @@ def read_meme(directory: Path, ingestion: Literal["transcript", "oracle"]) -> Ru
     return run
 
 
+def _config(run: RunSummary) -> dto.EvalConfig:
+    return dto.EvalConfig(
+        model=run.model,
+        embedder=run.embedder,
+        git_sha=run.git_sha,
+        recorded_at=run.date,
+        seed=run.seed,
+        mode="live" if run.mode == "record" else run.mode,
+        run_id=run.run_id,
+        artifact_mode=run.mode,
+    )
+
+
 def _suite(run: RunSummary, split: str | None = None) -> dto.EvalSuite:
     counts = []
     measurements = []
@@ -262,6 +275,7 @@ def _suite(run: RunSummary, split: str | None = None) -> dto.EvalSuite:
         measurements=measurements,
         failing_case_ids=run.failing_case_ids,
         limitations=limitations,
+        config=_config(run),
     )
 
 
@@ -320,14 +334,7 @@ def read_api_results() -> dto.EvalResultsResponse:
         suites.extend(_forgeteval_suites(run))
     return dto.EvalResultsResponse(
         synthetic=True,
-        config=dto.EvalConfig(
-            model=dev.model,
-            embedder=dev.embedder,
-            git_sha=dev.git_sha,
-            recorded_at=dev.date,
-            seed=dev.seed,
-            mode="live" if dev.mode == "record" else dev.mode,
-        ),
+        config=_config(dev),
         suites=suites,
     )
 

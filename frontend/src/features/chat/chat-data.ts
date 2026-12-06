@@ -7,7 +7,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, apiError } from "@/shared/api/client";
-import { beliefQuery, memoryKeys } from "@/shared/api/memory-queries";
+import {
+  beliefQuery,
+  calibrationQuery,
+  memoryKeys,
+  receiptByIdQuery,
+  refreshMemory,
+} from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import type { components } from "@/shared/api/schema";
 import { valueLabel } from "@/shared/lib/format";
@@ -20,6 +26,27 @@ export type ChatTurn = {
 };
 
 export const loyaltyAttribute = "loyalty_tier";
+
+export type EchoSource = { root: Schema["EvidenceRoot"]; value: string };
+
+export function goldEchoSource(
+  candidates: readonly Schema["Belief"][],
+): EchoSource | undefined {
+  for (const { value, state, roots, independent_roots } of candidates) {
+    const root = roots[0];
+    if (
+      typeof value === "string" &&
+      value.trim().toLowerCase() === "gold" &&
+      (state === "UNSURE" || state === "LIKELY") &&
+      independent_roots === 1 &&
+      roots.length === 1 &&
+      root &&
+      !root.verified
+    ) {
+      return { root, value };
+    }
+  }
+}
 
 const actionsQuery = (customer: string, agent: Schema["Agent"]) =>
   queryOptions({
@@ -37,7 +64,7 @@ const actionsQuery = (customer: string, agent: Schema["Agent"]) =>
 type ChatCommand =
   | { kind: "turn"; text: string; channel: string }
   | { kind: "verify" }
-  | { kind: "echo"; root: Schema["EvidenceRoot"] };
+  | ({ kind: "echo" } & EchoSource);
 
 const emptyTurns: ChatTurn[] = [];
 
@@ -151,7 +178,7 @@ export function useChat(customer: string) {
         }
         case "echo": {
           const batchId = crypto.randomUUID();
-          const { root } = operation;
+          const { root, value } = operation;
           const { data, error } = await api.POST("/api/events/batch", {
             body: {
               events: Array.from(
@@ -163,7 +190,7 @@ export function useChat(customer: string) {
                   observed_at: root.observed_at,
                   verification: "none",
                   verified: false,
-                  fields: { [loyaltyAttribute]: "Gold" },
+                  fields: { [loyaltyAttribute]: value },
                   derived_from: [root.event_id],
                   purposes: ["support"],
                   idempotency_key: `${batchId}:${index}`,
@@ -182,6 +209,45 @@ export function useChat(customer: string) {
     onSettled: () => refreshChat(client, customer),
   });
 
+  const forget = useMutation({
+    mutationFn: async (request: Schema["ForgetRequest"]) => {
+      const { data, error } = await api.POST("/api/subjects/{id}/forget", {
+        params: { path: { id: customer } },
+        body: request,
+      });
+      if (!data) throw apiError(error?.detail, "Could not forget this memory.");
+      return data.receipt;
+    },
+    onSuccess: async (receipt) => {
+      // Earlier turns may include the erased values or their supporting evidence.
+      client.setQueryData<ChatTurn[]>(transcriptKey, []);
+      client.setQueryData(receiptByIdQuery(receipt.id).queryKey, receipt);
+      await Promise.all([
+        refreshMemory(client, customer),
+        client.invalidateQueries({ queryKey: metaQuery.queryKey }),
+        client.invalidateQueries({ queryKey: calibrationQuery.queryKey }),
+      ]);
+    },
+  });
+
+  function cancelForget() {
+    forget.reset();
+    if (!latest?.answers.second_thought?.forget_preview) return;
+    client.setQueryData<ChatTurn[]>(transcriptKey, (previous) =>
+      previous?.map((turn) => {
+        const answer = turn.answers.second_thought;
+        if (turn !== latest || !answer) return turn;
+        return {
+          ...turn,
+          answers: {
+            ...turn.answers,
+            second_thought: { ...answer, forget_preview: null },
+          },
+        };
+      }),
+    );
+  }
+
   return {
     meta,
     knownCustomer,
@@ -192,5 +258,7 @@ export function useChat(customer: string) {
     loyalty,
     usedLoyalty,
     command,
+    forget,
+    cancelForget,
   };
 }
