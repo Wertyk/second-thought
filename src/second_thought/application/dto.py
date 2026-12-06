@@ -242,6 +242,7 @@ class RelianceReceipt(Contract):
     type: Literal["reliance"] = "reliance"
     id: str
     decision: Decision
+    purpose: Purpose | None = None  # Older stored receipts did not record a purpose.
     relied_on: list[ReliedOn]
     premise_checks: list[PremiseCheck]
     branches: list[Branch]
@@ -356,7 +357,7 @@ class ChatTurnRequest(Contract):
     text: NonEmpty
     channel: NonEmpty
     agents: list[Agent] = Field(min_length=1)
-    purpose: Purpose = Purpose.SUPPORT
+    purpose: Purpose | None = None
 
 
 class TurnResult(Contract):

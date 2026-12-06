@@ -44,6 +44,7 @@ class RecordCases(BaseModel):
     address_premise: str
     health_reimport: str
     gift_question: str
+    health_recommendation: str
 
 
 RECORD_GROUPS = 4
@@ -57,7 +58,10 @@ def record_cases(
     hassan = next(row.id for row in scenarios.customers if row.name == "Layla Hassan")
 
     def chat(
-        engine: LedgerEngine, subject: str, text: str, purpose: dto.Purpose = dto.Purpose.SUPPORT
+        engine: LedgerEngine,
+        subject: str,
+        text: str,
+        purpose: dto.Purpose | None = None,
     ) -> None:
         engine.chat_turn(
             dto.ChatTurnRequest(
@@ -73,7 +77,9 @@ def record_cases(
         engine.clock(dto.ClockRequest(now=when))
 
     def heroes(engine: LedgerEngine) -> None:
-        engine.chat_turn(turns["T1"].request)  # HTTP acceptance runs at DEMO_NOW.
+        # The SPA sends both turns without a purpose at DEMO_NOW.
+        for turn_id in ("T1", "T2"):
+            engine.chat_turn(turns[turn_id].request.model_copy(update={"purpose": None}))
         for turn_id in ("T1", "T2", "T3", "OT1"):
             row = turns[turn_id]
             clock(engine, row.observed_at)
@@ -96,6 +102,7 @@ def record_cases(
         unknown = next(event for event in scenarios.events if event.event_id == "H03")
         engine.ingest(unknown.model_copy(update={"event_id": None}))
         chat(engine, layla, cases.gift_question, dto.Purpose.RECOMMENDATIONS)
+        chat(engine, layla, cases.health_recommendation, dto.Purpose.RECOMMENDATIONS)
         crm = next(event for event in scenarios.events if event.event_id == "E01")
         engine.ingest_batch(
             dto.BatchEventRequest(

@@ -267,7 +267,8 @@ class EngineModels:
         }
         if receipt.decision.kind == dto.DecisionKind.ACT_DESPITE_DOUBT:
             draft = f"The exact details might be different. {draft}"
-        protected = self._evidence.protected(request.subject, request.purpose, self._clock.now())
+        purpose = receipt.purpose or dto.Purpose.SUPPORT
+        protected = self._evidence.protected(request.subject, purpose, self._clock.now())
         checks = tuple(check.reason for check in receipt.premise_checks if check.reason in draft)
         # Preserve the question and its alternatives when the gate asks the customer.
         ask = (
@@ -306,7 +307,7 @@ class EngineModels:
             )
             for row in receipt.relied_on
             if self._evidence.permits(
-                request.subject, row.attribute, row.value, request.purpose, self._clock.now()
+                request.subject, row.attribute, row.value, purpose, self._clock.now()
             )
         ]
         refs = tuple(

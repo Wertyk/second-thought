@@ -1116,13 +1116,21 @@ class FakeEngine:
         baseline = agent == dto.Agent.BASELINE
         relied_on = []
         excluded = dto.Excluded()
-        purpose = request.purpose
         gate_action = (
             "schedule_delivery" if plan.action == "delivery.recurring_friday" else plan.action
         )
         gate_spec = self._action_specs.get(gate_action) if gate_action is not None else None
-        if plan.action == "delivery.recurring_friday" and "purpose" not in request.model_fields_set:
-            purpose = dto.Purpose.FULFILMENT
+        purpose = request.purpose or (
+            dto.Purpose(gate_spec.purpose) if gate_spec else dto.Purpose.SUPPORT
+        )
+        if gate_spec is not None and gate_spec.purpose != purpose:
+            excluded.restricted = len(gate_spec.slots)
+            plan = fx.TurnPlan(
+                reply="I can't use that information for this purpose.",
+                kind=dto.DecisionKind.REFUSE_PURPOSE,
+                action=plan.action,
+                reason="purpose_not_allowed",
+            )
         for attribute in plan.attributes:
             belief = self._current(subject, attribute)
             if belief is None:
@@ -1157,7 +1165,7 @@ class FakeEngine:
                 if gate_action is not None and gate_spec is not None:
                     view.gate = _gate_requirement(gate_action, gate_spec, view)
                 relied_on.append(view)
-        if excluded.restricted:
+        if excluded.restricted and plan.kind != dto.DecisionKind.REFUSE_PURPOSE:
             plan = fx.TurnPlan(
                 reply="I can't use that information for this purpose.",
                 kind=dto.DecisionKind.REFUSE_PURPOSE,
@@ -1166,12 +1174,13 @@ class FakeEngine:
             )
             relied_on = []
         decision = dto.Decision(kind=plan.kind, action=plan.action, reason_code=plan.reason)
-        delta = self._turn_delta(subject, plan, baseline=baseline)
+        delta = self._turn_delta(subject, plan, purpose, baseline=baseline)
         receipt_id = f"T-{subject}-{len(self._judgments) // 2 + 1:04d}"
         llm = self._record_turn_judgments(subject, receipt_id)
         receipt = dto.RelianceReceipt(
             id=receipt_id,
             decision=decision,
+            purpose=purpose,
             relied_on=relied_on,
             premise_checks=plan.premise_checks,
             branches=plan.branches,
@@ -1195,7 +1204,9 @@ class FakeEngine:
             forget_preview=preview,
         )
 
-    def _turn_delta(self, subject: str, plan: fx.TurnPlan, *, baseline: bool) -> dto.GraphDelta:
+    def _turn_delta(
+        self, subject: str, plan: fx.TurnPlan, purpose: dto.Purpose, *, baseline: bool
+    ) -> dto.GraphDelta:
         if baseline:
             if plan.action is not None and plan.kind == dto.DecisionKind.ACT:
                 scheduled = (
@@ -1211,9 +1222,7 @@ class FakeEngine:
                         state=dto.ActionState.ACTIVE
                         if scheduled is not None
                         else dto.ActionState.EXECUTED,
-                        purpose=dto.Purpose.FULFILMENT
-                        if scheduled is not None
-                        else dto.Purpose.SUPPORT,
+                        purpose=purpose,
                         reason=plan.reply,
                         uses=list(plan.attributes),
                         scheduled_at=scheduled,
@@ -1230,7 +1239,7 @@ class FakeEngine:
                 subject=subject,
                 kind=plan.action,
                 state=dto.ActionState.EXECUTED,
-                purpose=dto.Purpose.SUPPORT,
+                purpose=purpose,
                 reason="Two independent verified Gold records.",
                 uses=[fx.LOYALTY],
                 cause_event_id="O03",

@@ -104,6 +104,40 @@ async def test_health_fixture_uses_canonical_attribute_and_capture_purposes(
     assert capture.json()["event"]["id"] in preview.json()["affected_events"]
 
 
+@pytest.mark.parametrize(
+    ("fields", "purpose", "second_thought", "baseline"),
+    [
+        ({}, "fulfilment", "ASK", "ACT"),
+        ({"purpose": None}, "fulfilment", "ASK", "ACT"),
+        ({"purpose": "marketing"}, "marketing", "REFUSE_PURPOSE", "REFUSE_PURPOSE"),
+    ],
+)
+async def test_http_fake_turn_uses_registry_purpose_or_explicit_context(
+    client: httpx.AsyncClient,
+    fields: dict[str, str | None],
+    purpose: str,
+    second_thought: str,
+    baseline: str,
+) -> None:
+    response = await client.post(
+        "/api/chat/turn",
+        json={
+            "subject": "C-1001",
+            "text": "Hi, send my usual order please.",
+            "channel": "whatsapp",
+            "agents": ["second_thought", "baseline"],
+            **fields,
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    for agent, kind in (("second_thought", second_thought), ("baseline", baseline)):
+        assert result[agent]["decision"]["kind"] == kind
+        assert result[agent]["receipt"]["purpose"] == purpose
+        if kind == "REFUSE_PURPOSE":
+            assert not result[agent]["receipt"]["relied_on"]
+
+
 async def test_http_blocked_correction_reports_conflict_and_keeps_belief(
     client: httpx.AsyncClient,
 ) -> None:

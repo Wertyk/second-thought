@@ -29,7 +29,7 @@ _HIGH_UNCERTAINTY = 0.5
 @dataclass(frozen=True, slots=True)
 class GateRequest:
     action: str
-    purpose: dto.Purpose
+    purpose: dto.Purpose | None
     candidates: Mapping[str, Sequence[dto.ReliedOn]]
     scope: str
     now: datetime
@@ -102,6 +102,13 @@ class DecideAction:
         self._registry = registry
         self._simulator = simulator
 
+    def effective_purpose(self, action: str | None, purpose: dto.Purpose | None) -> dto.Purpose:
+        if purpose is not None:
+            return purpose
+        if action is None:
+            return dto.Purpose.SUPPORT
+        return dto.Purpose(self._registry.actions[action].purpose)
+
     def purpose_allowed(self, action: str, purpose: dto.Purpose) -> bool:
         spec = self._registry.actions[action]
         return purpose == spec.purpose and all(
@@ -110,7 +117,9 @@ class DecideAction:
 
     def run(self, request: GateRequest) -> GateResult:
         spec = self._registry.actions[request.action]
-        if not self.purpose_allowed(request.action, request.purpose):
+        if not self.purpose_allowed(
+            request.action, self.effective_purpose(request.action, request.purpose)
+        ):
             return _result(request.action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed")
 
         if request.baseline:
@@ -137,6 +146,8 @@ class DecideAction:
             and all(passes(spec, _confidence(row)) for row in tops.values())
         ):
             action = outcome if outcome == _STANDARD else request.action
+            if not self.purpose_allowed(action, self.effective_purpose(action, request.purpose)):
+                return _result(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed")
             return _result(action, dto.DecisionKind.ACT, "stakes_thresholds_met", outcome=outcome)
 
         options = {
@@ -155,6 +166,8 @@ class DecideAction:
         )
         if branches.invariant and (not root_needed or same in spec.alternatives):
             action = same if same in spec.alternatives else request.action
+            if not self.purpose_allowed(action, self.effective_purpose(action, request.purpose)):
+                return _result(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed")
             return _result(
                 action,
                 dto.DecisionKind.ACT_DESPITE_DOUBT,
@@ -243,7 +256,7 @@ class DecideAction:
                 (
                     name
                     for name in spec.alternatives
-                    if self.purpose_allowed(name, request.purpose)
+                    if self.purpose_allowed(name, self.effective_purpose(name, request.purpose))
                     and not self._registry.actions[name].slots
                 ),
                 None,

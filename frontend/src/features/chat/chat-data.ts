@@ -79,12 +79,7 @@ export function useChat(customer: string) {
               text: operation.text,
               channel: operation.channel,
               agents: ["baseline", "second_thought"],
-              purpose: "support",
             },
-            // The wire contract defaults purpose when omitted. Preserve that
-            // distinction for the engine even though generated types require it.
-            bodySerializer: ({ purpose: _purpose, ...body }) =>
-              JSON.stringify(body),
           });
           if (!data)
             throw apiError(error?.detail, "Could not send this message.");

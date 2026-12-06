@@ -31,6 +31,7 @@ from second_thought.domain.model.registry import Registry
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
 _ADDRESS = "delivery_address"
+_ACTIONS = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}
 _ACT = {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}
 _MAX_LOOKUPS = 2
 _PREMISE_THRESHOLD = 0.6
@@ -92,13 +93,14 @@ class ChatTurn:
         intent = interpreted.intent if interpreted else self._understanding.understand(request.text)
         if intent is None:
             raise OperationConflict("This intent is unavailable in the current engine slice")
+        purpose = self._gate.effective_purpose(_ACTIONS.get(intent.kind), request.purpose)
         traces = [interpreted.trace] if interpreted else []
         captured = self._ingest.record_turn(
             dto.EventRequest(
                 subject=request.subject,
                 channel=request.channel,
                 text=request.text,
-                purposes=[request.purpose],
+                purposes=[purpose],
             ),
             traces,
             capture=intent.kind == "smalltalk",
@@ -127,6 +129,14 @@ class ChatTurn:
         )
 
     def _conversation(self, context: _Context) -> _Turn:
+        purpose = self._gate.effective_purpose(None, context.request.purpose)
+        restricted = sum(
+            purpose not in self._registry.attributes[attribute].allowed_purposes
+            for attribute in context.intent.attributes
+            if attribute in self._registry.attributes
+        )
+        if context.request.purpose is not None and restricted:
+            return _refuse_purpose(None, restricted)
         rows = {
             attribute: [
                 belief
@@ -135,7 +145,7 @@ class ChatTurn:
                 )
                 if factual([belief])
                 and self._models is not None
-                and self._models.allows(context.subject, context.request.purpose, belief)
+                and self._models.allows(context.subject, purpose, belief)
             ][:1]
             for attribute in context.intent.attributes
         }
@@ -150,18 +160,15 @@ class ChatTurn:
         return _Turn(_simple(None, dto.DecisionKind.ASK, "conversation"), answer, facts, checks)
 
     def _run(self, context: _Context) -> _Turn:
-        intent, purpose = context.intent, context.request.purpose
+        intent = context.intent
         if intent.kind in {"question", "smalltalk"}:
             return self._conversation(context)
         if intent.kind == "address":
             return self._address(context)
-        action = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}[intent.kind]
+        action = _ACTIONS[intent.kind]
+        purpose = self._gate.effective_purpose(action, context.request.purpose)
         if not self._gate.purpose_allowed(action, purpose):
-            return _Turn(
-                _simple(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
-                "I can't use those details for this purpose.",
-                excluded=dto.Excluded(restricted=len(self._registry.actions[action].slots)),
-            )
+            return _refuse_purpose(action, len(self._registry.actions[action].slots))
         if intent.kind == "return" and context.order_age is None:
             return _Turn(
                 _simple(action, dto.DecisionKind.ASK, "order_not_found"),
@@ -171,7 +178,7 @@ class ChatTurn:
         checks = self._premises(context, rows)
         # New premises can be remembered as tentative assertions. Resolve and
         # verify decisions still use the independently supported candidates.
-        self._record_new_premises(context, checks)
+        self._record_new_premises(context, checks, purpose)
         gate, updated, delta = self._run_lookups(context, action, rows)
         if intent.kind == "order" and gate.decision.kind in _ACT:
             reorder = self._gate.run(self._gate_request(context, "reorder", updated, {}))
@@ -179,6 +186,8 @@ class ChatTurn:
                 gate if reorder.decision.kind in _ACT else reorder,
                 evaluated={**gate.evaluated, **reorder.evaluated},
             )
+        if gate.decision.kind == dto.DecisionKind.REFUSE_PURPOSE:
+            return _refuse_purpose(gate.decision.action, len(updated))
         if any(check.status in {"conflict", "outdated"} for check in checks) and (
             intent.kind == "order" and not gate.invariant and gate.decision.kind in _ACT
         ):
@@ -197,7 +206,8 @@ class ChatTurn:
         return _Turn(gate, reply, relied, checks, delta)
 
     def _address(self, context: _Context) -> _Turn:
-        if context.request.purpose not in {dto.Purpose.FULFILMENT, dto.Purpose.SUPPORT}:
+        purpose = self._gate.effective_purpose(None, context.request.purpose)
+        if purpose not in {dto.Purpose.FULFILMENT, dto.Purpose.SUPPORT}:
             return _Turn(
                 _simple(None, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
                 "I can't use an address for this purpose.",
@@ -355,7 +365,9 @@ class ChatTurn:
             )
         return checks
 
-    def _record_new_premises(self, context: _Context, checks: Sequence[dto.PremiseCheck]) -> None:
+    def _record_new_premises(
+        self, context: _Context, checks: Sequence[dto.PremiseCheck], purpose: dto.Purpose
+    ) -> None:
         fields = {check.attribute: check.assumed_value for check in checks if check.status == "new"}
         if fields:
             self._ingest.execute(
@@ -364,7 +376,7 @@ class ChatTurn:
                     channel=context.request.channel,
                     fields=fields,
                     derived_from=[context.turn.id],
-                    purposes=[context.request.purpose],
+                    purposes=[purpose],
                     meta={"presupposed": True},
                 )
             )
@@ -467,12 +479,10 @@ class ChatTurn:
                 _simple(None, dto.DecisionKind.ACT, "address_acknowledged"),
                 "I've noted the address.",
             )
-        action = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}[kind]
-        if not self._gate.purpose_allowed(action, context.request.purpose):
-            return _Turn(
-                _simple(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
-                "I can't use those details for this purpose.",
-            )
+        action = _ACTIONS[kind]
+        purpose = self._gate.effective_purpose(action, context.request.purpose)
+        if not self._gate.purpose_allowed(action, purpose):
+            return _refuse_purpose(action, len(self._registry.actions[action].slots))
         slots = self._registry.actions[action].slots
         projected = {slot: self._baseline_row(context, slot) for slot in slots}
         rows = {slot: [item] for slot, item in projected.items() if item is not None}
@@ -490,6 +500,13 @@ class ChatTurn:
                     context.now,
                 )
             )
+            scheduled_purpose = self._gate.effective_purpose(
+                "schedule_delivery", context.request.purpose
+            )
+            if reorder.decision.kind in _ACT and not self._gate.purpose_allowed(
+                "schedule_delivery", scheduled_purpose
+            ):
+                return _refuse_purpose("schedule_delivery", len(rows))
             gate = (
                 replace(
                     _simple(
@@ -500,7 +517,7 @@ class ChatTurn:
                     ),
                     evaluated=reorder.evaluated,
                 )
-                if (reorder.decision.kind in _ACT)
+                if reorder.decision.kind in _ACT
                 else reorder
             )
         else:
@@ -519,6 +536,8 @@ class ChatTurn:
                     ),
                 )
             )
+        if gate.decision.kind == dto.DecisionKind.REFUSE_PURPOSE:
+            return _refuse_purpose(gate.decision.action, len(rows))
         if gate.decision.kind in _ACT and kind == "order" and _ADDRESS in rows:
             city = self._baseline_row(context, "home_city")
             if city is not None:
@@ -608,7 +627,7 @@ class ChatTurn:
             subject=context.subject,
             kind=action,
             state=state,
-            purpose=context.request.purpose,
+            purpose=self._gate.effective_purpose(action, context.request.purpose),
             reason=reason,
             scheduled_at=scheduled,
             uses=list(values),
@@ -626,9 +645,11 @@ class ChatTurn:
         if turn is None:
             return None
         gate = turn.gate
+        purpose = self._gate.effective_purpose(gate.decision.action, context.request.purpose)
         receipt = dto.RelianceReceipt(
             id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
             decision=gate.decision,
+            purpose=purpose,
             verification=gate.verification,
             branches=gate.branches,
             outcome_invariant=gate.invariant,
@@ -650,7 +671,7 @@ class ChatTurn:
                     who=f"agent:{agent}",
                     text=turn.reply,
                     derived_from=[context.turn.id],
-                    purposes=[context.request.purpose],
+                    purposes=[purpose],
                 )
             ).event
             self._operations.save_receipt(
@@ -704,6 +725,14 @@ def _receipt_row(row: dto.ReliedOn, gate: GateResult) -> dto.ReliedOn:
     elif row.roots:
         fields["would_change_my_mind"] = ["A newer independent observation of a different value"]
     return dto.ReliedOn.model_validate(fields)
+
+
+def _refuse_purpose(action: str | None, restricted: int) -> _Turn:
+    return _Turn(
+        _simple(action, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
+        "I can't use those details for this purpose.",
+        excluded=dto.Excluded(restricted=restricted),
+    )
 
 
 def _simple(

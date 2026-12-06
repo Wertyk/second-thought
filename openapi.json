@@ -582,8 +582,14 @@
             "$ref": "#/components/schemas/NonEmpty"
           },
           "purpose": {
-            "$ref": "#/components/schemas/Purpose",
-            "default": "support"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Purpose"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subject": {
             "$ref": "#/components/schemas/NonEmpty"
@@ -2717,6 +2723,16 @@
             },
             "title": "Premise Checks",
             "type": "array"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Purpose"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "relied_on": {
             "items": {

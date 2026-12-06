@@ -58,6 +58,9 @@ test("compares both agents, follows Why, and refreshes the ledger after echo and
     channel: delivery.channel,
     agents: ["baseline", "second_thought"],
   });
+  expect(deliveryResponse.request().postDataJSON()).not.toHaveProperty(
+    "purpose",
+  );
   const baseline = page.getByRole("region", { name: "Typical agent memory" });
   const secondThought = page.getByRole("region", {
     name: "Second Thought",
@@ -199,8 +202,22 @@ test("supports a keyboard turn and keeps the two columns readable at 1920 × 108
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/c/C-1001");
   const message = page.getByRole("textbox", { name: "Message both agents" });
-  await message.fill("What is my address?");
-  await message.press("Enter");
+  await message.fill("Hi, send my usual order please.");
+  const [deliveryResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/chat/turn" &&
+        response.request().method() === "POST" &&
+        response.ok(),
+    ),
+    message.press("Enter"),
+  ]);
+  expect(deliveryResponse.request().postDataJSON()).not.toHaveProperty(
+    "purpose",
+  );
+  const turn: Schema["ChatTurnResponse"] = await deliveryResponse.json();
+  expect(turn.second_thought?.decision.kind).toBe("ASK");
+  expect(turn.second_thought?.receipt.purpose).toBe("fulfilment");
   const baseline = page.getByRole("region", { name: "Typical agent memory" });
   const secondThought = page.getByRole("region", {
     name: "Second Thought",

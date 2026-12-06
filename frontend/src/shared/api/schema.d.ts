@@ -722,8 +722,7 @@ export interface components {
             /** Agents */
             agents: components["schemas"]["Agent"][];
             channel: components["schemas"]["NonEmpty"];
-            /** @default support */
-            purpose: components["schemas"]["Purpose"];
+            purpose?: components["schemas"]["Purpose"] | null;
             subject: components["schemas"]["NonEmpty"];
             text: components["schemas"]["NonEmpty"];
         };
@@ -1422,6 +1421,7 @@ export interface components {
             outcome_invariant: boolean;
             /** Premise Checks */
             premise_checks: components["schemas"]["PremiseCheck"][];
+            purpose?: components["schemas"]["Purpose"] | null;
             /** Relied On */
             relied_on: components["schemas"]["ReliedOn"][];
             /**

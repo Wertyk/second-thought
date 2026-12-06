@@ -14,5 +14,6 @@
   "shipment_question": "Send my usual order.",
   "address_premise": "Send my usual order to Building 9 in Jeddah.",
   "health_reimport": "Notes: diabetic",
-  "gift_question": "Suggest an Eid gift box"
+  "gift_question": "Suggest an Eid gift box",
+  "health_recommendation": "What health information would you use to recommend a gift box for me?"
 }
