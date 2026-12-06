@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"issue_refund\",\"premises\":[{\"attribute\":\"refund_destination\",\"value\":\"saffron-guest-wallet\",\"evidence_quote\":\"Send the torn freekeh refund to saffron-guest-wallet\"}],\"unresolved_slots\":[]}"
+}

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"olive and labneh\",\"evidence_quote\":\"my olive and labneh order\"}],\"unresolved_slots\":[\"delivery_address\"]}"
+}
