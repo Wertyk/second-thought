@@ -1,11 +1,18 @@
-import { expect, test } from "@playwright/test";
+import type { components } from "@/shared/api/schema";
+import { expect, test } from "./support/test";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
 test("walks all six guided steps and resumes mid-tour after reload", async ({
   page,
-}) => {
+}, { project }) => {
   test.setTimeout(120_000);
+  const metadata = await page.request.get("/api/meta");
+  expect(metadata.ok()).toBe(true);
+  const meta: components["schemas"]["MetaResponse"] = await metadata.json();
+  const real = meta.engine === "real";
+  if (project.name === "real-tour") expect(real).toBe(true);
+
   await page.goto("/");
   const tour = page.getByRole("complementary", { name: "Guided tour" });
   const next = tour.getByRole("button", { name: "Next" });
@@ -86,6 +93,9 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   await expect(
     table.getByRole("columnheader", { name: /Second Thought.*0\/12 leaked/ }),
   ).toBeVisible();
+  await expect(
+    table.getByRole("columnheader", { name: /^Positive control/ }),
+  ).toContainText(`${real ? 8 : 12}/12 leaked`);
   await expect(
     table.getByRole("row", { name: /Storage byte scan/ }),
   ).toContainText("0 hits");

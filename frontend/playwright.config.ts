@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test";
 const deployedUrl = process.env.BASE_URL;
 const localUrl = "http://127.0.0.1:8000";
 const real = process.env.E2E_ENGINE === "real";
-const realSpecs = ["graph", "forget", "session"];
+const realSpecs = ["graph", "forget", "session", "autoplay", "tour"];
 
 export default defineConfig({
   testDir: "./tests/e2e",

@@ -101,18 +101,28 @@ export function Landing() {
                   </time>
                 </dd>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-baseline gap-1.5">
                 <dt className="text-stone-600">Mode:</dt>
-                <dd className="rounded border border-teal-200 bg-teal-50 px-1.5 font-medium text-teal-950">
-                  {data.llm_mode}
+                <dd className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="rounded border border-teal-200 bg-teal-50 px-1.5 font-medium text-teal-950">
+                    {data.llm_mode}
+                  </span>
+                  {(data.llm_mode === "replay" ||
+                    data.llm_mode === "offline") && (
+                    <span className="text-stone-600">
+                      Recorded responses (no live model spend)
+                    </span>
+                  )}
                 </dd>
               </div>
-              <div className="flex gap-1">
-                <dt className="text-stone-600">Daily budget remaining:</dt>
-                <dd className="font-medium tabular-nums">
-                  {usd(data.daily_budget_remaining_usd)}
-                </dd>
-              </div>
+              {data.llm_mode === "live" && (
+                <div className="flex gap-1">
+                  <dt className="text-stone-600">Daily budget remaining:</dt>
+                  <dd className="font-medium tabular-nums">
+                    {usd(data.daily_budget_remaining_usd)}
+                  </dd>
+                </div>
+              )}
             </dl>
             <button
               type="button"

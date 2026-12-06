@@ -34,6 +34,7 @@ afterEach(() => {
 function renderRoute(
   path: string,
   actions: Partial<Record<Agent, Action[]>> = {},
+  mode: components["schemas"]["MetaResponse"]["llm_mode"] = "replay",
 ) {
   const router = createRouter({
     routeTree,
@@ -45,7 +46,7 @@ function renderRoute(
   client.setQueryData(["meta"], {
     now: "2026-12-06T09:00:00+03:00",
     engine: "real",
-    llm_mode: "replay",
+    llm_mode: mode,
     daily_budget_remaining_usd: 0.125,
     customers: [
       { id: "C-1001", name: "Layla Al-Harbi" },
@@ -155,7 +156,7 @@ test("renders each agent's logged actions and reasons in its own column", async 
   }
 });
 
-test("shows the landing pitch, offset-aware demo clock, active mode, budget and customers", async () => {
+test("shows the landing pitch, offset-aware demo clock and customers", async () => {
   renderRoute("/");
   expect(
     await screen.findByRole("heading", {
@@ -166,8 +167,6 @@ test("shows the landing pitch, offset-aware demo clock, active mode, budget and 
   expect(session.getByText("Dec 6, 2026 09:00").getAttribute("datetime")).toBe(
     "2026-12-06T09:00:00+03:00",
   );
-  expect(session.getByText("replay", { exact: true })).toBeDefined();
-  expect(session.getByText("$0.125")).toBeDefined();
   expect(session.getByRole("button", { name: "Reset demo" })).toBeDefined();
   const customers = within(screen.getByRole("region", { name: "Customers" }));
   expect(
@@ -182,6 +181,29 @@ test("shows the landing pitch, offset-aware demo clock, active mode, budget and 
       .getAttribute("href"),
   ).toBe("/?tour=3");
 });
+
+test.each(["live", "replay", "offline"] as const)(
+  "shows the spending status for effective %s mode",
+  async (mode) => {
+    renderRoute("/", {}, mode);
+    const session = within(
+      await screen.findByRole("region", { name: "Demo session" }),
+    );
+    expect(session.getByText(mode, { exact: true })).toBeDefined();
+    const recorded = session.queryByText(
+      "Recorded responses (no live model spend)",
+    );
+    const budget = session.queryByText("Daily budget remaining:");
+    if (mode === "live") {
+      expect(budget).not.toBeNull();
+      expect(session.getByText("$0.125", { exact: true })).toBeDefined();
+      expect(recorded).toBeNull();
+    } else {
+      expect(recorded).not.toBeNull();
+      expect(budget).toBeNull();
+    }
+  },
+);
 
 test("resumes the URL step, keeps the overlay across routes and exits in place", async () => {
   renderRoute("/about?tour=6&tourRun=synthetic-run");

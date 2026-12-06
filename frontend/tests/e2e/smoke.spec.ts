@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { components } from "@/shared/api/schema";
 import { demoClock, usd } from "@/shared/lib/format";
 
-test("the built SPA renders live demo metadata and supports a direct route", async ({
+test("the built SPA renders demo metadata and supports a direct route", async ({
   page,
 }) => {
   const [response] = await Promise.all([
@@ -20,9 +20,18 @@ test("the built SPA renders live demo metadata and supports a direct route", asy
   await expect(page).toHaveTitle(/Second Thought/);
   await expect(page.getByText(meta.llm_mode, { exact: true })).toBeVisible();
   await expect(page.locator("time")).toHaveText(demoClock(meta.now));
-  await expect(
-    page.getByText(usd(meta.daily_budget_remaining_usd), { exact: true }),
-  ).toBeVisible();
+  if (meta.llm_mode === "live") {
+    await expect(
+      page.getByText(usd(meta.daily_budget_remaining_usd), { exact: true }),
+    ).toBeVisible();
+  } else {
+    await expect(page.getByText("Daily budget remaining:")).toHaveCount(0);
+    if (meta.llm_mode === "replay" || meta.llm_mode === "offline") {
+      await expect(
+        page.getByText("Recorded responses (no live model spend)"),
+      ).toBeVisible();
+    }
+  }
   await expect(
     page.getByRole("region", { name: "Customers" }).getByRole("listitem"),
   ).toHaveText(meta.customers.map((customer) => customer.name));

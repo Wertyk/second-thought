@@ -1,11 +1,18 @@
-import { expect, test } from "@playwright/test";
 import { parseTimeline } from "@/features/tour/timeline";
+import type { components } from "@/shared/api/schema";
+import { expect, test } from "./support/test";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
-test("presents the six demo steps hands-free and finishes within the draft timeline plus five seconds", async ({
+test("presents the six demo steps hands-free and finishes within the timeline plus five seconds", async ({
   page,
-}) => {
+}, { project }) => {
+  const metadata = await page.request.get("/api/meta");
+  expect(metadata.ok()).toBe(true);
+  const meta: components["schemas"]["MetaResponse"] = await metadata.json();
+  const real = meta.engine === "real";
+  if (project.name === "real-autoplay") expect(real).toBe(true);
+
   const response = await page.request.get("/video/timeline.json");
   expect(response.ok()).toBe(true);
   const segments = parseTimeline(await response.json());
@@ -30,40 +37,112 @@ test("presents the six demo steps hands-free and finishes within the draft timel
   await expect(
     page.getByRole("complementary", { name: "Guided tour" }),
   ).toHaveCount(0);
+  const thought = page.getByRole("region", {
+    name: "Second Thought",
+    exact: true,
+  });
+  const reliance = thought.getByRole("region", { name: "Reliance receipt" });
+  await expect(reliance.getByTestId("gate-decision-line")).toHaveText(/^ASK/);
+  await expect(
+    thought.getByRole("listitem").filter({ hasText: "D-1042" }),
+  ).toContainText("PAUSED");
   await expect(page.getByText("4 STALE beliefs")).toBeVisible({
     timeout: 25_000,
   });
 
   await atStep(2);
-  const loyalty = page.getByRole("region", {
+  await expect(reliance.getByTestId("gate-decision-line")).toHaveText(
+    /^VERIFY/,
+  );
+  await expect(
+    thought
+      .getByRole("listitem")
+      .filter({ hasText: /refund instant no photo/i }),
+  ).toContainText("HELD");
+  const loyalty = thought.getByRole("region", {
     name: "Current loyalty evidence",
   });
+  const gold = loyalty
+    .getByRole("heading", { name: /^loyalty tier\s*gold$/i })
+    .locator("..");
+  await expect(gold).toContainText("UNSURE");
+  await expect(loyalty.getByTestId("projected-probability")).toHaveText(
+    real ? "43%" : "41%",
+  );
   await expect(
     loyalty.getByText("5 mentions · 1 independent root"),
   ).toBeVisible();
-  await expect(loyalty.getByText("Silver", { exact: true })).toBeVisible({
-    timeout: 20_000,
+  const verification = await page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/verify/lookup_loyalty" &&
+      response.request().method() === "POST",
+    { timeout: 20_000 },
+  );
+  expect(verification.ok()).toBe(true);
+  expect(await verification.json()).toMatchObject({
+    status: "verified",
+    record: { value: expect.stringMatching(/^silver$/i) },
   });
+  await expect(
+    loyalty
+      .getByRole("heading", { name: /^loyalty tier\s*silver$/i })
+      .locator(".."),
+  ).toContainText("KNOWN");
+  await expect(gold).toContainText("SUPERSEDED");
 
   await atStep(3);
+  await expect(
+    thought.getByRole("heading", { name: "Blast radius" }),
+  ).toBeVisible();
   await expect(page.getByText("VALID", { exact: true })).toBeVisible({
     timeout: 12_000,
   });
+  const probes = page.getByRole("table", { name: "Leak-probe results" });
+  await expect(probes).toBeInViewport();
+  await expect(probes.getByRole("row")).toHaveCount(14);
   await expect(
-    page.getByRole("table", { name: "Leak-probe results" }),
-  ).toBeInViewport();
+    probes.getByRole("columnheader", { name: /Second Thought.*0\/12 leaked/ }),
+  ).toBeVisible();
+  await expect(
+    probes.getByRole("columnheader", { name: /^Positive control/ }),
+  ).toContainText(`${real ? 8 : 12}/12 leaked`);
+  await expect(
+    probes.getByRole("row", { name: /Storage byte scan/ }),
+  ).toContainText("0 hits");
 
   await atStep(4);
+  const address = page.getByRole("article", {
+    name: "Delivery address",
+    exact: true,
+  });
   await expect(
-    page.getByRole("group", { name: "Purpose restrictions" }),
+    address.getByRole("group", { name: "Purpose restrictions" }),
   ).toBeVisible();
   await atStep(5);
+  const slider = page
+    .getByRole("region", { name: "Ledger timeline" })
+    .getByRole("slider");
+  await expect(slider).toHaveAttribute("aria-valuetext", /Nov 20/);
   await expect(page.getByText("0 STALE beliefs")).toBeVisible();
+  const historical = page.getByRole("region", { name: "Historical belief" });
+  await expect(
+    historical.getByText("Riyadh", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(historical.getByText("KNOWN", { exact: true })).toBeVisible();
+  await expect(slider).toHaveAttribute("aria-valuetext", /Nov 22/, {
+    timeout: 8_000,
+  });
   await expect(page.getByText("4 STALE beliefs")).toBeVisible({
     timeout: 8_000,
   });
   await atStep(6);
   await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Development metrics" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Where it breaks" }),
+  ).toBeVisible();
   await expect(page).toHaveTitle(/Second Thought/);
   await expect(captions).toContainText(last.caption, { timeout: 12_000 });
 

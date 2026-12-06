@@ -59,6 +59,15 @@ export async function prepareTour(
     }
     client.setQueryData(chatTurnsKey(subject), [turn]);
     if (step === 2 && beat && !run.verified) {
+      const receipt = turn.answers.second_thought?.receipt;
+      if (
+        receipt?.decision.kind !== "VERIFY" ||
+        receipt.verification.chosen !== "lookup_loyalty"
+      ) {
+        throw new Error(
+          "The demo receipt did not request loyalty verification.",
+        );
+      }
       const result = await verifyLoyalty(subject);
       if (result.status !== "verified") {
         throw new Error("The loyalty system could not verify the tier.");
