@@ -18,19 +18,19 @@ The SPA opens on a synthetic customer case file. Exhibit A shows the current del
 
 A customer announces a move on a support call. The old delivery address, nearest branch, time zone and currency become stale, so the recurring delivery pauses. In the next chat the agent asks for the new address before it ships anything. [Cascade acceptance test](tests/acceptance/test_hero_cascade.py)
 
-Screenshot — `docs/img/cascade.png` · TBD (filled at submission)
+![Second Thought flags that it might be wrong because the delivery address is stale since a call on Nov 21, asks before shipping and shows the paused delivery D-1042, while typical memory confirms the old Riyadh address](docs/img/cascade.png)
 
 ### Echo is not evidence
 
 An unverified Gold loyalty claim shows up in an email, synced records, a summary and an operator note. The inspector traces the mentions back to the same source, so the agent holds the instant refund and offers a loyalty lookup. The lookup confirms Silver and supersedes Gold. [Echo acceptance test](tests/acceptance/test_hero_echo.py)
 
-Screenshot — `docs/img/echo.png` · TBD (filled at submission)
+![Second Thought holds the instant refund: Gold is UNSURE at 43% with 5 mentions and 1 independent root, an unverified email, while typical memory issues the refund at 96.9% confidence](docs/img/echo.png)
 
 ### Verifiable forgetting
 
 A customer asks the agent to forget a health fact and stop using health data for recommendations. The agent removes the fact and its derived copies, then runs the same leak questions used before erasure as a positive control. A signed receipt records the erasure counts, probe results and limits of the check. [Forgetting acceptance test](tests/acceptance/test_hero_forget.py)
 
-Screenshot — `docs/img/forgetting.png` · TBD (filled at submission)
+![A signed forget receipt: erasure counts, the erasure cascade and twelve leak probes, with 0 of 12 leaked for Second Thought against 8 of 12 for the positive control and 7 of 12 for typical memory](docs/img/forgetting.png)
 
 ## The memory model
 
