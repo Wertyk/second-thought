@@ -16,6 +16,10 @@ fmt:
 test:
 	$(UV_RUN) pytest -q
 
+.PHONY: acceptance
+acceptance:
+	$(UV_RUN) pytest -v -rxX tests/acceptance
+
 run:
 	$(UV_RUN) uvicorn second_thought.interfaces.http.app:create_app --factory
 
