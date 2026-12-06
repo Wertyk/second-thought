@@ -39,3 +39,7 @@ hooks:
 		ln -s "$$script" "$$hook"; \
 		printf 'Installed pre-commit hook at %s\n' "$$hook"; \
 	fi
+
+.PHONY: llm-smoke
+llm-smoke:
+	$(UV_RUN) second-thought llm-smoke

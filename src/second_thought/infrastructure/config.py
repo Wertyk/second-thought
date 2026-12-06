@@ -19,9 +19,12 @@ class Settings(BaseSettings):
     )
 
     llm_mode: Literal["live", "replay", "offline"] = "offline"
+    llm_endpoint: Literal["local_daemon", "direct"] = "local_daemon"
     ollama_api_key: SecretStr | None = None
     llm_url: str = "https://ollama.com/api/chat"
     llm_model: str = "deepseek-v4.1-flash"
+    llm_input_usd_per_million_tokens: Decimal = Decimal("0.30")
+    llm_output_usd_per_million_tokens: Decimal = Decimal("1.20")
     ollama_host: str = "http://127.0.0.1:11434"
     embed_model: str = "nomic-embed-text:v1.5"
     data_dir: Path = Path("data")

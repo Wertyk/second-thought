@@ -48,3 +48,23 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
         ),
         engine=None,
     )
+
+
+def run_llm_smoke() -> int:
+    # Keep the optional smoke runner off the health and selfcheck import paths.
+    import sys  # noqa: PLC0415
+
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    from second_thought.infrastructure.llm.ollama_chat import OllamaChatError  # noqa: PLC0415
+    from second_thought.infrastructure.llm.smoke import run_smoke  # noqa: PLC0415
+
+    try:
+        return run_smoke(Settings())
+    except ValidationError:
+        print("LLM smoke failed: invalid settings.", file=sys.stderr)
+    except OllamaChatError as error:
+        print(f"LLM smoke failed: {error}", file=sys.stderr)
+    except OSError:
+        print("LLM smoke failed: could not write var/llm-smoke.json.", file=sys.stderr)
+    return 1

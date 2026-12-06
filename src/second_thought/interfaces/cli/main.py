@@ -5,7 +5,7 @@ import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
-from second_thought.bootstrap import check_sqlite
+from second_thought.bootstrap import check_sqlite, run_llm_smoke
 from second_thought.interfaces.http.app import create_app
 
 
@@ -15,7 +15,11 @@ def main(argv: list[str] | None = None) -> int:
     selfcheck = commands.add_parser("selfcheck", help="check SQLite runtime capabilities")
     selfcheck.add_argument("--build", action="store_true", help="fail if required checks fail")
     commands.add_parser("export-openapi", help="write openapi.json from the project root")
+    commands.add_parser("llm-smoke", help="measure Ollama Cloud extraction validity and latency")
     args = parser.parse_args(argv)
+
+    if args.command == "llm-smoke":
+        return run_llm_smoke()
 
     if args.command == "export-openapi":
         schema = create_app(engine_mode="fake").openapi()
