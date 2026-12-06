@@ -23,8 +23,15 @@ def test_ingest_stream_is_time_ordered_and_deterministic(tmp_path: Path) -> None
     assert scenarios.demo_now.isoformat() == "2026-12-06T09:00:00+03:00"
     assert [customer.id for customer in scenarios.customers] == ["C-1001", "C-1002", "C-1003"]
 
+    for path in DATA.glob("*.yaml"):
+        assert all(
+            "recorded_at" in event
+            for event in yaml.safe_load(path.read_text(encoding="utf-8"))["events"]
+        )
+
     event_keys = []
-    for event in scenarios.events:
+    for entry in scenarios.imports:
+        event = entry.request
         assert isinstance(event, EventRequest)
         assert event.observed_at is not None
         assert event.event_id is not None
@@ -33,7 +40,9 @@ def test_ingest_stream_is_time_ordered_and_deterministic(tmp_path: Path) -> None
             EventRequest.model_validate_json(event.model_dump_json()).model_dump()
             == event.model_dump()
         )
-        event_keys.append((event.observed_at, event.event_id))
+        assert entry.recorded_at >= event.observed_at
+        assert entry.recorded_at.isoformat().endswith("+03:00")
+        event_keys.append((entry.recorded_at, event.event_id))
     assert event_keys == sorted(event_keys)
     assert {event_id for _, event_id in event_keys} == (
         {f"E{i:02}" for i in range(1, 18)} | {"O01", "O02", "O03", "O04", "H01", "H02", "H03"}
@@ -42,20 +51,27 @@ def test_ingest_stream_is_time_ordered_and_deterministic(tmp_path: Path) -> None
     directory = copytree(DATA, tmp_path / "scenarios")
     path = directory / "layla.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for event in document["events"][:2]:
-        event["observed_at"] = "2026-10-02T19:12:00+03:00"
+    document["events"][0]["recorded_at"] = "2026-10-03T10:00:00+03:00"
+    del document["events"][1]["recorded_at"]  # Original format used by generated eval scenarios.
     document["events"].reverse()
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    ordered = load_scenarios(directory).events
-    assert [
-        event.event_id
-        for event in ordered
-        if event.observed_at == datetime.fromisoformat("2026-10-02T19:12:00+03:00")
-    ] == ["E01", "E02"]
+    ordered = [
+        entry
+        for entry in load_scenarios(directory).imports
+        if entry.request.event_id in {"E01", "E02"}
+    ]
+    assert [entry.request.event_id for entry in ordered] == ["E02", "E01"]
+    first_observation = ordered[1].request.observed_at
+    later_observation = ordered[0].request.observed_at
+    assert first_observation is not None
+    assert later_observation is not None
+    assert first_observation < later_observation
+    assert ordered[0].recorded_at == later_observation
 
 
 def test_layla_event_times_and_provenance_match_the_fixture() -> None:
-    events = {event.event_id: event for event in load_scenarios(DATA).events}
+    entries = {entry.request.event_id: entry for entry in load_scenarios(DATA).imports}
+    events = {key: entry.request for key, entry in entries.items()}
     expected = [
         ("10-01T10:00", "crm_import", "system:crm-migration", "system"),
         ("10-02T19:12", "whatsapp", "customer", "channel_match"),
@@ -78,7 +94,9 @@ def test_layla_event_times_and_provenance_match_the_fixture() -> None:
     for index, (ts, channel, who, verification) in enumerate(expected, 1):
         event = events[f"E{index:02}"]
         assert event.subject == "C-1001"
-        assert event.observed_at == datetime.fromisoformat(f"2026-{ts}:00+03:00")
+        timestamp = datetime.fromisoformat(f"2026-{ts}:00+03:00")
+        assert event.observed_at == timestamp
+        assert entries[event.event_id].recorded_at == timestamp
         assert (event.channel, event.who, event.verification) == (channel, who, verification)
 
     assert events["E01"].fields["phone_number"] == "+966 50 000 0142"

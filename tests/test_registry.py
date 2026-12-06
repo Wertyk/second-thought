@@ -133,7 +133,7 @@ def test_verification_costs_source_priors_and_lexicons() -> None:
         key: (source.alpha, source.beta) for key, source in registry.sources.items()
     }.items() >= {
         "customer/whatsapp/channel_match": (40, 3),
-        "customer/email/none": (7, 5),
+        "customer/email/none": (4.68, 5),
         "operator_relay": (19, 2),
         "summary_relay": (19, 2),
         "crm_sync_relay": (29, 2),

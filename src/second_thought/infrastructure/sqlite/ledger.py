@@ -25,7 +25,7 @@ def _optional_datetime(when: int | None) -> datetime | None:
     return from_millis(when) if when is not None else None
 
 
-def _origin(row: Row) -> ClaimOrigin:
+def claim_origin(row: Row) -> ClaimOrigin:
     return ClaimOrigin(
         row["claim_id"],
         ClaimSlot(row["attribute"], row["value_key"], row["scope_kind"], row["polarity"]),
@@ -209,35 +209,47 @@ class SQLiteLedger(EventStore):
 
     @override
     def claims_for(self, event_id: str) -> list[dto.Claim]:
-        result = []
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT c.* FROM claims c JOIN deks d ON c.dek_id = d.dek_id
                 WHERE c.event_id = ? ORDER BY c.attribute, c.claim_id""",
                 (event_id,),
             )
-            for row in rows:
-                payload = self._vault.open(
-                    row["subject_id"],
-                    row["dek_id"],
-                    {"value_ct": row["value_ct"]},
-                    table="claims",
-                    record_id=row["claim_id"],
-                )
-                result.append(
-                    dto.Claim(
-                        id=row["claim_id"],
-                        event_id=event_id,
-                        subject=row["subject_id"],
-                        attribute=row["attribute"],
-                        value=_JSON_VALUE.validate_json(payload["value_ct"]),
-                        basis=row["basis"],
-                        root_id=row["root_id"],
-                        observed_at=from_millis(row["observed_at"]),
-                        recorded_at=from_millis(row["recorded_at"]),
-                    )
-                )
-        return result
+            return [self.read_claim(row) for row in rows]
+
+    def read_claim(self, row: Row) -> dto.Claim:
+        payload = self._vault.open(
+            row["subject_id"],
+            row["dek_id"],
+            {"value_ct": row["value_ct"]},
+            table="claims",
+            record_id=row["claim_id"],
+        )
+        return dto.Claim(
+            id=row["claim_id"],
+            event_id=row["event_id"],
+            subject=row["subject_id"],
+            attribute=row["attribute"],
+            value=_JSON_VALUE.validate_json(payload["value_ct"]),
+            basis=row["basis"],
+            root_id=row["root_id"],
+            observed_at=from_millis(row["observed_at"]),
+            recorded_at=from_millis(row["recorded_at"]),
+        )
+
+    def subject_events(
+        self, subject: str, tx_at: datetime, attribute: str | None = None
+    ) -> list[LedgerEvent]:
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT e.* FROM events e WHERE e.subject_id = ? AND e.recorded_at <= ?
+                AND (? IS NULL OR EXISTS (
+                    SELECT 1 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
+                    WHERE c.event_id = e.event_id AND c.attribute = ? AND c.status = 'active'
+                )) ORDER BY e.observed_at, e.recorded_at, e.rowid""",
+                (subject, to_millis(tx_at), attribute, attribute),
+            )
+            return [self._event(row) for row in rows]
 
     @override
     def parent_claims(self, event: LedgerEvent) -> list[ClaimOrigin]:
@@ -249,7 +261,7 @@ class SQLiteLedger(EventStore):
                 WHERE l.child_event_id = ? AND c.subject_id = ? AND c.status = 'active'""",
                 (event.id, event.subject),
             )
-            return [_origin(row) for row in rows]
+            return [claim_origin(row) for row in rows]
 
     @override
     def writeback_claims(
@@ -280,7 +292,7 @@ class SQLiteLedger(EventStore):
                     slot.polarity,
                 ),
             )
-            return [_origin(row) for row in rows]
+            return [claim_origin(row) for row in rows]
 
     @override
     def clear_payload(self, event_id: str, *, receipt_id: str, shredded_at: datetime) -> None:

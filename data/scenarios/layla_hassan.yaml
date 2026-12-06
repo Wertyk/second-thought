@@ -6,6 +6,7 @@ events:
   - event_id: H01
     subject: C-1003
     observed_at: &crm_date "2026-10-05T10:00:00+03:00"
+    recorded_at: "2026-10-05T10:00:00+03:00"
     channel: crm_import
     who: system:crm
     verified: true
@@ -21,6 +22,7 @@ events:
   - event_id: H02
     subject: C-1003
     observed_at: "2026-11-10T18:00:00+03:00"
+    recorded_at: "2026-11-10T18:00:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -31,6 +33,7 @@ events:
   - event_id: H03
     subject: null
     observed_at: "2026-11-25T18:00:00+03:00"
+    recorded_at: "2026-11-25T18:00:00+03:00"
     channel: email
     who: unknown@example.org
     verified: false

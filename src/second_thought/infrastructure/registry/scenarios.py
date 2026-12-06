@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from graphlib import CycleError, TopologicalSorter
+from itertools import groupby
 from pathlib import Path
 from typing import Annotated, Self
 
@@ -16,6 +18,7 @@ from second_thought.application.dto import (
     NonEmpty,
     SoRRecord,
 )
+from second_thought.application.use_cases.ingest_event import EventImport
 from second_thought.infrastructure.registry._yaml import (
     DATA_VERSION,
     DataValidationError,
@@ -39,9 +42,16 @@ type DemoTimestamp = Annotated[AwareDatetime, AfterValidator(_demo_offset)]
 class _SeedEvent(EventRequest):
     event_id: NonEmpty
     observed_at: DemoTimestamp
+    recorded_at: DemoTimestamp | None = None
+
+    @property
+    def transaction_time(self) -> datetime:
+        return self.recorded_at or self.observed_at
 
     @model_validator(mode="after")
-    def check_verification(self) -> Self:
+    def check_event(self) -> Self:
+        if self.transaction_time < self.observed_at:
+            raise ValueError("recorded_at precedes observed_at")
         if self.verification is None:
             raise ValueError("verification is required for seed events")
         if self.verified != (self.verification not in ("none", "not_applicable")):
@@ -87,9 +97,14 @@ class ScenarioSet:
     merchant: str
     demo_now: datetime
     customers: tuple[Customer, ...]
-    events: tuple[EventRequest, ...]
+    imports: tuple[EventImport, ...]
     sor_records: tuple[ScenarioSoRRecord, ...]
     turns: tuple[DemoTurn, ...]
+
+    @property
+    def events(self) -> tuple[EventRequest, ...]:
+        """Expose normal event requests without their trusted import timestamps."""
+        return tuple(entry.request for entry in self.imports)
 
 
 def _check_links(events: dict[str, tuple[Path, _SeedEvent]]) -> None:
@@ -102,11 +117,13 @@ def _check_links(events: dict[str, tuple[Path, _SeedEvent]]) -> None:
                 raise DataValidationError(
                     f"{path}: events.{event_id}.{key}: unknown event {parent!r}"
                 )
+            if events[parent][1].transaction_time > event.transaction_time:
+                raise DataValidationError(
+                    f"{path}: events.{event_id}.{key}: {parent!r} was recorded later"
+                )
 
 
-def _events(
-    scenarios: list[tuple[Path, _ScenarioFile]],
-) -> tuple[EventRequest, ...]:
+def _imports(scenarios: list[tuple[Path, _ScenarioFile]]) -> tuple[EventImport, ...]:
     events: dict[str, tuple[Path, _SeedEvent]] = {}
     for path, scenario in scenarios:
         for event in scenario.events:
@@ -118,9 +135,28 @@ def _events(
             events[event.event_id] = (path, event)
     _check_links(events)
     ordered = sorted(
-        (event for _, event in events.values()), key=lambda e: (e.observed_at, e.event_id)
+        (event for _, event in events.values()), key=lambda e: (e.transaction_time, e.event_id)
     )
-    return tuple(ordered)
+    imports = []
+    for _, simultaneous in groupby(ordered, key=lambda e: e.transaction_time):
+        group = {event.event_id: event for event in simultaneous}
+        dependencies = {
+            event_id: [
+                parent
+                for parent in (*event.derived_from, event.source_ref)
+                if parent is not None and parent in group
+            ]
+            for event_id, event in group.items()
+        }
+        try:
+            event_ids = tuple(TopologicalSorter(dependencies).static_order())
+        except CycleError as error:
+            raise DataValidationError("Scenario events contain circular provenance") from error
+        for event_id in event_ids:
+            event = group[event_id]
+            request = EventRequest.model_validate(event.model_dump(exclude={"recorded_at"}))
+            imports.append(EventImport(request, event.transaction_time))
+    return tuple(imports)
 
 
 def _sor_records(scenarios: list[tuple[Path, _ScenarioFile]]) -> tuple[ScenarioSoRRecord, ...]:
@@ -151,7 +187,7 @@ def _sor_records(scenarios: list[tuple[Path, _ScenarioFile]]) -> tuple[ScenarioS
 
 
 def load_scenarios(directory: Path = DEFAULT_SCENARIOS_DIR) -> ScenarioSet:
-    """Load YAML scenarios and order ingest requests by observed time, then event ID."""
+    """Load YAML scenarios in transaction order, with dependencies before their copies."""
     adapter = TypeAdapter(_ScenarioFile)
     scenarios = [
         (path, validate(path, adapter, read_yaml(path)))
@@ -186,7 +222,7 @@ def load_scenarios(directory: Path = DEFAULT_SCENARIOS_DIR) -> ScenarioSet:
         merchant=first.merchant,
         demo_now=first.demo_now,
         customers=tuple(customers[key] for key in sorted(customers)),
-        events=_events(scenarios),
+        imports=_imports(scenarios),
         sor_records=_sor_records(scenarios),
         turns=tuple(sorted(turns.values(), key=lambda turn: (turn.observed_at, turn.id))),
     )

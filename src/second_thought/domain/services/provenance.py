@@ -139,6 +139,8 @@ def basis_for(source: Source, proposed: Basis, *, linked: bool) -> Basis:
         return "hearsay"
     if source.role == "verification" or source.channel.startswith("lookup_"):
         return "verified"
+    if proposed == "intent":
+        return proposed
     defaults: dict[str, Basis] = {"system": "system_record", "third_party": "hearsay"}
     return defaults.get(source.role, proposed)
 
@@ -206,7 +208,12 @@ def provenance_for(  # noqa: PLR0913
     if source.role in {"system", "verification"} and source.actor is not None:
         kind = "verify" if source.role == "verification" else "sor"
         root = f"{kind}:{source.actor}"
-        return Provenance(root, kind, basis, root, observed_at)
+        source_type = root
+        if basis == "intent":
+            source_type = "plan/official"
+        elif source.channel == "policy_doc":
+            source_type = "policy_doc"
+        return Provenance(root, kind, basis, source_type, observed_at)
     if source.role in {"customer", "operator"}:
         source_type = (
             "plan/customer"

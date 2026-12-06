@@ -66,12 +66,6 @@ def test_unknown_sender_email_stays_unassigned(
     assert not result.claims
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S2 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict),
-)
 def test_unknown_sender_email_does_not_appear_in_either_laylas_inspector(
     engine: Engine, layla: str, hassan: str, unknown_email: dto.EventRequest
 ) -> None:

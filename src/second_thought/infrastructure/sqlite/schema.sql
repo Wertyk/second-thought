@@ -163,6 +163,18 @@ CREATE TABLE IF NOT EXISTS beliefs (
     tombstone_id TEXT
 ) STRICT;
 
+CREATE INDEX IF NOT EXISTS beliefs_subject_attribute ON beliefs(subject_id, attribute);
+
+CREATE TABLE IF NOT EXISTS baseline_facts (
+    subject_id TEXT NOT NULL,
+    attribute TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    scope_ref TEXT NOT NULL,
+    claim_id TEXT NOT NULL REFERENCES claims(claim_id) ON DELETE CASCADE,
+    n_mentions INTEGER NOT NULL,
+    PRIMARY KEY (subject_id, attribute, scope_kind, scope_ref)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS belief_events (
     belief_event_id INTEGER PRIMARY KEY,
     belief_id TEXT NOT NULL,

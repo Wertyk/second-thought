@@ -5,7 +5,7 @@ sources:
     customer/voice/otp: {alpha: 40, beta: 3}
     customer/voice/caller_id: {alpha: 40, beta: 3}
     customer/email/channel_match: {alpha: 40, beta: 3}
-    customer/email/none: {alpha: 7, beta: 5}
+    customer/email/none: {alpha: 4.68, beta: 5}
     operator_relay: {alpha: 19, beta: 2}
     summary_relay: {alpha: 19, beta: 2}
     crm_sync_relay: {alpha: 29, beta: 2}

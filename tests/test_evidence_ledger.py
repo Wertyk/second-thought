@@ -243,6 +243,38 @@ def test_value_keys_are_stable_across_normalizations_and_bound_to_subject_and_at
     assert keys["A", "home_city"] != keys["C", "home_city"]
 
 
+def test_address_keys_use_aliases_and_keep_street_and_unit_identity(
+    database: SQLiteDatabase, vault: SQLiteKeyVault
+) -> None:
+    ingest = _ingest(database, vault)
+    spelled_out = "Al Olaya, King Fahd Road, Building 12, Apartment 4"
+    other_street = "Al Olaya, King Salman Rd, Bldg 12, Apt 4"
+    other_unit = "Al Olaya, King Fahd Rd, Bldg 12, Apt 5"
+    text = "Please always deliver to my flat in AL OLAYA, Bldg. 12; Apt. 4. Call ahead."
+    request = dto.EventRequest(
+        event_id="short-address",
+        subject="C-address",
+        channel="whatsapp",
+        text=text,
+    )
+    (short,) = ingest.execute(request).claims
+    assert short.value == "Al Olaya, King Fahd Rd, Bldg 12, Apt 4"
+
+    for event_id, value in (("full", spelled_out), ("street", other_street), ("unit", other_unit)):
+        ingest.execute(
+            dto.EventRequest(
+                event_id=event_id,
+                subject="C-address",
+                channel="crm_import",
+                fields={"delivery_address": value},
+            )
+        )
+    with database.connection() as conn:
+        keys = dict(conn.execute("SELECT event_id, value_key FROM claims"))
+    assert keys["short-address"] == keys["full"]
+    assert len({keys["full"], keys["street"], keys["unit"]}) == 3
+
+
 def _assert_scenarios(connection: sqlite3.Connection) -> None:
     scenarios = load_scenarios()
     assert connection.execute("SELECT count(*) FROM events WHERE status='extracted'").fetchone()[
@@ -309,6 +341,15 @@ def test_seed_cli_persists_scenarios_and_reuses_event_ids(runtime_path: Path) ->
         assert "Seeded 24 events" in result.stdout
     with closing(sqlite3.connect(runtime_path)) as conn:
         _assert_scenarios(conn)
+        expected = {
+            entry.request.event_id: to_millis(entry.recorded_at)
+            for entry in load_scenarios().imports
+        }
+        assert dict(conn.execute("SELECT event_id, recorded_at FROM events")) == expected
+        claim_times = set(conn.execute("SELECT DISTINCT event_id, recorded_at FROM claims"))
+        assert claim_times <= expected.items()
+        assert ("E16", expected["E16"]) in claim_times
+
         assert (
             conn.execute("SELECT count(*) FROM deks").fetchone()[0]
             == conn.execute(
@@ -324,7 +365,15 @@ def test_real_http_ingests_scenarios(runtime_path: Path, monkeypatch: pytest.Mon
         transport = httpx.ASGITransport(app=create_app())
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             for request in load_scenarios().events:
-                result = await client.post("/api/events", json=request.model_dump(mode="json"))
+                body = request.model_dump(mode="json")
+                # A caller cannot turn the public endpoint into a trusted import.
+                if request.event_id == "E01":
+                    denied = await client.post(
+                        "/api/events", json={**body, "recorded_at": body["observed_at"]}
+                    )
+                    assert denied.status_code == 422
+                    body["meta"]["recorded_at"] = body["observed_at"]
+                result = await client.post("/api/events", json=body)
                 assert result.status_code == 200
                 parsed = dto.EventResponse.model_validate(result.json())
                 assert parsed.event.id == request.event_id

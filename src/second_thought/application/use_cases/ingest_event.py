@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -20,6 +20,7 @@ from second_thought.application.ports.storage import (
     UnitOfWork,
 )
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.read_beliefs import Projection, event_dto
 from second_thought.domain.model.registry import AttributeSpec, Registry
 from second_thought.domain.services.normalization import normalize_text, normalized_key
 from second_thought.domain.services.provenance import (
@@ -29,6 +30,19 @@ from second_thought.domain.services.provenance import (
     provenance_for,
     strongest,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class EventImport:
+    """An event and its transaction time from a trusted replay source."""
+
+    request: dto.EventRequest
+    recorded_at: datetime
+
+
+def _check_import_time(event: LedgerEvent, imported_at: datetime | None) -> None:
+    if imported_at is not None and event.recorded_at != imported_at:
+        raise OperationConflict("Event already exists at a different transaction time")
 
 
 def _normalize(
@@ -75,6 +89,7 @@ class IngestEvent:
         *,
         clock: Clock,
         registry: Registry,
+        projection: Projection | None = None,
     ) -> None:
         self._store = store
         self._uow = uow
@@ -82,10 +97,27 @@ class IngestEvent:
         self._extractor = extractor
         self._clock = clock
         self._registry = registry
+        self._projection = projection
 
     def execute(self, request: dto.EventRequest) -> dto.EventResponse:
+        return self._execute(request, imported_at=None)
+
+    def import_event(self, entry: EventImport) -> dto.EventResponse:
+        recorded_at = entry.recorded_at
+        if recorded_at.utcoffset() is None:
+            raise OperationConflict("Imported transaction time requires a timezone")
+        observed_at = entry.request.observed_at
+        if observed_at is not None and recorded_at < observed_at:
+            raise OperationConflict("Imported transaction time precedes the observation")
+        # Match the ledger's timestamp precision when replaying an existing import.
+        recorded_at = recorded_at.replace(microsecond=recorded_at.microsecond // 1000 * 1000)
+        return self._execute(entry.request, imported_at=recorded_at)
+
+    def _execute(
+        self, request: dto.EventRequest, *, imported_at: datetime | None
+    ) -> dto.EventResponse:
         with self._uow.transaction():
-            event = self._record(request)
+            event = self._record(request, imported_at=imported_at)
             if event.status != "pending_extraction":
                 return self._response(event)
 
@@ -110,9 +142,11 @@ class IngestEvent:
                 claims = self._prepare_claims(current, candidates)
                 self._store.append_claims(claims)
                 self._store.finish_extraction(event.id, succeeded=succeeded)
+                if self._projection is not None:
+                    self._projection.record(current, claims, self._clock.now())
             return self._response(current)
 
-    def _record(self, request: dto.EventRequest) -> LedgerEvent:
+    def _record(self, request: dto.EventRequest, *, imported_at: datetime | None) -> LedgerEvent:
         if request.subject == "":
             raise OperationConflict("A subject identifier cannot be empty")
         if request.idempotency_key is not None:
@@ -120,6 +154,7 @@ class IngestEvent:
             if previous is not None:
                 if previous.subject != request.subject:
                     raise OperationConflict("Idempotency key is already in use")
+                _check_import_time(previous, imported_at)
                 return previous
 
         if request.event_id is not None:
@@ -130,9 +165,10 @@ class IngestEvent:
                     or previous.request.model_dump() != request.model_dump()
                 ):
                     raise OperationConflict("Event ID is already in use")
+                _check_import_time(previous, imported_at)
                 return previous
 
-        recorded_at = self._clock.now()
+        recorded_at = self._clock.now() if imported_at is None else imported_at
         event = LedgerEvent(
             request.event_id or uuid4().hex,
             request.subject,
@@ -145,6 +181,8 @@ class IngestEvent:
             parent = self._store.get(parent_id)
             if parent is None or parent.subject != event.subject:
                 raise ResourceNotFound("A source event is unavailable for this subject")
+            if imported_at is not None and parent.recorded_at > recorded_at:
+                raise OperationConflict("A source event was recorded after the imported event")
             if parent.status == "pending_extraction":
                 raise OperationConflict("A source event is still being extracted")
         self._store.append(event)
@@ -181,7 +219,7 @@ class IngestEvent:
             return None
 
         canonical = (
-            normalized_key(value)
+            normalized_key(value, attribute=attribute)
             if isinstance(value, str)
             else json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         )
@@ -240,29 +278,10 @@ class IngestEvent:
         )
 
     def _response(self, event: LedgerEvent) -> dto.EventResponse:
-        request = event.request
-        status = (
-            "shredded"
-            if event.status == "shredded"
-            else ("unassigned" if event.subject is None else "recorded")
-        )
         return dto.EventResponse(
-            event=dto.Event(
-                id=event.id,
-                subject=event.subject,
-                observed_at=event.observed_at,
-                recorded_at=event.recorded_at,
-                status=status,
-                channel=request.channel if request else "shredded",
-                who=request.who if request else "redacted",
-                verified=request.verified if request else False,
-                text=request.text if request else None,
-                fields=request.fields if request else {},
-                derived_from=list(event.parents),
-                purposes=request.purposes if request else [],
-            ),
+            event=event_dto(event),
             claims=list(self._store.claims_for(event.id)),
-            conflicts=[],
+            conflicts=self._projection.conflicts(event.id) if self._projection is not None else [],
             cascade=dto.GraphDelta(),
             blocked_count=0,
         )

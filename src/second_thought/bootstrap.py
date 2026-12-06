@@ -11,6 +11,7 @@ from second_thought.application.testing_fixtures import DEMO_NOW
 from second_thought.application.use_cases.engine import Engine
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
+from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
@@ -19,6 +20,7 @@ from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddin
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
 from second_thought.infrastructure.sqlite.capabilities import check_sqlite
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
@@ -95,16 +97,25 @@ def _ledger_engine(settings: Settings) -> LedgerEngine:
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
     clock = SimClock(settings.demo_now or DEMO_NOW)
+    projection = SQLiteBeliefs(database, store, registry)
+    projection.rebuild(clock.now())
     ingest = IngestEvent(
-        store, database, vault, OfflineRules(registry), clock=clock, registry=registry
+        store,
+        database,
+        vault,
+        OfflineRules(registry),
+        clock=clock,
+        registry=registry,
+        projection=projection,
     )
-    return LedgerEngine(ingest, clock)
+    beliefs = ReadBeliefs(projection, clock, registry, database, load_scenarios().customers)
+    return LedgerEngine(ingest, clock, beliefs)
 
 
 def seed_ledger() -> dto.BatchEventResponse:
     scenarios = load_scenarios()
     engine = _ledger_engine(Settings())
-    return engine.ingest_batch(dto.BatchEventRequest(events=list(scenarios.events)))
+    return engine.import_events(scenarios.imports)
 
 
 def run_llm_smoke() -> int:

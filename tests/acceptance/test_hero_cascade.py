@@ -87,7 +87,7 @@ def test_t1_asks_for_the_address_without_creating_an_order(
 @pytest.mark.xfail(
     "real_engine",
     strict=True,
-    reason="engine slice S3 not implemented",
+    reason="S3 move invalidations and historical graph are not implemented",
     raises=(AssertionError, NotImplementedError, OperationConflict),
 )
 @pytest.mark.parametrize(
@@ -113,16 +113,16 @@ def test_as_of_shows_the_four_stale_beliefs_only_after_the_call(
     } == expected
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S2 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_riyadh_was_known_on_november_20(engine: Engine, layla: str) -> None:
     riyadh = _historical_belief(engine, layla, "home_city")
     assert riyadh.value == "Riyadh"
     assert riyadh.state == dto.BeliefState.KNOWN
+    engine.clock(dto.ClockRequest(now=BEFORE_MOVE))
+    assert all(
+        belief.state != dto.BeliefState.STALE
+        for beliefs in engine.inspector(layla, dto.InspectorQuery()).groups.values()
+        for belief in beliefs
+    )
 
 
 @pytest.fixture

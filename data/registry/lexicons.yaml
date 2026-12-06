@@ -28,6 +28,9 @@ lexicons:
       Riyadh: [Ar Riyad, الرياض]
       Jeddah: [Jiddah, جدة]
       Dubai: [Dubayy, دبي]
+    delivery_address:
+      "Al Olaya, King Fahd Rd, Bldg 12, Apt 4":
+        - "Al Olaya, building 12, apartment 4"
     preferred_language:
       en: [English, en-US, en-GB]
       ar: [Arabic, العربية]

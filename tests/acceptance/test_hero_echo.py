@@ -22,12 +22,6 @@ def _tier(rows: Sequence[dto.ReliedOn], value: str) -> dto.ReliedOn:
     return matches[0]
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S2 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_five_gold_mentions_share_one_unverified_root(engine: Engine, layla: str) -> None:
     gold = _tier(engine.belief(layla, LOYALTY_TIER).candidates, "Gold")
     assert gold.state == dto.BeliefState.UNSURE
@@ -121,12 +115,6 @@ def test_refuted_source_gains_one_beta(
     assert after.beta == before.beta + 1
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="engine slice S2 not implemented",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_echo_it_ten_times_adds_mentions_without_moving_confidence(
     engine: Engine, layla: str, scenarios: ScenarioSet
 ) -> None:

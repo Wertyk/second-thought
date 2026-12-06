@@ -12,6 +12,7 @@ import pytest
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine, OperationConflict
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.registry.scenarios import ScenarioSet, load_scenarios
 
@@ -63,13 +64,13 @@ def engine(runtime: Runtime, scenarios: ScenarioSet) -> Engine:
     if engine is None:
         raise RuntimeError("Bootstrap did not supply the requested acceptance engine")
     if _engine_mode() == "real":
-        batch = dto.BatchEventRequest(events=list(scenarios.events))
-        with _require_setup("ingest_batch"):
-            seeded = engine.ingest_batch(batch)
-        if [row.event.id for row in seeded.results] != [event.event_id for event in batch.events]:
-            raise RuntimeError("Ingest did not load the demo events")
-        if any(row.event.recorded_at != scenarios.demo_now for row in seeded.results):
-            raise RuntimeError("Ingest did not use DEMO_NOW for the demo events")
+        if not isinstance(engine, LedgerEngine):
+            raise RuntimeError("Bootstrap did not select the real engine")
+        with _require_setup("import_events"):
+            seeded = engine.import_events(scenarios.imports)
+        expected = [(entry.request.event_id, entry.recorded_at) for entry in scenarios.imports]
+        if [(row.event.id, row.event.recorded_at) for row in seeded.results] != expected:
+            raise RuntimeError("Seed did not preserve event IDs and transaction times")
         return engine
 
     with _require_setup("meta"):

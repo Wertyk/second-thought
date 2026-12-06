@@ -20,7 +20,7 @@ _PATTERNS = (
         r"(diabetic|diabetes mellitus|type 2 diabetes|diabetes|T2D)\b",
     ),
     ("preferred_name", r"\b(?:it['\u2019]s|my name is) ([\w\u2019'-]+)(?=[.,!]|$)"),
-    ("delivery_address", r"\bdeliver to (?:my flat in )?([^.!?]+)"),
+    ("delivery_address", r"\bdeliver to ((?:\b(?:bldg|apt|rd|st|ave|no)\.|[^.!?\n])+)"),
 )
 _DIET = re.compile(
     r"\bnothing in my orders has added sugar\b"
@@ -79,6 +79,15 @@ class OfflineRules(ClaimExtractor):
 
         if request.channel == "orders" and isinstance(order, dict) and "city" in order:
             structured.setdefault("home_city", ClaimCandidate("home_city", order["city"]))
+        if (
+            request.channel == "orders"
+            and isinstance(order, dict)
+            and order.get("status") == "delivered"
+            and "delivery_address" in order
+        ):
+            structured.setdefault(
+                "delivery_address", ClaimCandidate("delivery_address", order["delivery_address"])
+            )
         extracted = [
             draft
             for draft in self._text_claims(text, basis, hedge)

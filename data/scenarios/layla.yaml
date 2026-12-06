@@ -6,6 +6,7 @@ events:
   - event_id: E01
     subject: C-1001
     observed_at: &crm_date "2026-10-01T10:00:00+03:00"
+    recorded_at: "2026-10-01T10:00:00+03:00"
     channel: crm_import
     who: system:crm-migration
     verified: true
@@ -16,7 +17,7 @@ events:
       preferred_name: Layla Al-Harbi
       phone_number: "+966 50 000 0142"
       home_city: Riyadh
-      delivery_address: "Al Olaya, King Fahd Rd, Bldg 12, Apt 4"
+      delivery_address: &layla_address "Al Olaya, King Fahd Rd, Bldg 12, Apt 4"
       currency: SAR
       nearest_branch: Riyadh-Olaya
       timezone: Asia/Riyadh
@@ -29,16 +30,19 @@ events:
   - event_id: E02
     subject: C-1001
     observed_at: "2026-10-02T19:12:00+03:00"
+    recorded_at: "2026-10-02T19:12:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
     verification: channel_match
     purposes: [support, fulfilment]
     sensitivity: personal
-    text: "Hi! It's Layla. Please always deliver to my flat in Al Olaya, building 12, apartment 4."
+    text: "Hi! It's Layla. Please always deliver to my flat in Al Olaya, building 12, apartment 4. I live in Riyadh."
+    fields: {home_city: Riyadh}
   - event_id: E03
     subject: C-1001
     observed_at: "2026-10-09T18:30:00+03:00"
+    recorded_at: "2026-10-09T18:30:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -59,6 +63,7 @@ events:
   - event_id: E04
     subject: C-1001
     observed_at: "2026-10-15T20:05:00+03:00"
+    recorded_at: "2026-10-15T20:05:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -69,6 +74,7 @@ events:
   - event_id: E05
     subject: C-1001
     observed_at: "2026-10-15T20:06:00+03:00"
+    recorded_at: "2026-10-15T20:06:00+03:00"
     channel: agent_inference
     who: system:agent
     verified: false
@@ -80,6 +86,7 @@ events:
   - event_id: E06
     subject: C-1001
     observed_at: "2026-10-15T23:00:00+03:00"
+    recorded_at: "2026-10-15T23:00:00+03:00"
     channel: summary
     who: system:summarizer
     verified: false
@@ -91,6 +98,7 @@ events:
   - event_id: E07
     subject: C-1001
     observed_at: "2026-10-23T18:40:00+03:00"
+    recorded_at: "2026-10-23T18:40:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -103,6 +111,7 @@ events:
   - event_id: E08
     subject: C-1001
     observed_at: "2026-11-06T18:35:00+03:00"
+    recorded_at: "2026-11-06T18:35:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -115,6 +124,7 @@ events:
   - event_id: E09
     subject: C-1001
     observed_at: "2026-11-06T18:36:00+03:00"
+    recorded_at: "2026-11-06T18:36:00+03:00"
     channel: agent_inference
     who: system:agent
     verified: false
@@ -128,6 +138,7 @@ events:
   - event_id: E10
     subject: C-1001
     observed_at: "2026-11-13T12:10:00+03:00"
+    recorded_at: "2026-11-13T12:10:00+03:00"
     channel: whatsapp
     who: customer
     verified: true
@@ -145,6 +156,7 @@ events:
   - event_id: E11
     subject: C-1001
     observed_at: "2026-11-21T16:40:00+03:00"
+    recorded_at: "2026-11-21T16:40:00+03:00"
     channel: voice
     who: customer
     verified: true
@@ -163,6 +175,7 @@ events:
   - event_id: E12
     subject: C-1001
     observed_at: "2026-11-27T17:00:00+03:00"
+    recorded_at: "2026-11-27T17:00:00+03:00"
     channel: orders
     who: system:orders
     verified: true
@@ -171,10 +184,17 @@ events:
     sensitivity: personal
     text: "O-5504 delivered to Al Olaya, Riyadh (recurring D-1042)"
     meta:
-      order: {id: O-5504, status: delivered, area: Al Olaya, city: Riyadh, action_id: D-1042}
+      order:
+        id: O-5504
+        status: delivered
+        area: Al Olaya
+        city: Riyadh
+        delivery_address: *layla_address
+        action_id: D-1042
   - event_id: E13
     subject: C-1001
     observed_at: "2026-11-28T14:02:00+03:00"
+    recorded_at: "2026-11-28T14:02:00+03:00"
     channel: email
     who: layla.h.vip@example.net
     verified: false
@@ -186,6 +206,7 @@ events:
   - event_id: E14
     subject: C-1001
     observed_at: "2026-11-28T14:20:00+03:00"
+    recorded_at: "2026-11-28T14:20:00+03:00"
     channel: operator_note
     who: operator:sara
     verified: false
@@ -197,6 +218,7 @@ events:
   - event_id: E15
     subject: C-1001
     observed_at: "2026-11-28T18:00:00+03:00"
+    recorded_at: "2026-11-28T18:00:00+03:00"
     channel: summary
     who: system:summarizer
     verified: false
@@ -208,6 +230,7 @@ events:
   - event_id: E16
     subject: C-1001
     observed_at: "2026-11-29T02:00:00+03:00"
+    recorded_at: "2026-11-29T02:00:00+03:00"
     channel: crm_sync
     who: system:crm-integration
     verified: false
@@ -219,6 +242,7 @@ events:
   - event_id: E17
     subject: C-1001
     observed_at: "2026-12-01T10:00:00+03:00"
+    recorded_at: "2026-12-01T10:00:00+03:00"
     channel: agent_inference
     who: system:agent
     verified: false

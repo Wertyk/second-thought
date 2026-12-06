@@ -6,6 +6,7 @@ events:
   - event_id: O01
     subject: C-1002
     observed_at: &crm_date "2026-09-20T10:00:00+03:00"
+    recorded_at: "2026-09-20T10:00:00+03:00"
     channel: crm_import
     who: system:crm
     verified: true
@@ -21,6 +22,7 @@ events:
   - event_id: O02
     subject: C-1002
     observed_at: &loyalty_date "2026-11-01T10:00:00+03:00"
+    recorded_at: "2026-11-01T10:00:00+03:00"
     channel: loyalty_import
     who: system:loyalty
     verified: true
@@ -33,6 +35,7 @@ events:
   - event_id: O03
     subject: C-1002
     observed_at: "2026-11-15T10:00:00+03:00"
+    recorded_at: "2026-11-15T10:00:00+03:00"
     channel: billing
     who: system:billing
     verified: true
@@ -44,6 +47,7 @@ events:
   - event_id: O04
     subject: C-1002
     observed_at: "2026-11-30T10:00:00+03:00"
+    recorded_at: "2026-11-30T10:00:00+03:00"
     channel: email
     who: *email
     verified: true
