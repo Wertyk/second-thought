@@ -16,11 +16,8 @@ cd "$root"
 
 gitleaks git --staged --redact=100 --no-banner .
 
-set -- "${project_prefix}src" "${project_prefix}tests" "${project_prefix}scripts" \
-    "${project_prefix}pyproject.toml" "${project_prefix}uv.lock" \
-    "${project_prefix}.python-version" "${project_prefix}Makefile" \
-    "${project_prefix}README.md" "${project_prefix}LICENSE"
-if git diff --cached --quiet -- "$@"; then
+project_pathspec=${project_prefix:-.}
+if git --literal-pathspecs diff --cached --quiet -- "$project_pathspec"; then
     exit 0
 else
     diff_status=$?
@@ -30,9 +27,9 @@ fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/second-thought-hook.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
-git ls-files -z -- "$@" > "$scratch/paths"
+git --literal-pathspecs ls-files --cached -z -- "$project_pathspec" > "$scratch/paths"
 [ -s "$scratch/paths" ] || exit 0
-git checkout-index -z --stdin --prefix="$scratch/index/" < "$scratch/paths"
+git checkout-index --ignore-skip-worktree-bits -z --stdin --prefix="$scratch/index/" < "$scratch/paths"
 
 staged_project="$scratch/index/$project_prefix"
 unset VIRTUAL_ENV

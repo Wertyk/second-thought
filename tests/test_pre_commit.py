@@ -111,6 +111,50 @@ def test_pre_commit_checks_the_staged_python_snapshot(checkout: Path) -> None:
     assert DOMAIN_INIT.as_posix() in output, output
 
 
+def test_pre_commit_checks_staged_top_level_packages(checkout: Path) -> None:
+    schema = checkout / "eval/suite/schema.py"
+    schema.parent.mkdir(parents=True)
+    schema.write_text("SCHEMA_VERSION = 1\n", encoding="utf-8")
+    data = checkout / "data/fixtures.py"
+    data.parent.mkdir()
+    data.write_text('SAMPLE = "synthetic"\n', encoding="utf-8")
+    imports = checkout / "tests/test_snapshot_imports.py"
+    imports.parent.mkdir()
+    imports.write_text(
+        "from data.fixtures import SAMPLE\n"
+        "from eval.suite.schema import SCHEMA_VERSION\n\n"
+        "FIXTURE = (SAMPLE, SCHEMA_VERSION)\n",
+        encoding="utf-8",
+    )
+    _stage_project(checkout)
+
+    subprocess.run(["git", "update-index", "--skip-worktree", "--", data], cwd=checkout, check=True)
+    data.unlink()
+    schema.write_text("def broken_unstaged(\n", encoding="utf-8")
+    clean_index = _commit(checkout.parent, "Commit the top-level packages")
+    output = clean_index.stdout + clean_index.stderr
+    assert clean_index.returncode == 0, output
+    assert "ty check" in output
+    assert "Contracts: 3 kept, 0 broken" in output
+
+    subprocess.run(["git", "add", "--", schema], cwd=checkout, check=True)
+    broken_index = _commit(checkout.parent, "Try committing the broken eval module")
+    output = broken_index.stdout + broken_index.stderr
+    assert broken_index.returncode != 0, output
+    assert "eval/suite/schema.py" in output, output
+
+
+def test_pre_commit_skips_fast_checks_for_changes_outside_the_project(checkout: Path) -> None:
+    outside = checkout.parent / "outside.py"
+    outside.write_text("def broken_outside_project(\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", outside], cwd=checkout.parent, check=True)
+
+    result = _commit(checkout.parent, "Commit a change outside Second Thought")
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "ruff format --check" not in output
+
+
 def test_pre_commit_uses_the_linked_worktree_index(checkout: Path, linked_checkout: Path) -> None:
     (checkout / DOMAIN_INIT).write_text("def broken_in_main(\n", encoding="utf-8")
     subprocess.run(["git", "add", "--", DOMAIN_INIT], cwd=checkout, check=True)
