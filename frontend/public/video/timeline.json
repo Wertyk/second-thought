@@ -1,101 +1,101 @@
 {
-  "note": "Task 29 replaces the draft timings with measured voice-over lengths. A beat of 1 switches to the second view of a step.",
+  "note": "Windows are the measured phonon:en voice-over length of each caption plus a short pause (longer at step changes); total 90 s. A beat of 1 switches to the second view of a step.",
   "segments": [
     {
       "step": 1,
       "start_ms": 0,
-      "duration_ms": 6000,
-      "caption": "Same customer, same history, two support agents. On the right is Second Thought, memory that knows it might be wrong."
+      "duration_ms": 7280,
+      "caption": "Same customer, same history, two support agents. On the right is Second Thought: memory that knows it might be wrong."
     },
     {
       "step": 1,
-      "start_ms": 6000,
-      "duration_ms": 7000,
-      "caption": "Layla writes on WhatsApp: send my usual order. The naive agent ships to Riyadh."
+      "start_ms": 7280,
+      "duration_ms": 6080,
+      "caption": "Layla writes on WhatsApp: send my usual order. The naive agent ships it to Riyadh."
     },
     {
       "step": 1,
-      "start_ms": 13000,
-      "duration_ms": 7000,
-      "caption": "Two weeks ago, she mentioned moving to Dubai. Second Thought says it might be wrong and asks."
+      "start_ms": 13360,
+      "duration_ms": 6240,
+      "caption": "But two weeks ago she said she was moving to Dubai. Second Thought says it might be wrong, and asks."
     },
     {
       "step": 1,
       "beat": 1,
-      "start_ms": 20000,
-      "duration_ms": 8000,
-      "caption": "One changed fact made four dependent beliefs stale, and Friday's delivery is paused."
+      "start_ms": 19600,
+      "duration_ms": 6720,
+      "caption": "One changed fact made four dependent beliefs stale, and Friday's delivery is paused until she confirms."
     },
     {
       "step": 2,
-      "start_ms": 28000,
-      "duration_ms": 7000,
-      "caption": "Next, a refund. Her VIP Gold status appears five times."
+      "start_ms": 26320,
+      "duration_ms": 6100,
+      "caption": "Next, a refund. Her VIP Gold status appears five times in her history."
     },
     {
       "step": 2,
-      "start_ms": 35000,
-      "duration_ms": 6500,
+      "start_ms": 32420,
+      "duration_ms": 6080,
       "caption": "Second Thought traces all five to one unverified email. The refund waits for verification."
     },
     {
       "step": 2,
       "beat": 1,
-      "start_ms": 41500,
-      "duration_ms": 6500,
-      "caption": "The loyalty system confirms Silver."
+      "start_ms": 38500,
+      "duration_ms": 5360,
+      "caption": "The loyalty system confirms Silver. The old Gold claim is superseded."
     },
     {
       "step": 3,
-      "start_ms": 48000,
-      "duration_ms": 5500,
-      "caption": "Then she asks us to forget that she is diabetic."
+      "start_ms": 43860,
+      "duration_ms": 6580,
+      "caption": "Then she asks us to forget that she is diabetic, and to stop using her health data for recommendations."
     },
     {
       "step": 3,
       "beat": 1,
-      "start_ms": 53500,
-      "duration_ms": 6500,
+      "start_ms": 50440,
+      "duration_ms": 8640,
       "requires": "erasure",
       "caption": "The original message is crypto-shredded. The derived belief is revoked, vectors are deleted, and the summary is rewritten."
     },
     {
       "step": 3,
       "beat": 1,
-      "start_ms": 60000,
-      "duration_ms": 5000,
+      "start_ms": 59080,
+      "duration_ms": 5840,
       "requires": "probes",
       "caption": "Twelve paraphrased probes found zero leaks in Second Thought. She gets a signed receipt."
     },
     {
       "step": 4,
-      "start_ms": 65000,
-      "duration_ms": 5000,
-      "caption": "She can inspect everything we still remember and restrict how we use it."
+      "start_ms": 64920,
+      "duration_ms": 5140,
+      "caption": "She can inspect everything we still remember, and restrict how we use it."
     },
     {
       "step": 5,
-      "start_ms": 70000,
-      "duration_ms": 3500,
+      "start_ms": 70060,
+      "duration_ms": 4660,
       "caption": "Rewind to November 20. The ledger still knew Riyadh."
     },
     {
       "step": 5,
       "beat": 1,
-      "start_ms": 73500,
-      "duration_ms": 3500,
+      "start_ms": 74720,
+      "duration_ms": 4080,
       "caption": "By November 22, four beliefs had gone stale."
     },
     {
       "step": 6,
-      "start_ms": 77000,
-      "duration_ms": 8000,
+      "start_ms": 78800,
+      "duration_ms": 7540,
       "caption": "We measured it on ForgetEval, a MEME subset and our own sixty-case suite, and we publish where it still breaks."
     },
     {
       "step": 6,
-      "start_ms": 85000,
-      "duration_ms": 5000,
+      "start_ms": 86340,
+      "duration_ms": 3660,
       "caption": "Second Thought. Memory that shows its receipts."
     }
   ]
