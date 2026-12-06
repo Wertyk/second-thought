@@ -106,13 +106,23 @@ function Chat({ customer }: { customer: string }) {
         <Composer
           customerName={name ?? customer}
           customerNavigation={
-            <Link
-              to="/me/$customer"
-              params={{ customer }}
-              className="text-sm font-medium text-teal-900 underline underline-offset-2"
-            >
-              Memory inspector
-            </Link>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              <Link
+                to="/me/$customer"
+                params={{ customer }}
+                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+              >
+                Memory inspector
+              </Link>
+              <Link
+                to="/graph/$customer"
+                params={{ customer }}
+                search={{ beliefs: [], receipt: undefined }}
+                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+              >
+                Justification graph
+              </Link>
+            </div>
           }
           suggestions={suggestions}
           pending={command.isPending}

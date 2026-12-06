@@ -326,6 +326,8 @@ class Claim(Contract):
     root_id: str
     observed_at: AwareDatetime
     recorded_at: AwareDatetime
+    root_kind: str | None = None
+    valid_from: AwareDatetime | None = None
 
 
 class Conflict(Contract):

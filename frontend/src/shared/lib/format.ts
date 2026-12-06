@@ -46,3 +46,29 @@ export function valueLabel(value: components["schemas"]["JsonValue"]): string {
   }
   return String(value);
 }
+
+const demoTimeFormat = new Intl.DateTimeFormat("en", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function localDemoTime(value: string, clock: string) {
+  const offset = /([+-])(\d{2}):(\d{2})$/.exec(clock);
+  const minutes = offset
+    ? (offset[1] === "-" ? -1 : 1) *
+      (Number(offset[2]) * 60 + Number(offset[3]))
+    : 0;
+  return new Date(Date.parse(value) + minutes * 60_000);
+}
+
+export function demoDateTime(value: string, clock: string) {
+  return demoTimeFormat.format(localDemoTime(value, clock));
+}
+
+export function demoDate(value: string, clock: string) {
+  return localDemoTime(value, clock).toISOString().slice(0, 10);
+}

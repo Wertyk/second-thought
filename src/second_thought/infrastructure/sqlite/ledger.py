@@ -235,6 +235,8 @@ class SQLiteLedger(EventStore):
             root_id=row["root_id"],
             observed_at=from_millis(row["observed_at"]),
             recorded_at=from_millis(row["recorded_at"]),
+            root_kind=row["root_kind"],
+            valid_from=_optional_datetime(row["valid_from"]),
         )
 
     def subject_events(

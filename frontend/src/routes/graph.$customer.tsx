@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { GraphView } from "@/features/graph/graph-view";
 
 export const Route = createFileRoute("/graph/$customer")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -13,22 +14,15 @@ export const Route = createFileRoute("/graph/$customer")({
 });
 
 function Graph() {
+  const { customer } = Route.useParams();
   const { beliefs, receipt } = Route.useSearch();
 
   return (
-    <div className="space-y-3">
-      <h1>Graph</h1>
-      {receipt && <p>Receipt {receipt}</p>}
-      {beliefs.length > 0 && (
-        <ul
-          aria-label="Beliefs to highlight"
-          className="list-disc space-y-1 pl-5"
-        >
-          {beliefs.map((belief) => (
-            <li key={belief}>{belief}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <GraphView
+      key={JSON.stringify([customer, receipt, beliefs])}
+      customer={customer}
+      beliefs={beliefs}
+      receipt={receipt}
+    />
   );
 }

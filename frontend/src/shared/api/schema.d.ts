@@ -753,8 +753,12 @@ export interface components {
             recorded_at: string;
             /** Root Id */
             root_id: string;
+            /** Root Kind */
+            root_kind?: string | null;
             /** Subject */
             subject: string;
+            /** Valid From */
+            valid_from?: string | null;
             value: components["schemas"]["JsonValue"];
         };
         /** ClockRequest */

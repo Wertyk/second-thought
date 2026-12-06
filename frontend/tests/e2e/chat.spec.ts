@@ -104,8 +104,27 @@ test("compares both agents, follows Why, and refreshes the ledger after echo and
   await secondThought.getByRole("link", { name: "Why?" }).click();
   await expect(page).toHaveURL(new RegExp(`/graph/${subject}\\?`));
   await expect(
-    page.getByRole("list", { name: "Beliefs to highlight" }),
-  ).toContainText("delivery_address");
+    page
+      .getByRole("region", { name: "Justification graph canvas" })
+      .locator('canvas[data-id$="-node"]'),
+  ).toHaveAttribute("height", /^[1-9]\d*$/);
+  await expect(
+    page.getByRole("button", { name: "Blast radius" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(/linked beliefs? · Receipt/)).toBeVisible();
+  const linked: string[] = JSON.parse(
+    new URL(page.url()).searchParams.get("beliefs") ?? "[]",
+  );
+  const graph: Schema["GraphResponse"] = await (
+    await page.request.get(`/api/subjects/${subject}/graph`)
+  ).json();
+  const matchingIds = graph.nodes.flatMap(({ data }) =>
+    data.belief && linked.includes(data.belief.attribute) ? [data.id] : [],
+  );
+  const picker = page.getByRole("combobox", { name: "Select graph node" });
+  await expect
+    .poll(async () => matchingIds.includes(await picker.inputValue()))
+    .toBe(true);
   await expect(page).toHaveTitle(/Second Thought/);
   await page.goBack();
   await expect(secondThought.getByText(/I might be wrong/)).toBeVisible();

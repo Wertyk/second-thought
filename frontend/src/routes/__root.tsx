@@ -12,7 +12,9 @@ export const Route = createRootRoute({
 
 function Layout() {
   const matchRoute = useMatchRoute();
-  const wide = matchRoute({ to: "/c/$customer" });
+  const wide =
+    matchRoute({ to: "/c/$customer" }) ||
+    matchRoute({ to: "/graph/$customer" });
   const inspector = matchRoute({ to: "/me/$customer" });
   const width = wide ? "max-w-[90rem]" : inspector ? "max-w-5xl" : "max-w-3xl";
 

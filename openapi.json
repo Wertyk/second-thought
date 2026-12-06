@@ -667,9 +667,32 @@
             "title": "Root Id",
             "type": "string"
           },
+          "root_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Kind"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
           },
           "value": {
             "$ref": "#/components/schemas/JsonValue"

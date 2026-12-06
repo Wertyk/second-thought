@@ -218,6 +218,8 @@ class FakeEngine:
             root_id=evidence.id,
             observed_at=event.observed_at,
             recorded_at=event.recorded_at,
+            root_kind=evidence.kind,
+            valid_from=event.observed_at,
         )
         self._claims[claim.id] = claim
         return claim

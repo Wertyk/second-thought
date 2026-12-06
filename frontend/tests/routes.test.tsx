@@ -71,7 +71,7 @@ function renderRoute(
 test.each([
   ["/c/C-1001", "C-1001"],
   ["/me/C-1001", "What do you remember about me?"],
-  ["/graph/C-1001", "Graph"],
+  ["/graph/C-1001", "Justification graph"],
   ["/receipts/R-1001", "Receipt"],
   ["/calibration", "Calibration"],
   ["/eval", "Evaluation"],

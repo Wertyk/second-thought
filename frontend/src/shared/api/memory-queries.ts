@@ -6,6 +6,7 @@ export const memoryKeys = {
   beliefs: (customer: string) => ["belief", customer] as const,
   actions: (customer: string) => ["actions", customer] as const,
   receipts: (customer: string) => ["receipts", customer] as const,
+  graph: (customer: string) => ["graph", customer] as const,
 };
 
 export const beliefQuery = (customer: string, attribute: string) =>
@@ -58,6 +59,7 @@ export async function refreshMemory(client: QueryClient, customer: string) {
     client.invalidateQueries({ queryKey: memoryKeys.inspector(customer) }),
     client.invalidateQueries({ queryKey: memoryKeys.beliefs(customer) }),
     client.invalidateQueries({ queryKey: memoryKeys.actions(customer) }),
+    client.resetQueries({ queryKey: memoryKeys.graph(customer) }),
     client.invalidateQueries({
       queryKey: memoryKeys.receipts(customer),
       refetchType: "all",
