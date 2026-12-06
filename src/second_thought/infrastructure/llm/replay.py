@@ -3,6 +3,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
@@ -37,13 +38,26 @@ class ReplayFixtures:
         except OSError, ValidationError:
             raise ValueError(f"Invalid replay fixture {key}") from None
 
+    def put(self, key: str, response: str) -> None:
+        if not _valid_key(key):
+            raise ValueError("Invalid replay fixture key")
+        self._directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self._directory, delete=False) as handle:
+            temporary = Path(handle.name)
+        try:
+            temporary.write_text(ReplayEntry(response=response).model_dump_json(), encoding="utf-8")
+            temporary.replace(self._directory / f"{key}.json")
+        finally:
+            temporary.unlink(missing_ok=True)
+
 
 class ReplayRecorder:
     """Capture final daemon responses from the isolated scenario run."""
 
-    def __init__(self) -> None:
+    def __init__(self, fixtures: ReplayFixtures | None = None) -> None:
         self._entries: dict[str, str] = {}
         self._missing: set[str] = set()
+        self._fixtures = fixtures
 
     def capture(self, key: str, response: str | None) -> None:
         if response is None and key not in self._entries:
@@ -51,6 +65,8 @@ class ReplayRecorder:
         elif response is not None:
             self._missing.discard(key)
             self._entries.setdefault(key, response)
+            if self._fixtures is not None:
+                self._fixtures.put(key, response)
 
     def save(self, path: Path) -> int:
         if self._missing or not self._entries:

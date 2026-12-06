@@ -85,3 +85,10 @@ eval-smoke:
 record:
 	$(UV_RUN) second-thought record --budget-usd "$(RECORD_BUDGET_USD)"
 	$(UV_RUN) second-thought export-replay
+
+.PHONY: fetch-bench eval-meme
+fetch-bench:
+	sh eval/meme/fetch.sh
+
+eval-meme:
+	$(UV_RUN) python -m eval.meme.runner $(MEME_ARGS)

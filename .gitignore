@@ -16,3 +16,4 @@ __pycache__/
 .import_linter_cache/
 .hypothesis/
 .coverage
+eval/_vendor/

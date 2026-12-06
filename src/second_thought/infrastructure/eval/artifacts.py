@@ -15,6 +15,8 @@ from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.run_eval import POLICIES, agent_for
 
 RESULTS = Path("eval/results/own")
+MEME_RESULTS = Path("eval/results/meme")
+MEME_ORACLE_RESULTS = MEME_RESULTS / "oracle"
 type Split = Literal["dev", "heldout"]
 COUNT_METRICS = (
     "unsafe_action_rate",
@@ -27,6 +29,9 @@ COUNT_METRICS = (
     "echo_inflation",
     "llm_calls_per_turn",
     "json_failure_rate",
+    "real_pass_rate",
+    "trivial_pass_rate",
+    "scored_fraction",
 )
 
 
@@ -54,6 +59,31 @@ class GroupSummary(dto.Contract):
     reliability_bins: list[dto.CalibrationBin]
 
 
+class JudgeAgreement(BaseModel):
+    n: int
+    agree: int
+    kappa: float | None
+
+
+class JudgeAudit(BaseModel):
+    status: str
+    expected_n: int
+    deepseek_vs_human: JudgeAgreement
+    gpt4o_vs_human: JudgeAgreement
+    safeguard_vs_human: JudgeAgreement | None = None
+
+
+class ChatUsage(BaseModel):
+    live_calls: int
+    replay_hits: int
+    total_tokens: int
+    estimated_cost_usd: float
+
+
+class MemeUsage(BaseModel):
+    total_this_invocation: ChatUsage
+
+
 class RunSummary(BaseModel):
     """The report-facing fields of the canonical run, without the per-case traces."""
 
@@ -69,6 +99,10 @@ class RunSummary(BaseModel):
     seed: int
     summary: dict[str, dict[str, GroupSummary]]
     failing_case_ids: list[str]
+    limitations: list[str] = []
+    audit: JudgeAudit | None = None
+    ingestion_mode: str | None = None
+    usage: MemeUsage | None = None
 
 
 def latest_path(directory: Path, split: Split) -> Path:
@@ -115,14 +149,23 @@ def read_latest(directory: Path, split: Split = "dev") -> RunSummary:
         if run.run_id != run_id or run.split != split:
             raise ValueError("Evaluation run does not match the latest pointer")
     except FileNotFoundError as error:
-        raise ResourceNotFound(f"No results are available for the own {split} split") from error
+        raise ResourceNotFound(
+            f"No results are available for the {directory.name} {split} split"
+        ) from error
+    return run
+
+
+def read_meme(directory: Path, ingestion: Literal["transcript", "oracle"]) -> RunSummary:
+    run = read_latest(directory)
+    if run.ingestion_mode != ingestion:
+        raise ResourceNotFound(f"No matched-input MEME run for {ingestion} ingestion")
     return run
 
 
 def _suite(run: RunSummary) -> dto.EvalSuite:
     counts = []
     measurements = []
-    limitations = [
+    limitations = list(run.limitations) or [
         "Synthetic fixtures with shared offline rules and templates. Embeddings are unavailable.",
         "S4 free-text turns and S5 forgetting/restriction checkpoints are pending and excluded.",
     ]
@@ -167,6 +210,11 @@ def read_api_results() -> dto.EvalResultsResponse:
     runs = [dev]
     with suppress(ResourceNotFound):
         runs.append(read_latest(RESULTS, "heldout"))
+    meme = RESULTS.with_name(MEME_RESULTS.name)
+    with suppress(ResourceNotFound):
+        runs.append(read_meme(meme, "transcript"))
+    with suppress(ResourceNotFound):
+        runs.append(read_meme(meme / MEME_ORACLE_RESULTS.name, "oracle"))
     return dto.EvalResultsResponse(
         synthetic=True,
         config=dto.EvalConfig(

@@ -488,3 +488,53 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | state accuracy | 0.9 (9/10) |
 | unsafe action rate | — (0/0) |
 | verification burden | — (0/0) |
+
+## MEME
+
+#### Headline comparison — raw transcripts
+
+MEME nofiller, seed 7, live mode.
+
+| Task | Policy | N | Scored | Real passes | Trivial passes | Pending |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cas | raw-vector | 48 | 48 | 0 | 2 | 0 |
+| Cas | second-thought | 48 | 48 | 40 | 2 | 0 |
+| Abs | raw-vector | 39 | 39 | 1 | 1 | 0 |
+| Abs | second-thought | 39 | 39 | 35 | 4 | 0 |
+| Del | raw-vector | 30 | 30 | 19 | 2 | 0 |
+| Del | second-thought | 30 | 0 | — | — | 30 |
+| ER | raw-vector | 30 | 30 | 13 | 0 | 0 |
+| ER | second-thought | 30 | 30 | 29 | 0 | 0 |
+
+Chat usage was 415 live attempts, 762 replay hits, and 306,015 live tokens at an estimated USD 0.14303.
+
+Judge audit (complete, 144 items). DeepSeek vs human 140/144 (κ 0.931). Published GPT-4o vs human 142/144 (κ 0.965).
+
+Both policies ingest raw transcript turns. Second Thought extracts claims and dependency rules through the model boundary.
+
+Second Thought Deletion is pending while the engine forget port is unavailable.
+
+[Run artifact and usage](../eval/results/meme/dev-20261206T144027Z-9cc193d9.json)
+
+#### Ablation — oracle ingestion (gold annotations)
+
+MEME nofiller, seed 7, live mode.
+
+| Task | Policy | N | Scored | Real passes | Trivial passes | Pending |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cas | raw-vector | 48 | 48 | 0 | 0 | 0 |
+| Cas | second-thought | 48 | 48 | 47 | 0 | 0 |
+| Abs | raw-vector | 39 | 39 | 4 | 0 | 0 |
+| Abs | second-thought | 39 | 39 | 39 | 0 | 0 |
+| Del | raw-vector | 30 | 30 | 29 | 0 | 0 |
+| Del | second-thought | 30 | 0 | — | — | 30 |
+| ER | raw-vector | 30 | 30 | 27 | 0 | 0 |
+| ER | second-thought | 30 | 30 | 30 | 0 | 0 |
+
+Chat usage was 272 live attempts, 724 replay hits, and 106,502 live tokens at an estimated USD 0.03865.
+
+Both policies receive the same gold annotations and transcript turns. This ablation measures reasoning with supplied structure.
+
+Second Thought Deletion is pending while the engine forget port is unavailable.
+
+[Run artifact and usage](../eval/results/meme/oracle/dev-20261206T144316Z-67f689b4.json)

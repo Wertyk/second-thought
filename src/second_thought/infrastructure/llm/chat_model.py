@@ -93,13 +93,23 @@ class _Attempt:
 
 @dataclass(frozen=True)
 class _Call:
-    prompt: Prompt
+    prompt: Prompt | TextPrompt
     model: str
     context: ChatContext
-    data: PromptInput
-    input_json: str
+    data: PromptInput | None
+    messages: tuple[JsonObject, ...] = field(repr=False)
     digest: str
     cap: int
+
+
+@dataclass(frozen=True)
+class TextPrompt:
+    """A trusted caller's versioned, already rendered user prompt with a JSON contract."""
+
+    id: str
+    output_model: type[models.Output]
+    max_tokens: int
+    fallback: models.Output
 
 
 class ModelBoundary(ChatModel):
@@ -145,10 +155,34 @@ class ModelBoundary(ChatModel):
             model,
             context,
             data,
-            canonical_json(inputs),
+            (
+                {"role": "system", "content": prompt.instructions},
+                {"role": "user", "content": canonical_json(inputs)},
+            ),
             replay_key(model, prompt.id, inputs),
             min(prompt.max_tokens, request.max_output_tokens or prompt.max_tokens),
         )
+        return await self._complete(call)
+
+    async def complete_text(
+        self, prompt: TextPrompt, text: str, *, context: ChatContext, allow_live: bool = True
+    ) -> ChatModelResult:
+        model = self._settings.llm_model.removesuffix(":cloud").removesuffix("-cloud")
+        # A separate key shape prevents collisions with registered JSON-input prompts.
+        return await self._complete(
+            _Call(
+                prompt,
+                model,
+                context,
+                None,
+                ({"role": "user", "content": text},),
+                replay_key(model, prompt.id, {"rendered_user_prompt": text}),
+                prompt.max_tokens,
+            ),
+            allow_live=allow_live,
+        )
+
+    async def _complete(self, call: _Call, *, allow_live: bool = True) -> ChatModelResult:
         match self._settings.llm_mode:
             case "replay":
                 if entry := self._fixtures.get(call.digest):
@@ -168,10 +202,14 @@ class ModelBoundary(ChatModel):
                     case "error":
                         raise ReplayMiss(call.digest)
                     case "live":
+                        if not allow_live:
+                            raise ReplayMiss(call.digest)
                         return await self._live(call)
                     case "offline":
                         return self._offline(call, fallback=True)
             case "live":
+                if not allow_live:
+                    raise ReplayMiss(call.digest)
                 return await self._live(call)
             case "offline":
                 return self._offline(call, fallback=False)
@@ -181,10 +219,7 @@ class ModelBoundary(ChatModel):
             client = OllamaChat(self._settings)
         except OllamaChatError:
             return self._offline(call, fallback=True)
-        messages: list[JsonObject] = [
-            {"role": "system", "content": call.prompt.instructions},
-            {"role": "user", "content": call.input_json},
-        ]
+        messages: list[JsonObject] = list(call.messages)
         usage = _Usage()
         response = None
         repaired = retried = False
@@ -201,17 +236,18 @@ class ModelBoundary(ChatModel):
                 retried = True
                 continue
             if attempt.validation_error is not None and not repaired:
-                messages[0] = {
-                    "role": "system",
-                    "content": (
-                        f"{call.prompt.instructions}\n"
-                        f"Validation failed: {attempt.validation_error}. "
-                        "Return ONLY corrected JSON."
-                    ),
-                }
+                correction = (
+                    f"Validation failed: {attempt.validation_error}. Return ONLY corrected JSON."
+                )
+                if isinstance(call.prompt, Prompt):
+                    correction = f"{call.prompt.instructions}\n{correction}"
+                messages = [
+                    {"role": "system", "content": correction},
+                    call.messages[-1],
+                ]
                 repaired = True
                 continue
-            if self._recorder is not None:
+            if self._recorder is not None and isinstance(call.prompt, Prompt):
                 self._recorder.capture(call.digest, response)
             return self._offline(
                 call, fallback=True, usage=usage, budget_exhausted=attempt.budget_exhausted
@@ -304,11 +340,9 @@ class ModelBoundary(ChatModel):
             output = parse_output(text, call.prompt.output_model)
         except ModelOutputError as error:
             return _Attempt(usage=usage, validation_error=str(error), response=text)
-        return _Attempt(
-            usage=usage,
-            output=self._proposals.check(output, call.data, call.context),
-            response=text,
-        )
+        if call.data is not None:
+            output = self._proposals.check(output, call.data, call.context)
+        return _Attempt(usage=usage, output=output, response=text)
 
     def _offline(
         self,
@@ -318,8 +352,12 @@ class ModelBoundary(ChatModel):
         usage: _Usage = _Usage(),
         budget_exhausted: bool = False,
     ) -> ChatModelResult:
-        proposal = self._proposals.offline(call.data, call.context)
-        output = self._proposals.check(proposal, call.data, call.context) or proposal
+        if isinstance(call.prompt, TextPrompt):
+            output = call.prompt.fallback
+        else:
+            assert call.data is not None  # noqa: S101
+            proposal = self._proposals.offline(call.data, call.context)
+            output = self._proposals.check(proposal, call.data, call.context) or proposal
         self._audit(
             call,
             "offline",
