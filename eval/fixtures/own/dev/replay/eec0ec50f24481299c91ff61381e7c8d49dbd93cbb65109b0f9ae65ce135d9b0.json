@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"release_order\",\"premises\":[{\"attribute\":\"authorized_pickup\",\"value\":\"Jad\",\"evidence_quote\":\"Jad is at the desk now.\"}],\"unresolved_slots\":[\"usual_order\"]}"
+}

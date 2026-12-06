@@ -259,7 +259,7 @@ class HybridSearchIndex(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ImplicitConflict:
-    cause_claim_id: str
+    cause_claim_id: str | None
     target: dto.Belief
     contradicted: bool
     judgment_hash: str

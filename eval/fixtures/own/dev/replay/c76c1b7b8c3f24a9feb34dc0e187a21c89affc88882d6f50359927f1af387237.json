@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.standard\",\"question_attributes\":[],\"claims\":[],\"premises\":[],\"unresolved_slots\":[]}"
+}

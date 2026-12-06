@@ -89,6 +89,8 @@ class OllamaEmbedder(_EmbeddingAPI):
         cache_model_id: str | None = None,
         cache_only: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
+        record_cache: bool = False,
+        strict: bool = False,
     ) -> None:
         self._url = embedding_url(host, model)
         self._model = model
@@ -105,6 +107,8 @@ class OllamaEmbedder(_EmbeddingAPI):
         self._cache_model_id = cache_model_id
         self._cache_only = cache_only
         self._transport = transport
+        self._record_cache = record_cache
+        self._strict = strict
         self._hashing = HashingEmbedder()
         self._identity = (
             (cache_model_id, expected_dim)
@@ -129,6 +133,8 @@ class OllamaEmbedder(_EmbeddingAPI):
         else:
             batch = await self._live_batch(texts, prefix)
         if batch is None:
+            if self._strict:
+                raise ValueError(f"Local embedding unavailable for {prefix} (cache or daemon)")
             batch = await self._hashing.embed_batch(texts, prefix=prefix)
         self._identity = batch.model_id, batch.dim
         return batch
@@ -180,6 +186,10 @@ class OllamaEmbedder(_EmbeddingAPI):
                 if len(raw) != len(texts) or await self._digest(client) != digest:
                     return None
                 vectors = tuple(unit_vector(vector, self._expected_dim) for vector in raw)
+                if self._record_cache and self._cache is not None:
+                    for text, vector in zip(texts, raw, strict=True):
+                        self._cache.put(model_id, prefix, text, vector)
+                    return self._cached_batch(model_id, prefix, texts)
                 return EmbeddingBatch(model_id, self._expected_dim, vectors)
         except httpx.HTTPError, ValidationError, ValueError:
             return None

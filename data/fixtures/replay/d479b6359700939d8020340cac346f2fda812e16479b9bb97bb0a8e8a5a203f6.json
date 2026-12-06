@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"question\",\"question_attributes\":[\"dietary_restriction\",\"health_condition\",\"product_preference\"],\"claims\":[],\"premises\":[{\"attribute\":\"product_preference\",\"value\":\"sugar-free maamoul\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"Why does she buy sugar-free maamoul?\",\"third_party_label\":\"she\",\"scope\":{\"kind\":\"self\"}}]}"
-}

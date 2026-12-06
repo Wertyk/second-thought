@@ -45,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR09
     run.add_argument("--mode", choices=["offline", "replay", "record"], default="replay")
     run.add_argument("--budget-usd", help="maximum estimated spend in record mode")
     run.add_argument(
+        "--hash-embeddings", action="store_true", help="use the labelled hashing fallback"
+    )
+    run.add_argument(
         "--dry-run", action="store_true", help="list planned calls without running cases"
     )
     run.add_argument(
@@ -63,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR09
         "record", help="record the synthetic scenario with the local daemon"
     )
     record.add_argument("--budget-usd", required=True, help="positive maximum spend for this run")
+    record.add_argument("--dry-run", action="store_true", help="count calls with offline proposals")
     commands.add_parser("export-replay", help="export the isolated scenario recording")
     args = parser.parse_args(argv)
 
@@ -71,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR09
 
     if args.command == "record":
         try:
-            return record_replay(Decimal(args.budget_usd))
+            return record_replay(Decimal(args.budget_usd), dry_run=args.dry_run)
         except InvalidOperation, ValueError, OSError:
             print(
                 "Replay recording failed. Check the per-run budget and local daemon.",
@@ -149,6 +153,7 @@ def _run_eval(args: Namespace, evaluation: ArgumentParser, run: ArgumentParser) 
             budget_usd=Decimal(args.budget_usd) if args.budget_usd is not None else None,
             dry_run=args.dry_run,
             verify=args.verify,
+            hash_embeddings=args.hash_embeddings,
         )
     except InvalidOperation:
         run.error("--budget-usd must be a decimal amount")

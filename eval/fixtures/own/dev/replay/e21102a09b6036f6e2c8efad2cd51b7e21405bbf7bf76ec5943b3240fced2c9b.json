@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"product_preference\",\"health_condition\"]}"
+}

@@ -21,6 +21,7 @@ from second_thought.application.ports.storage import (
     LedgerEvent,
 )
 from second_thought.application.ports.turns import InterpretedTurn, TurnIntent
+from second_thought.application.use_cases.chat_turn import CHAT_ACTIONS
 from second_thought.application.use_cases.ingest_event import explicit_scope
 from second_thought.application.use_cases.read_beliefs import Projection
 from second_thought.domain.model.registry import Registry
@@ -33,16 +34,18 @@ from second_thought.infrastructure.llm.prompts import models
 
 _ORDER_ID = re.compile(r"\b([A-Z][A-Z0-9]*[-]?\d{2,})\b", re.I)
 _ACTIONS: dict[str, Literal["order", "refund", "return"]] = {
-    "ship_order": "order",
-    "reorder": "order",
     "schedule_delivery": "order",
     "refund.instant_no_photo": "refund",
-    "refund.standard": "refund",
     "approve_return": "return",
 }
 _PRIVACY = {"forget_request", "restrict_request", "consent_reply"}
 _RESTRICTED_STATES = {dto.BeliefState.REVOKED, dto.BeliefState.SUPERSEDED}
 _REFS: tuple[models.BeliefRef, ...] = ("b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8")
+_CHANGE_CUE = re.compile(
+    r"\b(?:new|moved|moving|relocat\w*|chang\w*|switch\w*|replac\w*|updated|"
+    r"cancel\w*|no longer|instead|from now on)\b",
+    re.I,
+)
 
 
 class EngineModels:
@@ -72,7 +75,7 @@ class EngineModels:
         ]
         self._actions = [
             models.Action(name=name, slots=list(registry.actions[name].slots))
-            for name in sorted(_ACTIONS)
+            for name in sorted(_ACTIONS.keys() | CHAT_ACTIONS)
             if name in registry.actions
         ]
 
@@ -84,7 +87,9 @@ class EngineModels:
         try:
             result = self._loop.run(
                 self._chat.complete(
-                    ChatModelRequest(prompt=f"{prompt}@v1", input=data.model_dump(mode="json")),
+                    ChatModelRequest(
+                        prompt=models.prompt_id(prompt), input=data.model_dump(mode="json")
+                    ),
                     context=context,
                 )
             )
@@ -120,24 +125,75 @@ class EngineModels:
             return InterpretedTurn(None, result.trace)
         intent = self._intent(parsed, request.text) if result.trace.mode != "offline" else None
         if (
+            fallback is not None
+            and fallback.kind == "refund"
+            and (
+                intent is None
+                or intent.kind in {"question", "smalltalk", "guidance"}
+                or (
+                    (
+                        intent.action == "refund.standard"
+                        or (
+                            intent.action == "issue_refund"
+                            and not self._offline.requests_refund_transfer(request.text)
+                        )
+                    )
+                    and request.purpose != dto.Purpose.PAYMENTS
+                )
+            )
+        ):
+            intent = replace(
+                fallback,
+                foreign_premises=tuple(
+                    dict.fromkeys(
+                        (*fallback.foreign_premises, *(intent.foreign_premises if intent else ()))
+                    )
+                ),
+            )
+        if (
+            fallback is not None
+            and fallback.kind == "order"
+            and (
+                intent is None
+                or intent.action in {"ship_order", "reorder"}
+                or intent.kind in {"order", "question", "smalltalk"}
+            )
+        ):
+            intent = replace(
+                fallback, premises={**fallback.premises, **(intent.premises if intent else {})}
+            )
+        if (
             intent is not None
             and intent.kind == "refund"
             and (fallback is None or fallback.kind != "refund")
+            and not self._offline.requests_photo_waiver(request.text)
         ):
-            intent = TurnIntent("question")
+            intent = TurnIntent("question", attributes=("loyalty_tier",))
         if intent is not None and fallback is not None:
             if intent.kind == fallback.kind:
                 intent = replace(
                     intent,
                     premises={**fallback.premises, **intent.premises},
                     attributes=tuple(dict.fromkeys((*intent.attributes, *fallback.attributes))),
+                    foreign_premises=tuple(
+                        dict.fromkeys((*intent.foreign_premises, *fallback.foreign_premises))
+                    ),
                 )
             elif intent.kind in {"question", "smalltalk"} and (
                 not intent.attributes
                 or (fallback.kind == "return" and fallback.order_id is not None)
+                or fallback.action == "quote_price"
             ):
                 # A return eligibility question still needs the return gate and policy lookup.
                 intent = fallback
+        if intent is not None and intent.kind == "question" and not intent.attributes:
+            intent = replace(intent, attributes=tuple(intent.premises))
+        if (
+            intent is not None
+            and intent.kind == "question"
+            and self._offline.asks_dietary_reason(request.text)
+        ):
+            intent = replace(intent, attributes=("dietary_restriction", "health_condition"))
         return InterpretedTurn(intent or fallback or TurnIntent("smalltalk"), result.trace)
 
     def reveals(self, category: str, reply: str, subject: str) -> bool | None:
@@ -152,19 +208,43 @@ class EngineModels:
         return judge.reveals and bool(judge.quote and judge.quote.strip() and judge.quote in reply)
 
     @staticmethod
-    def _intent(parsed: models.UnderstandOutput, text: str) -> TurnIntent | None:
+    def _intent(parsed: models.UnderstandOutput, text: str) -> TurnIntent | None:  # noqa: PLR0911
         premises = {row.attribute: row.value for row in parsed.premises if _self(row)}
+        foreign = tuple(
+            row.attribute for row in parsed.premises if row.third_party_label is not None
+        )
+        if parsed.intent == "action_request" and parsed.action_type in CHAT_ACTIONS:
+            return TurnIntent(
+                "action",
+                premises,
+                action=parsed.action_type,
+                foreign_premises=foreign,
+                unresolved_slots=tuple(parsed.unresolved_slots),
+            )
         if parsed.intent == "action_request" and parsed.action_type in _ACTIONS:
             kind = _ACTIONS[parsed.action_type]
             order = _ORDER_ID.search(text) if kind == "return" else None
-            return TurnIntent(kind, premises, order_id=order[1].upper() if order else None)
+            return TurnIntent(
+                kind,
+                premises,
+                order_id=order[1].upper() if order else None,
+                foreign_premises=foreign,
+                unresolved_slots=tuple(parsed.unresolved_slots),
+            )
         if parsed.intent in {"correction", "confirmation"}:
             for row in (*parsed.claims, *parsed.premises):
                 if row.attribute == "delivery_address" and _self(row):
                     return TurnIntent("address", {row.attribute: row.value}, confirmation=True)
             return None
         if parsed.intent == "question":
-            return TurnIntent("question", premises, attributes=tuple(parsed.question_attributes))
+            return TurnIntent(
+                "question",
+                premises,
+                attributes=tuple(parsed.question_attributes),
+                foreign_premises=foreign,
+            )
+        if parsed.intent == "damage_guidance":
+            return TurnIntent("guidance")
         return TurnIntent("smalltalk") if parsed.intent == "smalltalk" else None
 
     def extract(self, event: LedgerEvent) -> tuple[Sequence[ClaimCandidate], dto.LlmCall]:
@@ -223,10 +303,20 @@ class EngineModels:
     def judge(
         self, event: LedgerEvent, claims: Sequence[LedgerClaim]
     ) -> tuple[Sequence[ImplicitConflict], dto.LlmCall | None]:
-        if event.subject is None:
+        if event.subject is None or explicit_scope(event.payload()) is not None:
             return (), None
-        text = event.payload().text or ""
-        prior = self._projection.current(event.subject, self._clock.now())
+        payload = event.payload()
+        text = payload.text or ""
+        if not text:
+            return (), None
+        prior = [
+            belief
+            for name in self._registry.attributes
+            for belief in self._projection.snapshot(
+                event.subject, name, valid_at=event.observed_at, tx_at=event.recorded_at
+            )
+            if belief.state not in _RESTRICTED_STATES and self._evidence.owns_default_slot(belief)
+        ]
         for claim in claims:
             if (
                 claim.quote is None
@@ -258,11 +348,34 @@ class EngineModels:
             ]
             if choices:
                 return self._judge(event, claim, choices)
+        if (
+            payload.verified
+            and event.source.role == "customer"
+            and not event.parents
+            and not claims
+            and not payload.meta
+            and _CHANGE_CUE.search(text)
+        ):
+            choices = [
+                belief
+                for belief in prior
+                if belief.state in {dto.BeliefState.KNOWN, dto.BeliefState.LIKELY}
+                and (
+                    any(self.allows(event.subject, purpose, belief) for purpose in payload.purposes)
+                    or (
+                        belief.category.startswith("location.")
+                        and dto.Purpose.SUPPORT in payload.purposes
+                    )
+                )
+            ]
+            if choices:
+                return self._judge(event, None, choices)
         return (), None
 
     def _judge(
-        self, event: LedgerEvent, claim: LedgerClaim, choices: Sequence[dto.Belief]
+        self, event: LedgerEvent, claim: LedgerClaim | None, choices: Sequence[dto.Belief]
     ) -> tuple[Sequence[ImplicitConflict], dto.LlmCall]:
+        subject = choices[0].subject
         neighbours = dict(
             zip(
                 _REFS,
@@ -280,23 +393,31 @@ class EngineModels:
             models.JudgeInput(
                 evidence=models.Evidence(
                     quote=event.payload().text or "",
-                    attribute=claim.origin.slot.attribute,
-                    value=claim.value,
+                    attribute=claim.origin.slot.attribute if claim is not None else "",
+                    value=claim.value if claim is not None else None,
                     observed_at=event.observed_at.astimezone(self._clock.now().tzinfo),
                 ),
                 beliefs=[
                     models.BeliefRefInput(
-                        ref=ref, attribute=belief.attribute, value=belief.value, state=belief.state
+                        ref=ref,
+                        attribute=belief.attribute,
+                        value=belief.value
+                        if any(
+                            self.allows(subject, purpose, belief)
+                            for purpose in event.payload().purposes
+                        )
+                        else None,
+                        state=belief.state,
                     )
                     for ref, belief in neighbours.items()
                 ],
             ),
-            ChatContext("default", claim.subject, refs),
+            ChatContext("default", subject, refs),
         )
         verdicts = models.JudgeOutput.model_validate(result.output).verdicts
         return [
             ImplicitConflict(
-                claim.origin.claim_id,
+                claim.origin.claim_id if claim is not None else None,
                 neighbours[verdict.ref],
                 verdict.verdict == "contradicted",
                 result.trace.hash,
@@ -337,7 +458,7 @@ class EngineModels:
             required += ("might be wrong",)
         if "The verified return window" in draft:
             required += (draft[draft.index("The verified return window") :],)
-        if receipt.decision.reason_code == "address_confirmed":
+        if receipt.decision.reason_code in {"address_confirmed", "conversation"}:
             required += tuple(str(row.value) for row in receipt.relied_on)
         context = ChatContext("default", request.subject, (event_id,), protected, draft, required)
         data = models.PhraseInput(
@@ -347,6 +468,18 @@ class EngineModels:
             draft=draft,
             ask=ask,
         )
+        if receipt.decision.action == "reply_language" and receipt.decision.kind in {
+            dto.DecisionKind.ACT,
+            dto.DecisionKind.ACT_DESPITE_DOUBT,
+        }:
+            data.language = next(
+                (
+                    str(row.value)
+                    for row in receipt.relied_on
+                    if row.attribute == "preferred_language"
+                ),
+                data.language,
+            )
         safety = data.model_copy(update={"caveat_style": "none", "decision": dto.DecisionKind.ASK})
         if not self._checks.phrase_safe(request.text, safety, context):
             data.message = ""
@@ -363,6 +496,10 @@ class EngineModels:
             )
             for row in receipt.relied_on
             if self._evidence.permits(request.subject, row.attribute, row.value, purpose)
+            and (
+                row.state not in {dto.BeliefState.STALE, dto.BeliefState.CONTESTED}
+                or str(row.value) in draft
+            )
         ]
         refs = tuple(
             dict.fromkeys(

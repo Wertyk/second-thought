@@ -12,11 +12,16 @@ from second_thought.application import dto
 
 @dataclass(frozen=True, slots=True)
 class TurnIntent:
-    kind: Literal["order", "refund", "return", "address", "question", "smalltalk"]
+    kind: Literal[
+        "order", "refund", "return", "address", "question", "smalltalk", "action", "guidance"
+    ]
     premises: dict[str, JsonValue] = field(default_factory=dict)
     order_id: str | None = None
     confirmation: bool = False
     attributes: tuple[str, ...] = ()
+    action: str | None = None
+    foreign_premises: tuple[str, ...] = ()
+    unresolved_slots: tuple[str, ...] = ()
 
 
 class TurnUnderstanding(Protocol):

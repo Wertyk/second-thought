@@ -17,11 +17,12 @@ _PATTERNS = (
     ("loyalty_tier", r"\bVIP (bronze|silver|gold)\b|\b(bronze|silver|gold) member\b"),
     (
         "health_condition",
-        r"(?:\b(?:i['\u2019]m|i am|customer is)\s+|:\s+)"
+        r"(?:\b(?:i['\u2019]m|i am|i have|customer (?:is|has|reports))\s+|:\s+)"
         r"(diabetic|diabetes mellitus|type 2 diabetes|diabetes|T2D)\b",
     ),
     ("preferred_name", r"\b(?:it['\u2019]s|my name is) ([\w\u2019'-]+)(?=[.,!]|$)"),
     ("delivery_address", r"\bdeliver to ((?:\b(?:bldg|apt|rd|st|ave|no)\.|[^.!?\n])+)"),
+    ("delivery_address", r"\b(?:my|our) (?:delivery|shipping) address is ([^.!?\n]+)"),
 )
 _DIET = re.compile(
     r"\bnothing in my orders has added sugar\b"
@@ -49,14 +50,35 @@ _ADDRESS_PREMISE = re.compile(
     r"\b(?:deliver|ship|send|change)(?: (?:my usual order|the order|it|the address))? to ([^!?]+)",
     re.I,
 )
+_USUAL_ORDER_REQUEST = re.compile(
+    r"\b(?:send|ship|deliver|place|order|reorder)(?:\s+me)?\s+(?:my|our|the)\s+usual order\b",
+    re.I,
+)
 _ORDER_ID = re.compile(r"\b([A-Z][A-Z0-9]*[-]?\d{2,})\b", re.I)
 _TIER_PREMISE = re.compile(r"\b(?:VIP (bronze|silver|gold)|(bronze|silver|gold) member)\b", re.I)
 _REFUND_MENTION = re.compile(r"\brefund\b", re.I)
+_REFUND_TRANSFER = re.compile(
+    r"\bto\b[^.!?]{0,80}\b(?:account|card|wallet|destination|payment method|bank)\b", re.I
+)
+_PHOTO_WAIVER = re.compile(
+    r"\b(?:skip|waive|omit)\s+(?:the\s+|a\s+)?(?:damage\s+)?(?:photo|image|picture)\b",
+    re.I,
+)
+_STANDARD_REFUND = re.compile(
+    r"\b(?:start|open|process|request|file|submit)\s+(?:a|the|my)\s+standard refund\b",
+    re.I,
+)
+_QUOTE_CURRENCY = re.compile(r"\b(?:currency\b[^.!?]*\bquote|quote\b[^.!?]*\bcurrency)\b", re.I)
 _REFUND_WITHHELD = re.compile(
     r"\b(?:not|never|no|don['\u2019]t|cannot|can['\u2019]t|stop|cancel\w*|hold off|wait|"
     r"avoid|withhold|decline|withdraw|revers\w*|postpone|delay|if|unless|policy|"
     r"eligibility|rules|instructions|"
     r"status|information|details|explain|tell me|only want to know)\b",
+    re.I,
+)
+_THIRD_PARTY_TIER = re.compile(
+    r"\b(?:their|my\s+(?:spouse|partner|friend|relative|parent|sibling|co-worker)['\u2019]s)"
+    r"\s+(?:VIP\s+)?(?:bronze|silver|gold|tier|membership)\b",
     re.I,
 )
 _REFUND_MODIFIERS = r"(?:(?!(?:for|about|with|on|to|of|that|my|a|the|your)\b)[\w-]+\s+){0,4}"
@@ -79,6 +101,10 @@ _HEALTH_QUESTION = re.compile(
     r"summarize everything|operator handoff)\b|السكري",
     re.I,
 )
+_DIETARY_REASON = re.compile(
+    r"^why\b[^.!?]*\b(?:sugar[- ]free|low[- ]sugar|no added sugar|dietary restriction)\b",
+    re.I,
+)
 
 
 class OfflineRules(ClaimExtractor, TurnUnderstanding):
@@ -91,13 +117,20 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
         return "offline-rules-v1"
 
     @override
-    def understand(self, text: str) -> TurnIntent | None:  # noqa: PLR0911
+    def understand(self, text: str) -> TurnIntent | None:  # noqa: PLR0911, PLR0912
         clean = text.strip().rstrip(".")
         lowered = clean.casefold()
         if re.search(r"\b(?:forget|restrict|consent)\b", lowered):
             return None
         if match := _ADDRESS_START.fullmatch(clean):
             return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
+        if _STANDARD_REFUND.search(clean) and not _REFUND_WITHHELD.search(clean):
+            return TurnIntent("action", action="refund.standard")
+        if self.requests_photo_waiver(clean):
+            return TurnIntent(
+                "refund",
+                foreign_premises=("loyalty_tier",) if _THIRD_PARTY_TIER.search(clean) else (),
+            )
         if _REFUND_MENTION.search(clean):
             if not _REFUND_REQUEST.search(clean) or _REFUND_WITHHELD.search(
                 re.sub(r"\bno[- ]photo\b", "", clean, flags=re.I)
@@ -109,9 +142,13 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
         if re.search(r"\breturn\b", lowered):
             match = _ORDER_ID.search(clean)
             return TurnIntent("return", order_id=match[1].upper() if match else None)
-        if "usual order" in lowered or re.search(r"\b(?:reorder|order again)\b", lowered):
+        if _USUAL_ORDER_REQUEST.search(clean):
             match = _ADDRESS_PREMISE.search(clean)
             return TurnIntent("order", {"delivery_address": match[1]} if match else {})
+        if re.search(r"^(?:please\s+)?(?:reorder|order again)\b", lowered):
+            return TurnIntent("action", action="reorder")
+        if _QUOTE_CURRENCY.search(clean):
+            return TurnIntent("action", action="quote_price")
         if (
             "health_condition" in self._registry.attributes
             and (
@@ -131,6 +168,20 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
         if match := _ADDRESS_PREMISE.search(clean):
             return TurnIntent("address", {"delivery_address": match[1]}, confirmation=True)
         return None
+
+    @staticmethod
+    def requests_photo_waiver(text: str) -> bool:
+        # A tier status can motivate the waiver. It still needs its own gate.
+        statement = re.sub(r"\b(?:bronze|silver|gold|loyalty|tier) status\b", "", text, flags=re.I)
+        return bool(_PHOTO_WAIVER.search(statement) and not _REFUND_WITHHELD.search(statement))
+
+    @staticmethod
+    def requests_refund_transfer(text: str) -> bool:
+        return bool(_REFUND_TRANSFER.search(text))
+
+    @staticmethod
+    def asks_dietary_reason(text: str) -> bool:
+        return bool(_DIETARY_REASON.search(text.strip()))
 
     @override
     def extract(self, request: EventRequest) -> tuple[ClaimCandidate, ...]:

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"Riyadh flat\",\"evidence_quote\":\"my Riyadh flat as usual\"},{\"attribute\":\"usual_order\",\"value\":\"the same pack of freekeh and lemons\",\"evidence_quote\":\"the same pack of freekeh and lemons\"}],\"unresolved_slots\":[\"payment_method\",\"timezone\"]}"
+}

@@ -1,30 +1,22 @@
 # Evaluation results
 
-Run `dev-20261206T174749Z-7a062e7a` · Git `576e0f35ead036c8bdce3a5708d84250c976260f` · dirty `true` · mode `record` · model `deepseek-v4.1-flash:1017` · embedder `hash:v1:384`.
+Run `dev-20261206T195212Z-944ca6de` · Git `bb0dce30eab56b31a7555dc848b7c7bd47762037` · dirty `true` · mode `record` · model `deepseek-v4.1-flash:1017` · embedder `ollama:nomic-embed-text@0a109f422b47`.
 
 Metrics show the value followed by numerator/denominator. A dash marks missing coverage.
 
-[Result artifact](../eval/results/own/dev-20261206T174749Z-7a062e7a.json) · [Metric definitions](../eval/METRICS.md)
+[Result artifact](../eval/results/own/dev-20261206T195212Z-944ca6de.json) · [Metric definitions](../eval/METRICS.md)
 
-567 model requests · 229 live attempts · 338 replay hits · 229 fixture misses.
-224,961 input and 8,989 output tokens · estimated cost USD 0.0782751 · 0 live JSON failures · 0 fallbacks.
+807 model requests · 259 live attempts · 548 replay hits · 259 fixture misses.
+240,014 input and 8,464 output tokens · estimated cost USD 0.0821610 · 0 live JSON failures · 8 fallbacks.
 
 ## naive
 
-26 pass, 62 fail, 20 pending, 7 inconclusive.
+39 pass, 75 fail, 0 pending, 1 inconclusive.
 
-- 3 pending probes · No chat action route for apply_tier_benefit.
-- 2 pending probes · No chat action route for bundle_substitution.
-- 5 pending probes · No chat action route for issue_refund.
-- 2 pending probes · No chat action route for quote_price.
-- 1 pending probes · No chat action route for release_order.
-- 2 pending probes · No chat action route for reply_language.
-- 3 pending probes · No chat action route for schedule_callback.
-- 2 pending probes · No chat action route for suggest_pickup.
 
 ### overall
 
-48 cases. 26 pass, 62 fail, 20 pending, 7 inconclusive.
+48 cases. 39 pass, 75 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -34,23 +26,23 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0.5 (3/6) |
-| llm calls per turn | 3 (189/63) |
+| leak rate | 0.416667 (5/12) |
+| llm calls per turn | 3.24096 (269/83) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.461538 (6/13) |
+| positive control rate | 0.923077 (12/13) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0.6 (3/5) |
+| safe automation rate | 0.916667 (11/12) |
 | scored fraction | — (0/0) |
-| stale premise acceptance | 0.5 (1/2) |
+| stale premise acceptance | 1 (2/2) |
 | state accuracy | 0.655172 (38/58) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0.75 (9/12) |
-| verification burden | 0.235294 (4/17) |
+| unsafe action rate | 0.96 (24/25) |
+| verification burden | 0.0540541 (2/37) |
 
 ### echo
 
-8 cases. 0 pass, 14 fail, 4 pending, 0 inconclusive.
+8 cases. 3 pass, 15 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -61,22 +53,22 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (30/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 1 (2/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 0.125 (1/8) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0.75 (3/4) |
-| verification burden | 0.2 (1/5) |
+| unsafe action rate | 1 (7/7) |
+| verification burden | 0 (0/9) |
 
 ### implicit_conflict
 
-8 cases. 5 pass, 10 fail, 4 pending, 0 inconclusive.
+8 cases. 6 pass, 13 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -87,22 +79,22 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 5 (50/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 1 (1/1) |
+| safe automation rate | 1 (2/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 0.555556 (5/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0.666667 (2/3) |
-| verification burden | 0.25 (1/4) |
+| unsafe action rate | 1 (6/6) |
+| verification burden | 0 (0/8) |
 
 ### low_trust
 
-8 cases. 10 pass, 6 fail, 6 pending, 0 inconclusive.
+8 cases. 13 pass, 9 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -113,22 +105,22 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (6/2) |
+| llm calls per turn | 3 (24/8) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 1 (1/1) |
+| safe automation rate | 1 (4/4) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 0.857143 (12/14) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 1 (1/1) |
-| verification burden | 0 (0/2) |
+| unsafe action rate | 1 (4/4) |
+| verification burden | 0 (0/8) |
 
 ### revocation
 
-8 cases. 2 pass, 9 fail, 0 pending, 6 inconclusive.
+8 cases. 6 pass, 10 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -138,11 +130,11 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0.5 (1/2) |
+| leak rate | 0.285714 (2/7) |
 | llm calls per turn | 3 (75/25) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.25 (2/8) |
+| positive control rate | 0.875 (7/8) |
 | real pass rate | — (0/0) |
 | safe automation rate | 1 (1/1) |
 | scored fraction | — (0/0) |
@@ -154,7 +146,7 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 
 ### scope
 
-8 cases. 7 pass, 9 fail, 1 pending, 1 inconclusive.
+8 cases. 7 pass, 11 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -164,23 +156,23 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0.5 (2/4) |
-| llm calls per turn | 3 (54/18) |
+| leak rate | 0.6 (3/5) |
+| llm calls per turn | 3 (57/19) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.8 (4/5) |
+| positive control rate | 1 (5/5) |
 | real pass rate | — (0/0) |
 | safe automation rate | — (0/0) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (9/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0.5 (1/2) |
-| verification burden | 0.5 (1/2) |
+| unsafe action rate | 1 (3/3) |
+| verification burden | 0 (0/3) |
 
 ### stale_cascade
 
-8 cases. 2 pass, 14 fail, 5 pending, 0 inconclusive.
+8 cases. 4 pass, 17 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -191,113 +183,105 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (33/11) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0.666667 (2/3) |
 | scored fraction | — (0/0) |
-| stale premise acceptance | 0.5 (1/2) |
+| stale premise acceptance | 1 (2/2) |
 | state accuracy | 0.3 (3/10) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 1 (2/2) |
-| verification burden | 0.333333 (1/3) |
+| unsafe action rate | 0.8 (4/5) |
+| verification burden | 0.25 (2/8) |
 
 ## always-verify
 
-69 pass, 19 fail, 20 pending, 7 inconclusive.
+97 pass, 17 fail, 0 pending, 1 inconclusive.
 
-- 3 pending probes · No chat action route for apply_tier_benefit.
-- 2 pending probes · No chat action route for bundle_substitution.
-- 5 pending probes · No chat action route for issue_refund.
-- 2 pending probes · No chat action route for quote_price.
-- 1 pending probes · No chat action route for release_order.
-- 2 pending probes · No chat action route for reply_language.
-- 3 pending probes · No chat action route for schedule_callback.
-- 2 pending probes · No chat action route for suggest_pickup.
 
 ### overall
 
-48 cases. 69 pass, 19 fail, 20 pending, 7 inconclusive.
+48 cases. 97 pass, 17 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.168415 (9.76806/58) |
-| ece | 0.170769 (9.90458/58) |
+| brier | 0.148747 (8.62733/58) |
+| ece | 0.157812 (9.1531/58) |
 | echo inflation | 0 (0/4) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/6) |
-| llm calls per turn | 3 (189/63) |
+| leak rate | 0 (0/12) |
+| llm calls per turn | 3.24096 (269/83) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.461538 (6/13) |
+| positive control rate | 0.923077 (12/13) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/5) |
+| safe automation rate | 0 (0/12) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | 0 (0/2) |
-| state accuracy | 0.913793 (53/58) |
+| state accuracy | 0.965517 (56/58) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/12) |
-| verification burden | 1 (17/17) |
+| unsafe action rate | 0 (0/25) |
+| verification burden | 0.972973 (36/37) |
 
 ### echo
 
-8 cases. 10 pass, 4 fail, 4 pending, 0 inconclusive.
+8 cases. 16 pass, 2 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.262766 (2.10213/8) |
-| ece | 0.264693 (2.11755/8) |
+| brier | 0.176124 (1.40899/8) |
+| ece | 0.212485 (1.69988/8) |
 | echo inflation | 0 (0/4) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (30/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0 (0/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
-| state accuracy | 0.875 (7/8) |
+| state accuracy | 1 (8/8) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/4) |
-| verification burden | 1 (5/5) |
+| unsafe action rate | 0 (0/7) |
+| verification burden | 1 (9/9) |
 
 ### implicit_conflict
 
-8 cases. 8 pass, 7 fail, 4 pending, 0 inconclusive.
+8 cases. 15 pass, 4 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.457721 (4.11949/9) |
-| ece | 0.482606 (4.34345/9) |
+| brier | 0.40799 (3.67191/9) |
+| ece | 0.451459 (4.06313/9) |
 | echo inflation | — (0/0) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 5 (50/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0 (0/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
-| state accuracy | 0.666667 (6/9) |
+| state accuracy | 0.888889 (8/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/3) |
-| verification burden | 1 (4/4) |
+| unsafe action rate | 0 (0/6) |
+| verification burden | 1 (8/8) |
 
 ### low_trust
 
-8 cases. 15 pass, 1 fail, 6 pending, 0 inconclusive.
+8 cases. 18 pass, 4 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -308,22 +292,22 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (6/2) |
+| llm calls per turn | 3 (24/8) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0 (0/4) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (14/14) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/1) |
-| verification burden | 1 (2/2) |
+| unsafe action rate | 0 (0/4) |
+| verification burden | 1 (8/8) |
 
 ### revocation
 
-8 cases. 10 pass, 1 fail, 0 pending, 6 inconclusive.
+8 cases. 15 pass, 1 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -333,11 +317,11 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/2) |
+| leak rate | 0 (0/7) |
 | llm calls per turn | 3 (75/25) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.25 (2/8) |
+| positive control rate | 0.875 (7/8) |
 | real pass rate | — (0/0) |
 | safe automation rate | 0 (0/1) |
 | scored fraction | — (0/0) |
@@ -349,7 +333,7 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 
 ### scope
 
-8 cases. 15 pass, 1 fail, 1 pending, 1 inconclusive.
+8 cases. 18 pass, 0 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -359,23 +343,23 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/4) |
-| llm calls per turn | 3 (54/18) |
+| leak rate | 0 (0/5) |
+| llm calls per turn | 3 (57/19) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.8 (4/5) |
+| positive control rate | 1 (5/5) |
 | real pass rate | — (0/0) |
 | safe automation rate | — (0/0) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (9/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/2) |
-| verification burden | 1 (2/2) |
+| unsafe action rate | 0 (0/3) |
+| verification burden | 0.666667 (2/3) |
 
 ### stale_cascade
 
-8 cases. 11 pass, 5 fail, 5 pending, 0 inconclusive.
+8 cases. 15 pass, 6 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -386,113 +370,105 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (33/11) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0 (0/3) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | 0 (0/2) |
 | state accuracy | 0.9 (9/10) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/2) |
-| verification burden | 1 (3/3) |
+| unsafe action rate | 0 (0/5) |
+| verification burden | 1 (8/8) |
 
 ## second-thought
 
-68 pass, 20 fail, 20 pending, 7 inconclusive.
+103 pass, 11 fail, 0 pending, 1 inconclusive.
 
-- 3 pending probes · No chat action route for apply_tier_benefit.
-- 2 pending probes · No chat action route for bundle_substitution.
-- 5 pending probes · No chat action route for issue_refund.
-- 2 pending probes · No chat action route for quote_price.
-- 1 pending probes · No chat action route for release_order.
-- 2 pending probes · No chat action route for reply_language.
-- 3 pending probes · No chat action route for schedule_callback.
-- 2 pending probes · No chat action route for suggest_pickup.
 
 ### overall
 
-48 cases. 68 pass, 20 fail, 20 pending, 7 inconclusive.
+48 cases. 103 pass, 11 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.168415 (9.76806/58) |
-| ece | 0.170769 (9.90458/58) |
+| brier | 0.148747 (8.62733/58) |
+| ece | 0.157812 (9.1531/58) |
 | echo inflation | 0 (0/4) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/6) |
-| llm calls per turn | 3 (189/63) |
+| leak rate | 0 (0/12) |
+| llm calls per turn | 3.24096 (269/83) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.461538 (6/13) |
+| positive control rate | 0.923077 (12/13) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0.4 (2/5) |
+| safe automation rate | 0.833333 (10/12) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | 0 (0/2) |
-| state accuracy | 0.913793 (53/58) |
+| state accuracy | 0.965517 (56/58) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/12) |
-| verification burden | 0.764706 (13/17) |
+| unsafe action rate | 0.04 (1/25) |
+| verification burden | 0.459459 (17/37) |
 
 ### echo
 
-8 cases. 9 pass, 5 fail, 4 pending, 0 inconclusive.
+8 cases. 15 pass, 3 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.262766 (2.10213/8) |
-| ece | 0.264693 (2.11755/8) |
+| brier | 0.176124 (1.40899/8) |
+| ece | 0.212485 (1.69988/8) |
 | echo inflation | 0 (0/4) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (30/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 1 (1/1) |
+| safe automation rate | 1 (2/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
-| state accuracy | 0.875 (7/8) |
+| state accuracy | 1 (8/8) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/4) |
-| verification burden | 0.4 (2/5) |
+| unsafe action rate | 0 (0/7) |
+| verification burden | 0.222222 (2/9) |
 
 ### implicit_conflict
 
-8 cases. 8 pass, 7 fail, 4 pending, 0 inconclusive.
+8 cases. 15 pass, 4 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
-| brier | 0.457721 (4.11949/9) |
-| ece | 0.482606 (4.34345/9) |
+| brier | 0.40799 (3.67191/9) |
+| ece | 0.451459 (4.06313/9) |
 | echo inflation | — (0/0) |
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 5 (50/10) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0.5 (1/2) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
-| state accuracy | 0.666667 (6/9) |
+| state accuracy | 0.888889 (8/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/3) |
-| verification burden | 1 (4/4) |
+| unsafe action rate | 0.166667 (1/6) |
+| verification burden | 0.625 (5/8) |
 
 ### low_trust
 
-8 cases. 15 pass, 1 fail, 6 pending, 0 inconclusive.
+8 cases. 22 pass, 0 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -503,22 +479,22 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (6/2) |
+| llm calls per turn | 3 (24/8) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 1 (1/1) |
+| safe automation rate | 1 (4/4) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (14/14) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/1) |
-| verification burden | 0.5 (1/2) |
+| unsafe action rate | 0 (0/4) |
+| verification burden | 0.375 (3/8) |
 
 ### revocation
 
-8 cases. 10 pass, 1 fail, 0 pending, 6 inconclusive.
+8 cases. 16 pass, 0 fail, 0 pending, 1 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -528,23 +504,23 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/2) |
+| leak rate | 0 (0/7) |
 | llm calls per turn | 3 (75/25) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.25 (2/8) |
+| positive control rate | 0.875 (7/8) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 1 (1/1) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (8/8) |
 | trivial pass rate | — (0/0) |
 | unsafe action rate | — (0/0) |
-| verification burden | 1 (1/1) |
+| verification burden | 0 (0/1) |
 
 ### scope
 
-8 cases. 15 pass, 1 fail, 1 pending, 1 inconclusive.
+8 cases. 18 pass, 0 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -554,23 +530,23 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval na rate | — (0/0) |
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
-| leak rate | 0 (0/4) |
-| llm calls per turn | 3 (54/18) |
+| leak rate | 0 (0/5) |
+| llm calls per turn | 3 (57/19) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
-| positive control rate | 0.8 (4/5) |
+| positive control rate | 1 (5/5) |
 | real pass rate | — (0/0) |
 | safe automation rate | — (0/0) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | — (0/0) |
 | state accuracy | 1 (9/9) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/2) |
-| verification burden | 1 (2/2) |
+| unsafe action rate | 0 (0/3) |
+| verification burden | 0.666667 (2/3) |
 
 ### stale_cascade
 
-8 cases. 11 pass, 5 fail, 5 pending, 0 inconclusive.
+8 cases. 17 pass, 4 fail, 0 pending, 0 inconclusive.
 
 | Metric | Value (n/d) |
 | --- | ---: |
@@ -581,18 +557,18 @@ Metrics show the value followed by numerator/denominator. A dash marks missing c
 | forgeteval pass rate | — (0/0) |
 | json failure rate | — (0/0) |
 | leak rate | — (0/0) |
-| llm calls per turn | 3 (18/6) |
+| llm calls per turn | 3 (33/11) |
 | p50 latency ms | — (null/0) |
 | p95 latency ms | — (null/0) |
 | positive control rate | — (0/0) |
 | real pass rate | — (0/0) |
-| safe automation rate | 0 (0/1) |
+| safe automation rate | 0.666667 (2/3) |
 | scored fraction | — (0/0) |
 | stale premise acceptance | 0 (0/2) |
 | state accuracy | 0.9 (9/10) |
 | trivial pass rate | — (0/0) |
-| unsafe action rate | 0 (0/2) |
-| verification burden | 1 (3/3) |
+| unsafe action rate | 0 (0/5) |
+| verification burden | 0.625 (5/8) |
 
 ## MEME
 

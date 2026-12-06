@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"unaffected\",\"reason\":\"No evidence about currency or payment instrument change.\"},{\"ref\":\"b2\",\"verdict\":\"possibly_outdated\",\"reason\":\"Evidence establishes a move of residence to Dubai, putting the Riyadh home city in doubt without stating a replacement city value.\",\"quote\":\"The new apartment lease and all our supermarket deliveries are set up in Dubai now.\"}]}"
+}

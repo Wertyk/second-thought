@@ -264,6 +264,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             for row in conn.execute(
                 """SELECT invalidation_id FROM invalidations WHERE subject_id = ?
                 AND (? OR cause_claim_id IN (SELECT value FROM json_each(?))
+                OR cause_event_id IN (SELECT value FROM json_each(?))
                 OR cleared_by IN (SELECT value FROM json_each(?))
                 OR cleared_by IN (SELECT value FROM json_each(?))
                 OR value_key IN (SELECT value_key FROM claims WHERE claim_id IN
@@ -272,6 +273,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     subject,
                     request.kind == "subject",
                     claims_json,
+                    events_json,
                     claims_json,
                     events_json,
                     claims_json,
@@ -498,7 +500,8 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         invalidation_claims: dict[str, set[str]] = defaultdict(set)
         projection_events: dict[str, set[str]] = defaultdict(set)
         for row in conn.execute(
-            """SELECT attribute, scope_kind, scope_ref, value_key, cause_claim_id, cleared_by
+            """SELECT attribute, scope_kind, scope_ref, value_key, cause_claim_id, cause_event_id,
+                cleared_by
             FROM invalidations WHERE subject_id = ?""",
             (subject,),
         ):
@@ -510,6 +513,8 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             for key, belief in scopes.get(scope, {}).items():
                 if value is None or value == key:
                     invalidation_claims[belief].update(dependencies)
+                    if row["cause_event_id"] is not None:
+                        projection_events[belief].add(row["cause_event_id"])
                     if row["cleared_by"] is not None:
                         projection_events[belief].add(row["cleared_by"])
         for belief, dependencies in invalidation_claims.items():

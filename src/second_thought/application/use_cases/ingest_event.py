@@ -223,11 +223,7 @@ class IngestEvent:
             if event.status != "pending_extraction":
                 return self._response(event)
 
-        models = (
-            self._models
-            if extract and imported_at is None and not resolution and bool(event.payload().text)
-            else None
-        )
+        models = self._models if extract and not resolution and bool(event.payload().text) else None
         if models is None:
             return self._finish(event, resolution=resolution, learn=learn, extract=extract)
 
@@ -238,7 +234,7 @@ class IngestEvent:
                 raise ResourceNotFound("The recorded event is unavailable")
             if current.status != "pending_extraction":
                 return self._response(current)
-            return self._finish(current, models=models)
+            return self._finish(current, models=models, model_extraction=imported_at is None)
 
     def _finish(  # noqa: PLR0913, PLR0912
         self,
@@ -250,6 +246,7 @@ class IngestEvent:
         extract: bool = True,
         traces: list[dto.LlmCall] | None = None,
         capture: bool = True,
+        model_extraction: bool = True,
     ) -> dto.EventResponse:
         if self._privacy is not None and self._privacy.preflight(event):
             models = None
@@ -262,7 +259,7 @@ class IngestEvent:
                 extraction_input = event.payload().model_copy(
                     update={"observed_at": event.observed_at}
                 )
-                if models is not None:
+                if models is not None and model_extraction:
                     candidates, trace = models.extract(event)
                     if traces is not None:
                         traces.append(trace)
@@ -279,7 +276,7 @@ class IngestEvent:
         if capture and models is not None:
             with self._uow.transaction():
                 claims = self._prepare_claims(event, candidates, extractor)
-        if claims and models is not None:
+        if capture and models is not None and (model_extraction or not claims):
             accepted, trace = models.judge(event, claims)
             conflicts = tuple(accepted)
             if traces is not None and trace is not None:
@@ -301,6 +298,7 @@ class IngestEvent:
                     conflicts
                     and models is not None
                     and current.request is not None
+                    and succeeded
                     and claims == accepted
                 ):
                     models.apply(current, conflicts)
@@ -409,6 +407,8 @@ class IngestEvent:
         )
         source = replace(event.source, channel="crm_sync") if writeback else event.source
         basis = basis_for(source, candidate.basis, linked=bool(event.parents))
+        if source.role == "system" and event.payload().source_ref is not None:
+            basis = "restated"
         premises: Sequence[ClaimOrigin] = ()
         parent = None
         if basis == "inferred":

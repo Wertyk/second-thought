@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"A completed move to a new residence can invalidate a saved delivery address even if no replacement address is given.\",\"quote\":\"We have the kids' beds set up at our new place in Doha.\"},{\"ref\":\"b2\",\"verdict\":\"possibly_outdated\",\"reason\":\"A new residence abroad can make the prior home city stale.\",\"quote\":\"We have the kids' beds set up at our new place in Doha.\"}]}"
+}

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"approve_return\",\"question_attributes\":[],\"claims\":[{\"attribute\":\"return_window_days\",\"value\":24,\"evidence_quote\":\"bought 24 days ago\",\"basis\":\"stated\",\"hedge\":\"certain\"}],\"premises\":[],\"unresolved_slots\":[\"return_window_days\"]}"
+}

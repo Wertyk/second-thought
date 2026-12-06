@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"unaffected\",\"reason\":\"No delivery address value is established or changed; the message only mentions groceries being taken by family.\"},{\"ref\":\"b2\",\"verdict\":\"unaffected\",\"reason\":\"The message indicates the person is in Riyadh for the weekend, consistent with Riyadh as home city; no established change of residence.\"}]}"
+}

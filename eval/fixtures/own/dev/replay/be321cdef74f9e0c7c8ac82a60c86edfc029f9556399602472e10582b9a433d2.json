@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"A completed move to a new residence abroad (Dubai) makes the previously stored home-market currency (SAR) unsafe to rely on.\",\"quote\":\"The new apartment lease and all our supermarket deliveries are set up in Dubai now.\"},{\"ref\":\"b2\",\"verdict\":\"possibly_outdated\",\"reason\":\"The completed move to a new residence in Dubai makes the stored home city Riyadh stale.\",\"quote\":\"The new apartment lease and all our supermarket deliveries are set up in Dubai now.\"}]}"
+}

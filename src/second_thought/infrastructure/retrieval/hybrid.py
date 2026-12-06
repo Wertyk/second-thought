@@ -3,13 +3,13 @@
 import json
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from sqlite3 import Connection, Row
 from typing import override
 
 import numpy as np
 
-from second_thought.application.ports.models import Embedder, EmbeddingBatch
+from second_thought.application.ports.models import Embedder, EmbeddingBatch, EmbedPrefix
 from second_thought.application.ports.storage import (
     Clock,
     HybridSearchIndex,
@@ -85,7 +85,11 @@ class SQLiteHybridSearch(HybridSearchIndex):
         return await self._refresh_and_rank(query, request)
 
     def search_current(
-        self, request: SearchRequest, attributes: tuple[str, ...]
+        self,
+        request: SearchRequest,
+        attributes: tuple[str, ...],
+        *,
+        embed: Callable[[Sequence[str], EmbedPrefix], EmbeddingBatch] | None = None,
     ) -> HybridSearchResult:
         """Rank the committed projection without refreshing or persisting an embedding."""
         hashing = self._hashing
@@ -103,6 +107,22 @@ class SQLiteHybridSearch(HybridSearchIndex):
             }
             ids = self._eligible(conn, request, list(rows.values()))
             eligible = json.dumps(ids)
+            keyword = _fts_rank(conn, request.query, eligible)
+            if embed is not None and ids:
+                texts = [self._claim_text(rows[key]) for key in ids]
+                asked = embed([request.query], "search_query")
+                if not asked.degraded:
+                    documents = embed(texts, "search_document")
+                    if _identity(documents) == _identity(asked):
+                        query = asked
+                        scores = np.asarray(documents.vectors) @ np.asarray(query.vectors[0])
+                        vectors = [
+                            key
+                            for key, _ in sorted(
+                                zip(ids, scores, strict=True), key=lambda row: (-row[1], row[0])
+                            )
+                        ]
+                        return self._current_hits(conn, rows, vectors, query, keyword)
             if self._is_hash_index(conn, query):
                 vectors = _numpy_rank(conn, query, eligible)
             else:
@@ -113,15 +133,24 @@ class SQLiteHybridSearch(HybridSearchIndex):
                     ids,
                     key=lambda key: (-float(vector @ _hash(self._claim_text(rows[key]))), key),
                 )
-            keyword = _fts_rank(conn, request.query, eligible)
-            hits = tuple(
-                SearchHit(
-                    id=key,
-                    score=score,
-                    metadata={"belief_id": SQLiteBeliefs.identity_for_claim(rows[key])},
-                )
-                for key, score in _fuse_ranks(keyword, vectors)
+            return self._current_hits(conn, rows, vectors, query, keyword)
+
+    @staticmethod
+    def _current_hits(
+        conn: Connection,
+        rows: dict[str, Row],
+        vectors: Sequence[str],
+        query: EmbeddingBatch,
+        keyword: Sequence[str],
+    ) -> HybridSearchResult:
+        hits = tuple(
+            SearchHit(
+                id=key,
+                score=score,
+                metadata={"belief_id": SQLiteBeliefs.identity_for_claim(rows[key])},
             )
+            for key, score in _fuse_ranks(keyword, vectors)
+        )
         return HybridSearchResult(hits, query.model_id, query.degraded)
 
     @staticmethod

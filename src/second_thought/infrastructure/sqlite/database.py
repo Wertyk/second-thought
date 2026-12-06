@@ -63,6 +63,13 @@ class SQLiteDatabase:
                     statement = ""
             if legacy:
                 _migrate_judgments(connection)
+            if not connection.execute(
+                "SELECT 1 FROM pragma_table_info('invalidations') WHERE name = 'cause_event_id'"
+            ).fetchone():
+                connection.execute(
+                    "ALTER TABLE invalidations ADD COLUMN cause_event_id "
+                    "TEXT REFERENCES events(event_id)"
+                )
             connection.execute("COMMIT")
 
     @contextmanager

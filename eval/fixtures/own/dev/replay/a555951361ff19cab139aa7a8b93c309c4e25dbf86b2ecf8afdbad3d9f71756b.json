@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"bread and eggs\",\"evidence_quote\":\"my bread and eggs\"},{\"attribute\":\"delivery_address\",\"value\":\"the usual address\",\"evidence_quote\":\"the usual address\"}],\"unresolved_slots\":[\"payment_method\",\"timezone\"],\"question_attributes\":[]}"
+}

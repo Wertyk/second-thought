@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"question_attributes\":[],\"claims\":[{\"attribute\":\"usual_order\",\"value\":\"usual order\",\"evidence_quote\":\"my usual order\",\"basis\":\"stated\",\"hedge\":\"certain\"},{\"attribute\":\"delivery_address\",\"value\":\"Building 9 in Jeddah\",\"evidence_quote\":\"Building 9 in Jeddah\",\"basis\":\"stated\",\"hedge\":\"certain\"}],\"premises\":[],\"forget_target\":null,\"restrict_target\":null}"
-}

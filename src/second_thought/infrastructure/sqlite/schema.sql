@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS invalidations (
     value_key BLOB,
     reason TEXT NOT NULL,
     cause_claim_id TEXT REFERENCES claims(claim_id),
+    cause_event_id TEXT REFERENCES events(event_id),
     cause_observed_at INTEGER NOT NULL,
     origin TEXT NOT NULL,
     judgment_hash TEXT,

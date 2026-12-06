@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"ship_order\",\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"Fern Arcade F7\",\"evidence_quote\":\"ship to the Fern Arcade F7\"}],\"unresolved_slots\":[\"delivery_address\"],\"claims\":[]}"
+}

@@ -1,8 +1,10 @@
-"""Versioned, read-only embedding fixtures without source text."""
+"""Versioned embedding fixtures without source text."""
 
 import json
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel, ConfigDict, FiniteFloat, PositiveInt, ValidationError
 
@@ -36,3 +38,17 @@ class EmbeddingCache:
             return unit_vector(entry.vector, dim)
         except OSError, ValidationError, ValueError:
             return None
+
+    def put(self, model_id: str, prefix: EmbedPrefix, text: str, vector: list[float]) -> None:
+        key = cache_key(model_id, prefix, text)
+        destination = self._dir / f"{key}.json"
+        self._dir.mkdir(parents=True, exist_ok=True)
+        if destination.is_file():
+            return
+        entry = _CacheEntry(dim=len(vector), vector=vector)
+        with TemporaryDirectory(dir=self._dir) as directory:
+            temporary = Path(directory) / "vector.json"
+            temporary.write_text(entry.model_dump_json() + "\n", encoding="utf-8")
+            # Concurrent recordings of the same input must use the same published vector.
+            with suppress(FileExistsError):
+                destination.hardlink_to(temporary)

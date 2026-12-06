@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"apply_tier_benefit\",\"claims\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"evidence_quote\":\"Apply the Gold priority credit to the mixed nuts, please.\"}],\"premises\":[],\"unresolved_slots\":[],\"question_attributes\":[]}"
+}

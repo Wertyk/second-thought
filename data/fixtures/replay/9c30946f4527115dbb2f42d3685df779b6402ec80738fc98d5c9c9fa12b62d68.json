@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"preferred_name\",\"home_city\",\"timezone\",\"preferred_language\",\"phone_number\",\"loyalty_tier\",\"usual_order\",\"delivery_address\",\"payment_method\",\"dietary_restriction\",\"health_condition\",\"product_preference\",\"marketing_consent\",\"nearest_branch\",\"refund_destination\",\"authorized_pickup\",\"currency\",\"return_window_days\"],\"claims\":[],\"premises\":[],\"unresolved_slots\":[]}"
+}

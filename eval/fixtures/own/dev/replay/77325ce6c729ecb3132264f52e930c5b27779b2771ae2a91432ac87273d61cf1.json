@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"Completed move to a new flat makes the saved delivery address unsafe to rely on.\",\"quote\":\"The handover for our new flat in Al Wadi finished. We've moved the freezer and stayed there since Tuesday.\"},{\"ref\":\"b2\",\"verdict\":\"unaffected\",\"reason\":\"Move is within the same city; no evidence of leaving Riyadh.\",\"quote\":\"\"}]}"
+}

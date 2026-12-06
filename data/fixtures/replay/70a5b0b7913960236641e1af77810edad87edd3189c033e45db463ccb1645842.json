@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\",\"dietary_restriction\",\"product_preference\"],\"claims\":[],\"premises\":[],\"action_type\":null}"
-}

@@ -1,0 +1,5 @@
+{
+  "model_id": "ollama:nomic-embed-text@0a109f422b47",
+  "name": "nomic-embed-text:v1.5",
+  "dimension": 768
+}

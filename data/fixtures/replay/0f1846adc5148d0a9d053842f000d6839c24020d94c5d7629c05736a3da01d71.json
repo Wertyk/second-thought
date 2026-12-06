@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"delivery_address\",\"value\":\"Building 9 in Jeddah\",\"evidence_quote\":\"Building 9 in Jeddah\"}],\"unresolved_slots\":[\"usual_order\",\"payment_method\",\"timezone\"]}"
+}

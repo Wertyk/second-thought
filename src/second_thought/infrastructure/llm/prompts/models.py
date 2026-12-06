@@ -10,6 +10,12 @@ from second_thought.infrastructure.llm.jsonio import Items
 
 type BeliefRef = Literal["b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8"]
 
+
+def prompt_id(name: str) -> str:
+    versions = {"understand_turn": 4, "judge_implicit": 3, "phrase_answer": 3}
+    return f"{name}@v{versions.get(name, 1)}"
+
+
 _NonBlank = Annotated[str, Field(min_length=1)]
 _StyleCount = Annotated[int, Field(ge=1, le=20)]
 
@@ -109,12 +115,14 @@ class UnderstandOutput(Output):
             "correction",
             "confirmation",
             "consent_reply",
+            "damage_guidance",
         ]
     ]
     action_type: str | None = None
     question_attributes: Items[str] = Field(default_factory=list)
     claims: Items[ClaimProposal] = Field(default_factory=list)
     premises: Items[ClaimProposal] = Field(default_factory=list)
+    unresolved_slots: Items[str] = Field(default_factory=list)
     forget_target: Target | None = None
     restrict_target: Target | None = None
 

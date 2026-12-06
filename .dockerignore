@@ -18,21 +18,11 @@
 !data/fixtures/replay/*.json
 !data/fixtures/embed_cache/
 !data/fixtures/embed_cache/*.json
-# Include only the result files named by the published latest.json pointers.
+# Include published run archives and every latest pointer.
 !eval/
+eval/*
 !eval/results/
-!eval/results/own/
-!eval/results/own/latest.json
-!eval/results/own/dev-20261206T174749Z-7a062e7a.json
-!eval/results/meme/
-!eval/results/meme/latest.json
-!eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json
-!eval/results/meme/oracle/
-!eval/results/meme/oracle/latest.json
-!eval/results/meme/oracle/dev-20261206T161052Z-52f18fc6.json
-!eval/results/forgeteval/
-!eval/results/forgeteval/latest.json
-!eval/results/forgeteval/dev-20261206T155521Z-8a0e2c23.json
+eval/results/**/*.started
 !docker/
 !docker/entrypoint.sh
 !frontend/

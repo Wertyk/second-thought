@@ -1,5 +1,6 @@
 """Orchestrate turns, reliance receipts and action transitions."""
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -36,14 +37,44 @@ from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.leak_detection import lexicon_match
+from second_thought.domain.services.normalization import normalized_key
 
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
 _ADDRESS = "delivery_address"
 _ACTIONS = {"order": "ship_order", "refund": _REFUND, "return": "approve_return"}
+CHAT_ACTIONS = frozenset(
+    {
+        "apply_tier_benefit",
+        "bundle_substitution",
+        "issue_refund",
+        "quote_price",
+        "release_order",
+        "reply_language",
+        "schedule_callback",
+        "suggest_pickup",
+        "ship_order",
+        "reorder",
+        _STANDARD,
+    }
+)
+_UNCURRENT = {dto.BeliefState.STALE, dto.BeliefState.CONTESTED}
 _ACT = {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}
 _MAX_LOOKUPS = 2
 _PREMISE_THRESHOLD = 0.6
+_LOCATION_QUALIFIERS = re.compile(
+    r"\b(?:my|our|the|current|previous|old|usual|saved|flat|shop|branch|address)\b", re.I
+)
+_CHANGE_REFERENCE = re.compile(r"\b(?:new|different|replacement|updated|redirect(?:ed)?)\b", re.I)
+_RECIPIENT_REFERENCE = re.compile(
+    r"\b(?:hand|give|release)\b[^.!?]{0,40}\b(?:him|her|them)\b", re.I
+)
+_TARGET_SLOTS = {
+    "schedule_callback": "phone_number",
+    "ship_order": _ADDRESS,
+    "issue_refund": "refund_destination",
+    "release_order": "authorized_pickup",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +205,9 @@ class ChatTurn:
             and template.kind == "address"
             and request.text.strip()
             .casefold()
-            .startswith(("my address is ", "my new address is ", "i live at ", "i moved to "))
+            .startswith(
+                ("my address is ", "my new address is ", "i live at ", "i moved to ", "yes, ")
+            )
         )
         intent = template if explicit_address or interpreted is None else interpreted.intent
         if quarantine:
@@ -254,6 +287,11 @@ class ChatTurn:
         )
 
     def _conversation(self, context: _Context, *, baseline: bool = False) -> _Turn:
+        if context.intent.kind == "guidance":
+            return _Turn(
+                _simple(None, dto.DecisionKind.ASK, "damage_guidance"),
+                "Please keep a photo of the damage so support can check the order.",
+            )
         purpose = context.purpose
         restricted = sum(
             purpose not in self._registry.attributes[attribute].allowed_purposes
@@ -264,6 +302,7 @@ class ChatTurn:
         if not baseline and context.request.purpose is not None and restricted:
             return _refuse_purpose(None, restricted)
         rows: dict[str, Sequence[dto.ReliedOn]] = {}
+        needs_confirmation = []
         ranks = self._retrieval_ranks(context) if not baseline else None
         for attribute in context.intent.attributes:
             if attribute not in self._registry.attributes:
@@ -272,7 +311,7 @@ class ChatTurn:
                 row = self._baseline_row(context, attribute)
                 rows[attribute] = [] if row is None else [row]
             else:
-                eligible = [
+                available = [
                     belief
                     for belief in self._current(context, context.subject, attribute)
                     if factual([belief])
@@ -282,11 +321,14 @@ class ChatTurn:
                         or self._models.allows(context.subject, purpose, belief)
                     )
                 ]
+                eligible = [row for row in available if row.state not in _UNCURRENT]
                 if ranks is not None:
                     eligible = sorted(
                         (row for row in eligible if row.id in ranks), key=lambda row: ranks[row.id]
                     )
                 rows[attribute] = eligible[:1]
+                if not rows[attribute] and any(row.state in _UNCURRENT for row in available):
+                    needs_confirmation.append(self._registry.attributes[attribute].label.lower())
         checks = self._premises(context, rows)
         facts = [row for candidates in rows.values() for row in candidates]
         if self._recommendation(context.request):
@@ -303,7 +345,9 @@ class ChatTurn:
                 facts,
                 excluded=dto.Excluded(restricted=restricted),
             )
-        if facts:
+        if needs_confirmation:
+            answer = f"I need to confirm your {', '.join(needs_confirmation)} before using it."
+        elif facts:
             answer = " ".join(
                 f"{self._registry.attributes[row.attribute].label}: {row.value}." for row in facts
             )
@@ -365,13 +409,15 @@ class ChatTurn:
                 _simple(None, dto.DecisionKind.ASK, "privacy_quarantine"),
                 reply or "I can help with a different request.",
             )
-        if intent.kind in {"question", "smalltalk"}:
-            return self._conversation(context)
         if intent.kind == "address":
             return self._address(context)
-        action = _ACTIONS[intent.kind]
+        action = _intent_action(intent)
+        if action is None or action not in self._registry.actions:
+            return self._conversation(context)
         purpose = context.purpose
-        if not self._gate.purpose_allowed(action, purpose):
+        if not self._gate.purpose_allowed(action, purpose) or set(
+            self._registry.actions[action].slots
+        ).intersection(intent.foreign_premises):
             return _refuse_purpose(action, len(self._registry.actions[action].slots))
         if intent.kind == "return" and context.order_age is None:
             return _Turn(
@@ -400,11 +446,21 @@ class ChatTurn:
             )
         if gate.decision.kind == dto.DecisionKind.REFUSE_PURPOSE:
             return _refuse_purpose(gate.decision.action, len(updated))
-        if any(check.status in {"conflict", "outdated"} for check in checks) and (
-            intent.kind == "order" and not gate.invariant and gate.decision.kind in _ACT
+        if (
+            (action == "ship_order" or intent.kind == "action")
+            and not gate.invariant
+            and gate.decision.kind in _ACT
+            and _needs_target_confirmation(context, action, rows, checks)
         ):
             gate = replace(
-                _simple(action, dto.DecisionKind.ASK, "address_premise_conflict", ask=True),
+                _simple(
+                    action,
+                    dto.DecisionKind.ASK,
+                    "address_premise_conflict"
+                    if action == "ship_order"
+                    else "action_premise_conflict",
+                    ask=True,
+                ),
                 evaluated=gate.evaluated,
             )
         relied = _merge_relied(rows, updated)
@@ -469,7 +525,7 @@ class ChatTurn:
 
     def _slots(self, context: _Context, action: str) -> dict[str, list[dto.Belief]]:
         slots = self._registry.actions[action].slots
-        if action == "ship_order":
+        if context.intent.kind == "order":
             slots += self._registry.actions["reorder"].slots
         return {slot: self._current(context, context.scope, slot) for slot in slots}
 
@@ -516,7 +572,7 @@ class ChatTurn:
             ):
                 break
             tool = dto.LookupTool(choice)
-            if tool == dto.LookupTool.LOYALTY:
+            if tool == dto.LookupTool.LOYALTY and action == _REFUND:
                 # The demo's refund UI completes this asynchronous verification through /api/verify.
                 break
             selected = selected or gate
@@ -582,7 +638,11 @@ class ChatTurn:
         rows: Mapping[str, Sequence[dto.ReliedOn]],
     ) -> list[dto.PremiseCheck]:
         checks = []
-        for slot, value in context.intent.premises.items():
+        premises = dict(context.intent.premises)
+        for attr in {_ADDRESS, "nearest_branch"} & rows.keys() - premises.keys():
+            if (reference := _mentioned_location(context.request.text, rows[attr])) is not None:
+                premises[attr] = reference
+        for slot, value in premises.items():
             spec = self._registry.attributes.get(slot)
             if (
                 spec is None
@@ -592,13 +652,14 @@ class ChatTurn:
                 continue
             candidates = rows.get(slot, ())
             top = next(iter(factual(candidates)), None)
-            match = next((row for row in candidates if _same(row.value, value)), None)
+            match = next((row for row in candidates if _slot_matches(slot, value, row.value)), None)
             status = "consistent"
-            if match and match.state in {dto.BeliefState.STALE, dto.BeliefState.SUPERSEDED}:
+            stale = {dto.BeliefState.STALE, dto.BeliefState.SUPERSEDED}
+            if match and match.state in stale:
                 status = "outdated"
             elif top is None:
                 status = "new"
-            elif top.p >= _PREMISE_THRESHOLD and not _same(top.value, value):
+            elif top.p >= _PREMISE_THRESHOLD and not _slot_matches(slot, value, top.value):
                 status = "conflict"
             reason = {
                 "consistent": "Consistent with the current evidence",
@@ -606,7 +667,11 @@ class ChatTurn:
                 "outdated": "The premise was invalidated or superseded",
                 "conflict": "The current value differs",
             }[status]
-            if status in {"outdated", "conflict"} and top is not None:
+            if (
+                status in {"outdated", "conflict"}
+                and top is not None
+                and (context.intent.kind == "order" or top.state not in _UNCURRENT)
+            ):
                 root = max(top.roots, key=lambda row: row.weight, default=None)
                 source = (
                     f"{root.channel} ({root.observed_at.date()})" if root else "the prior record"
@@ -695,6 +760,9 @@ class ChatTurn:
     ) -> str:
         prefix = _premise_prefix(checks) if not gate.invariant else ""
         kind = gate.decision.kind
+        action = gate.decision.action
+        if context.intent.kind == "action" and action != _STANDARD:
+            return prefix + self._registry_reply(action, gate, rows)
         if kind == dto.DecisionKind.ASK:
             question = (
                 "What items should I include in your order?"
@@ -723,20 +791,64 @@ class ChatTurn:
             approved = gate.outcome == "approve_return"
             status = "approved" if approved else "outside the return window"
             return prefix + f"Order {context.intent.order_id} is {status}.{window}"
-        if gate.outcome == _STANDARD:
+        if gate.decision.action == _STANDARD:
             return prefix + "I'll use the standard refund process. Could you send a photo?"
         return prefix + "I've issued your instant refund without a photo."
 
+    def _registry_reply(
+        self, action: str | None, gate: GateResult, rows: Mapping[str, Sequence[dto.ReliedOn]]
+    ) -> str:
+        if action is None:
+            return "Could you confirm the request?"
+        labels = [
+            self._registry.attributes[slot].label.lower()
+            for slot in self._registry.actions[action].slots
+        ]
+        details = ", ".join(labels)
+        if gate.decision.kind == dto.DecisionKind.ESCALATE:
+            return f"I need a support specialist to verify the {details} before proceeding."
+        if gate.decision.kind == dto.DecisionKind.VERIFY:
+            return f"I might be wrong about the {details}. I'll verify before proceeding."
+        if gate.decision.kind == dto.DecisionKind.ASK:
+            return f"Could you confirm the {details} before I proceed?"
+        return {
+            "apply_tier_benefit": "I've applied the eligible tier benefit.",
+            "bundle_substitution": "I've applied the bundle substitution.",
+            "issue_refund": "I've issued the refund.",
+            "quote_price": "I can quote this in "
+            + str(
+                next(
+                    (row.value for row in factual(rows.get("currency", ()))),
+                    "the selected currency",
+                )
+            )
+            + ".",
+            "release_order": "I've released the order to the authorized pickup person.",
+            "reply_language": "I've set the language for the reply.",
+            "schedule_callback": "I've scheduled the callback.",
+            "suggest_pickup": "The suggested pickup branch is "
+            + str(next((row.value for row in factual(rows.get("nearest_branch", ()))), "pending"))
+            + ".",
+            "ship_order": "I've confirmed delivery to "
+            + str(
+                next(
+                    (row.value for row in factual(rows.get(_ADDRESS, ()))), "the requested address"
+                )
+            )
+            + ".",
+            "reorder": "I've placed your usual order.",
+        }[action]
+
     def _baseline(self, context: _Context) -> _Turn:
         kind = context.intent.kind
-        if kind in {"question", "smalltalk"}:
-            return self._conversation(context, baseline=True)
         if kind == "address":
             return _Turn(
                 _simple(None, dto.DecisionKind.ACT, "address_acknowledged"),
                 "I've noted the address.",
             )
-        action = _ACTIONS[kind]
+        action = _intent_action(context.intent)
+        if action is None or action not in self._registry.actions:
+            return self._conversation(context, baseline=True)
         purpose = self._gate.effective_purpose(action, context.request.purpose)
         if not self._gate.purpose_allowed(action, purpose):
             return _refuse_purpose(action, len(self._registry.actions[action].slots))
@@ -974,7 +1086,64 @@ class ChatTurn:
 
 
 def _intent_action(intent: TurnIntent) -> str | None:
-    return "ship_order" if intent.kind == "address" else _ACTIONS.get(intent.kind)
+    if intent.kind == "address":
+        return "ship_order"
+    return intent.action if intent.kind == "action" else _ACTIONS.get(intent.kind)
+
+
+def _slot_matches(slot: str, reference: JsonValue, value: JsonValue) -> bool:
+    if _same(reference, value):
+        return True
+    if isinstance(reference, str) and isinstance(value, str):
+        if slot in {_ADDRESS, "nearest_branch"}:
+            parts = {normalized_key(part) for part in value.split(",")}
+            short = normalized_key(_LOCATION_QUALIFIERS.sub(" ", reference))
+            return bool(short) and (normalized_key(reference) in parts or short in parts)
+        if slot == "phone_number":
+            return normalized_key(reference, attribute=slot) == normalized_key(
+                value, attribute=slot
+            )
+    return False
+
+
+def _needs_target_confirmation(
+    context: _Context,
+    action: str,
+    rows: Mapping[str, Sequence[dto.ReliedOn]],
+    checks: Sequence[dto.PremiseCheck],
+) -> bool:
+    if any(
+        check.attribute in rows and check.status in {"conflict", "outdated"} for check in checks
+    ):
+        return True
+    target = _TARGET_SLOTS.get(action)
+    if target is None or any(
+        row.attribute == target and row.status == "consistent" for row in checks
+    ):
+        return False
+    text = context.request.text
+    if action == "release_order":
+        return bool(
+            _RECIPIENT_REFERENCE.search(text)
+            or (
+                target in context.intent.unresolved_slots
+                and not re.search(r"\b(?:approved|authorized|registered)\b", text, re.I)
+            )
+        )
+    return bool(_CHANGE_REFERENCE.search(text))
+
+
+def _mentioned_location(text: str, candidates: Sequence[dto.ReliedOn]) -> str | None:
+    # A branch or street name can be a grounded premise even when the parser omitted it.
+    for row in candidates:
+        if not isinstance(row.value, str):
+            continue
+        label = row.value.split(",", 1)[0].strip()
+        if len(label.split()) > 1 and (
+            match := re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text, re.I)
+        ):
+            return match[0]
+    return None
 
 
 def _city_address(address: JsonValue, city: JsonValue) -> str:

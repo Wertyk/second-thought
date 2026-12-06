@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"contradicted\",\"reason\":\"The evidence states a replacement wallet is now used for reimbursements, directly conflicting with the prior wallet-indigo payment method.\",\"quote\":\"The replacement wallet is the one where I receive reimbursements now.\"}]}"
+}

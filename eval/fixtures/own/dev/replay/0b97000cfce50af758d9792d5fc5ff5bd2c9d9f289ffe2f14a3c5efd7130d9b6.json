@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"suggest_pickup\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"home_city\",\"value\":\"Jubail\",\"evidence_quote\":\"Jubail shop\"}],\"unresolved_slots\":[\"nearest_branch\"]}"
+}

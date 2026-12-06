@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"The customer confirms a different wallet now receives reimbursements, so the previously linked payment instrument may no longer be current.\",\"quote\":\"The replacement wallet is the one where I receive reimbursements now.\"}]}"
+}

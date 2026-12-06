@@ -1,5 +1,6 @@
 """Compose infrastructure for the delivery interfaces."""
 
+import json
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -28,8 +29,16 @@ from second_thought.application.ports.models import (
     ChatModelRequest,
     ChatModelResult,
     Embedder,
+    EmbeddingBatch,
+    EmbedPrefix,
 )
-from second_thought.application.ports.storage import Clock, JudgmentLog, KeyVault
+from second_thought.application.ports.storage import (
+    Clock,
+    HybridSearchResult,
+    JudgmentLog,
+    KeyVault,
+    SearchRequest,
+)
 from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.testing import FakeEngine
 from second_thought.application.testing_fixtures import DEMO_NOW
@@ -273,6 +282,8 @@ class _ModelRuntime:
     embed_probe: OllamaEmbeddingProbe | None = None
     fixtures: ReplayFixtures | None = None
     usage: ModelUsage | None = None
+    embedder: Embedder | None = None
+    plan_recording: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +309,7 @@ def build_model_adapters(  # noqa: PLR0913
     recorder: ReplayRecorder | None = None,
     fixtures: ReplayFixtures | None = None,
     usage: ModelUsage | None = None,
+    embedder: Embedder | None = None,
 ) -> ModelAdapters:
     """Compose the S4 adapters for a session, sharing the runtime-wide spending ledger."""
     budget = budget or SQLiteBudget(
@@ -330,7 +342,7 @@ def build_model_adapters(  # noqa: PLR0913
             judgments=judgments,
         )
         chat = _SessionChat(primary, recorded, budget)
-    embedder = HashingEmbedder() if usage is not None else _embedder(settings)
+    embedder = embedder or _embedder(settings)
     return ModelAdapters(
         chat,
         embedder,
@@ -741,6 +753,7 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
             recorder=runtime.recorder,
             fixtures=runtime.fixtures,
             usage=runtime.usage,
+            embedder=runtime.embedder,
         )
     search = (
         adapters.search
@@ -774,7 +787,11 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         if use_search:
             search.refresh_local()
     offline = OfflineRules(registry)
-    if runtime is not None and adapters is not None and runtime.settings.llm_mode != "offline":
+    if (
+        runtime is not None
+        and adapters is not None
+        and (runtime.settings.llm_mode != "offline" or runtime.plan_recording)
+    ):
         models = EngineModels(
             adapters.chat,
             runtime.loop,
@@ -804,6 +821,16 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         policy or "", DecideAction
     )
     turn_type = NaiveTurn if policy == "naive" else ChatTurn
+
+    def search_turn(request: SearchRequest, attributes: tuple[str, ...]) -> HybridSearchResult:
+        if adapters is None or runtime is None:
+            return search.search_current(request, attributes)
+
+        def embed(texts: Sequence[str], prefix: EmbedPrefix) -> EmbeddingBatch:
+            return runtime.loop.run(adapters.embedder.embed_batch(texts, prefix=prefix))
+
+        return search.search_current(request, attributes, embed=embed)
+
     turns = turn_type(
         offline,
         ingest,
@@ -815,7 +842,7 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         clock,
         database,
         models=models,
-        search=search.search_current if use_search else None,
+        search=search_turn if use_search else None,
         baseline_uow=baseline_db,
     )
     forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), registry)
@@ -895,6 +922,7 @@ def run_evaluation(  # noqa: PLR0913
     budget_usd: Decimal | None,
     dry_run: bool,
     verify: bool,
+    hash_embeddings: bool = False,
 ) -> int:
     # The frozen suite and its runner are checkout assets, outside the installed package.
     if not Path("eval/runner.py").is_file():
@@ -911,6 +939,7 @@ def run_evaluation(  # noqa: PLR0913
             budget_usd=budget_usd,
             dry_run=dry_run,
             verify=verify,
+            hash_embeddings=hash_embeddings,
         )
     finally:
         sys.path.pop(0)
@@ -940,7 +969,7 @@ def run_llm_smoke() -> int:
     return 1
 
 
-def record_replay(budget_usd: Decimal) -> int:
+def record_replay(budget_usd: Decimal, *, dry_run: bool = False) -> int:
     """Record only synthetic inputs against the authenticated loopback daemon."""
     if not budget_usd.is_finite() or budget_usd <= 0:
         raise ValueError("Recording requires a positive finite budget")
@@ -950,6 +979,7 @@ def record_replay(budget_usd: Decimal) -> int:
     RECORDING.parent.mkdir(parents=True, exist_ok=True)
     loop = ModelLoop()
     recorder = ReplayRecorder()
+    usage = ModelUsage() if dry_run else None
     with TemporaryDirectory(dir=RECORDING.parent) as directory:
         root = Path(directory)
         budget = RecordingBudget(
@@ -962,7 +992,7 @@ def record_replay(budget_usd: Decimal) -> int:
         try:
             for index in range(RECORD_GROUPS):
                 settings = _RuntimeSettings(
-                    llm_mode="live",
+                    llm_mode="offline" if dry_run else "live",
                     llm_endpoint="local_daemon",
                     ollama_api_key=None,
                     data_dir=root / str(index),
@@ -972,13 +1002,35 @@ def record_replay(budget_usd: Decimal) -> int:
                     settings,
                     scenarios,
                     app_version,
-                    runtime=_ModelRuntime(settings, loop, budget=budget, recorder=recorder),
+                    runtime=_ModelRuntime(
+                        settings,
+                        loop,
+                        budget=budget,
+                        recorder=None if dry_run else recorder,
+                        usage=usage,
+                        plan_recording=dry_run,
+                        embedder=HashingEmbedder()
+                        if dry_run
+                        else OllamaEmbedder(
+                            settings.ollama_host,
+                            settings.embed_model,
+                            expected_dim=settings.embed_dim,
+                            cache=EmbeddingCache(_FIXTURES / "embed_cache"),
+                            cache_model_id=settings.embed_cache_model_id,
+                            record_cache=True,
+                            strict=True,
+                        ),
+                    ),
                 )
                 engine.import_events(scenarios.imports)
                 engines.append(engine)
             record_cases(scenarios, engines, cases)
         finally:
             loop.close()
+    if dry_run:
+        assert usage is not None  # noqa: S101
+        print(json.dumps(usage.summary(), sort_keys=True))
+        return 0
     print(
         f"Live calls {recorder.calls} | input tokens {recorder.input_tokens} | "
         f"output tokens {recorder.output_tokens} | estimated cost ${recorder.cost:.6f}"

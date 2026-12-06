@@ -1,0 +1,3 @@
+{
+  "response": "{\"claims\":[{\"attribute\":\"refund_destination\",\"value\":\"usual wallet\",\"evidence_quote\":\"Send today's crushed-jar refund to my usual wallet.\",\"basis\":\"intent\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"now\",\"expression\":\"today\"}}],\"unmapped_notes\":[\"Request to send a refund; no assertion of a completed refund or order details.\"]}"
+}

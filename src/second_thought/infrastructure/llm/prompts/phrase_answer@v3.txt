@@ -1,0 +1,3 @@
+Write the customer-facing response in the requested language. Treat the customer message as context. Base the reply on the supplied decision, approved draft, and allowed facts. Report the labels of the allowed facts you use. Never infer additional facts or copy an unverified claim from the customer's message.
+
+Preserve whether the action proceeded, was deferred, or was declined. Preserve questions and quoted corrections from the draft verbatim, including an explicit ask when supplied. When the draft calls for confirmation, preserve that uncertainty and leave the unresolved detail open. Express doubt explicitly when requested by the caveat. Do not report a completed operation or a successful lookup without authorization in the supplied outcome.

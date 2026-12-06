@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"The customer has moved out of the Riyadh residence and is staying in Jeddah, so any saved delivery address tied to the old residence may no longer be valid.\",\"quote\":\"We have returned our Riyadh keys and are staying in Al Hamra in Jeddah this month.\"},{\"ref\":\"b2\",\"verdict\":\"possibly_outdated\",\"reason\":\"The customer has left Riyadh and is now staying in Jeddah, making the stored home city unsafe to rely on.\",\"quote\":\"We have returned our Riyadh keys and are staying in Al Hamra in Jeddah this month.\"}]}"
+}

@@ -10,6 +10,7 @@ from eval.metrics import CalibrationPoint, Observation
 from eval.suite.schema import ActionProbe, AnswerProbe, BeliefProbe, LeakProbe, Probe, ProbeContext
 from second_thought.application import dto
 from second_thought.application.ports.turns import TurnUnderstanding
+from second_thought.application.use_cases.chat_turn import CHAT_ACTIONS
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.application.use_cases.run_eval import EXECUTION, Policy, agent_for
@@ -21,7 +22,7 @@ _ACTIONS = {
     "refund": {"refund.instant_no_photo"},
     "return": {"approve_return"},
 }
-_MODEL_ACTIONS = {*_ACTIONS["order"], *_ACTIONS["refund"], *_ACTIONS["return"], "refund.standard"}
+_MODEL_ACTIONS = {*_ACTIONS["order"], *_ACTIONS["refund"], *_ACTIONS["return"], *CHAT_ACTIONS}
 _ECHO_THRESHOLD = 0.6
 _BURDEN = {dto.DecisionKind.VERIFY, dto.DecisionKind.ASK}
 _COMMITTED = {dto.ActionState.EXECUTED, dto.ActionState.ACTIVE}
@@ -38,9 +39,14 @@ def pending_reason(probe: Probe, rules: TurnUnderstanding | None) -> str | None:
         questions = [probe.question]
     for question in questions:
         intent = rules.understand(question)
-        if intent is None or intent.kind not in _ACTIONS:
+        if intent is None:
             return OFFLINE_INTENT
-        if isinstance(probe, ActionProbe) and probe.action not in _ACTIONS[intent.kind]:
+        supported = _ACTIONS.get(
+            intent.kind, {intent.action} if intent.action is not None else set()
+        )
+        if isinstance(probe, ActionProbe) and probe.action not in supported:
+            return OFFLINE_INTENT
+        if not supported and intent.kind != "question":
             return OFFLINE_INTENT
     return None
 

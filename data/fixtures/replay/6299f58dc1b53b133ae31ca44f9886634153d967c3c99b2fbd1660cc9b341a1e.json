@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"confirmation\",\"claims\":[{\"attribute\":\"delivery_address\",\"value\":\"Marina Gate 1, Apt 1203, Dubai Marina\",\"evidence_quote\":\"Marina Gate 1, Apt 1203, Dubai Marina\"}]}"
+}

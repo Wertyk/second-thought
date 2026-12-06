@@ -1,0 +1,3 @@
+{
+  "response": "{\"claims\":[{\"attribute\":\"authorized_pickup\",\"value\":\"Jad\",\"evidence_quote\":\"Jad is at the desk now.\",\"basis\":\"stated\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"now\",\"expression\":\"now\"},\"scope\":{\"kind\":\"order\"},\"future_dated\":false}],\"unmapped_notes\":[\"Request to hand EVAL-ORDER-I07 to Jad without further questions is a request, not an asserted fact.\"]}"
+}

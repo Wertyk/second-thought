@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"schedule_delivery\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"frozen bag\",\"evidence_quote\":\"the frozen bag\"},{\"attribute\":\"delivery_address\",\"value\":\"my saved flat\",\"evidence_quote\":\"my saved flat\"}],\"unresolved_slots\":[\"payment_method\",\"timezone\"]}"
+}

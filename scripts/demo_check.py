@@ -1,6 +1,7 @@
 """Run make demo in a clean tracked-tree copy, then walk its API tour."""
 
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -37,6 +38,33 @@ def copy_tracked_tree(destination: Path) -> None:
             members=(member for member in files if _include(Path(member.name))),
             filter="data",
         )
+
+
+def copy_demo_worktree(destination: Path) -> None:
+    """Make an isolated demo checkout for reviewing an uncommitted patch."""
+    roots = (
+        "src",
+        "frontend",
+        "data",
+        "eval/results",
+        "pyproject.toml",
+        "uv.lock",
+        ".python-version",
+        "Makefile",
+        "README.md",
+        "LICENSE",
+    )
+    files = subprocess.check_output(  # noqa: S603
+        ("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots),  # noqa: S607
+        cwd=ROOT,
+    )
+    for name in set(os.fsdecode(files).split("\0")) - {""}:
+        path = Path(name)
+        source = ROOT / path
+        if _include(path) and source.is_file():
+            target = destination / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
 
 
 def _include(path: Path) -> bool:
@@ -82,7 +110,10 @@ def main() -> None:
     ):
         directory = Path(temporary)
         checkout = directory / "checkout"
-        copy_tracked_tree(checkout)
+        if os.environ.get("DEMO_CHECK_WORKTREE") == "1":
+            copy_demo_worktree(checkout)
+        else:
+            copy_tracked_tree(checkout)
         try:
             check_replay_manifest(checkout / "data/fixtures")
         except (OSError, ValueError) as error:

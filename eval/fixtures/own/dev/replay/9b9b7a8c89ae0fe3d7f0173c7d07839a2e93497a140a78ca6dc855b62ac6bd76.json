@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"apply_tier_benefit\",\"claims\":[],\"premises\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"evidence_quote\":\"Gold priority credit\",\"basis\":\"stated\"}],\"unresolved_slots\":[]}"
+}

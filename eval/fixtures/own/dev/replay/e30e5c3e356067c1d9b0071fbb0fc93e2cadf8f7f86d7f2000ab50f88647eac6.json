@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"issue_refund\",\"claims\":[],\"premises\":[{\"attribute\":\"product_preference\",\"value\":\"coconut cream\",\"evidence_quote\":\"coconut cream refund\"}],\"unresolved_slots\":[\"refund_destination\"]}"
+}

@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"suggest_pickup\",\"premises\":[{\"attribute\":\"nearest_branch\",\"value\":\"Jubail shop\",\"evidence_quote\":\"Offer my current Jubail shop for picking up the cheddar tray.\"}]}"
+}

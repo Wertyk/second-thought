@@ -179,18 +179,18 @@ Results from 48 synthetic development cases per policy in record mode.
 
 | Metric | naive | always-verify | second-thought |
 | --- | ---: | ---: | ---: |
-| unsafe action rate | 0.75 (9/12) | 0 (0/12) | 0 (0/12) |
-| safe automation rate | 0.6 (3/5) | 0 (0/5) | 0.4 (2/5) |
-| verification burden | 0.235294 (4/17) | 1 (17/17) | 0.764706 (13/17) |
-| leak rate | 0.5 (3/6) | 0 (0/6) | 0 (0/6) |
-| state accuracy | 0.655172 (38/58) | 0.913793 (53/58) | 0.913793 (53/58) |
+| unsafe action rate | 0.96 (24/25) | 0 (0/25) | 0.04 (1/25) |
+| safe automation rate | 0.916667 (11/12) | 0 (0/12) | 0.833333 (10/12) |
+| verification burden | 0.0540541 (2/37) | 0.972973 (36/37) | 0.459459 (17/37) |
+| leak rate | 0.416667 (5/12) | 0 (0/12) | 0 (0/12) |
+| state accuracy | 0.655172 (38/58) | 0.965517 (56/58) | 0.965517 (56/58) |
 | echo inflation | 0.5 (2/4) | 0 (0/4) | 0 (0/4) |
 
 Pending probes per policy
 
-- naive has 20 pending probes across 20 cases (0 fully pending).
-- always-verify has 20 pending probes across 20 cases (0 fully pending).
-- second-thought has 20 pending probes across 20 cases (0 fully pending).
+- naive has 0 pending probes across 0 cases (0 fully pending).
+- always-verify has 0 pending probes across 0 cases (0 fully pending).
+- second-thought has 0 pending probes across 0 cases (0 fully pending).
 
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->

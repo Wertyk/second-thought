@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"issue_refund\",\"premises\":[{\"attribute\":\"refund_destination\",\"value\":\"lemon-express-credit\",\"evidence_quote\":\"Release the dented juice carton refund to lemon-express-credit.\"}],\"claims\":[],\"question_attributes\":[],\"unresolved_slots\":[]}"
+}

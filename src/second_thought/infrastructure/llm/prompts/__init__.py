@@ -25,11 +25,11 @@ class Prompt:
 PROMPTS = {
     prompt.id: prompt
     for prompt in (
-        Prompt("understand_turn@v1", models.UnderstandInput, models.UnderstandOutput, 900),
+        Prompt("understand_turn@v4", models.UnderstandInput, models.UnderstandOutput, 900),
         Prompt("extract_claims@v1", models.ExtractInput, models.ExtractOutput, 900),
-        Prompt("judge_implicit@v1", models.JudgeInput, models.JudgeOutput, 400),
+        Prompt("judge_implicit@v3", models.JudgeInput, models.JudgeOutput, 400),
         Prompt("propose_edges@v1", models.EdgesInput, models.EdgesOutput, 400),
-        Prompt("phrase_answer@v1", models.PhraseInput, models.PhraseOutput, 300),
+        Prompt("phrase_answer@v3", models.PhraseInput, models.PhraseOutput, 300),
         Prompt("leak_probes@v1", models.ProbesInput, models.ProbesOutput, 600),
         Prompt("leak_judge@v1", models.LeakJudgeInput, models.LeakJudgeOutput, 250),
     )

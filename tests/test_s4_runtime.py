@@ -71,9 +71,9 @@ def test_seeded_clone_replays_through_http_with_network_disabled(
         assert turn is not None
         assert turn.decision.kind == dto.DecisionKind.ASK
         assert {call.prompt for call in turn.receipt.llm} == {
-            "understand_turn@v1",
+            "understand_turn@v4",
             "extract_claims@v1",
-            "phrase_answer@v1",
+            "phrase_answer@v3",
         }
         assert all(call.cost_usd == 0 for call in turn.receipt.llm)
         judgments = client.get("/api/judgments", params={"subject": t1.request.subject}).json()
@@ -183,7 +183,7 @@ def test_concurrent_visitors_share_model_loop_and_three_call_limit(
 
 
 def _fixture(root: Path, prompt: str, inputs: models.Input, output: dict[str, JsonValue]) -> str:
-    key = replay_key(_MODEL, f"{prompt}@v1", inputs.model_dump(mode="json"))
+    key = replay_key(_MODEL, models.prompt_id(prompt), inputs.model_dump(mode="json"))
     file = root / "replay" / f"{key}.json"
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps({"response": json.dumps(output)}), encoding="utf-8")
@@ -267,7 +267,7 @@ def test_implicit_replay_requires_verbatim_evidence_before_invalidation(
             == accepted
         )
         rows = client.get("/api/judgments", params={"subject": event.subject}).json()["judgments"]
-        assert [row["hash"] for row in rows if row["prompt"] == "judge_implicit@v1"] == [key]
+        assert [row["hash"] for row in rows if row["prompt"] == "judge_implicit@v3"] == [key]
 
 
 @pytest.mark.parametrize("protection", ["restriction", "tombstone", "doubt"])
@@ -516,7 +516,7 @@ def test_live_local_daemon_turn_returns_a_phrased_receipt(
         assert client.get(f"/api/receipts/{turn.receipt.id}").json() == turn.receipt.model_dump(
             mode="json"
         )
-        assert turn.receipt.llm[-1].prompt == "phrase_answer@v1"
+        assert turn.receipt.llm[-1].prompt == "phrase_answer@v3"
         assert turn.receipt.llm[-1].mode == "live"
         assert not turn.receipt.llm[-1].fallback
         assert not Path(f"data/fixtures/replay/{turn.receipt.llm[0].hash}.json").exists()
@@ -837,3 +837,87 @@ def test_search_consent_exception_still_requires_purpose_consent(
             )
         )
         assert hits(marketing) == restored
+
+
+def test_imported_raw_change_stales_a_prior_slot_without_disclosing_its_value(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
+    subject = "C-synthetic-raw-change"
+    old_address = "17 Fir Avenue, Elm Junction"
+    observed_change = "We handed over the old keys and are living in the new house."
+    calls = []
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/chat"
+        inputs = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        assert inputs["evidence"]["quote"] == observed_change
+        (candidate,) = inputs["beliefs"]
+        assert candidate["attribute"] == "delivery_address"
+        assert candidate["value"] is None
+        calls.append(candidate["ref"])
+        output = {
+            "verdicts": [
+                {
+                    "ref": candidate["ref"],
+                    "verdict": "possibly_outdated",
+                    "quote": observed_change,
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    now = load_scenarios().demo_now
+    yesterday = now - timedelta(days=1)
+    runtime = bootstrap.build_runtime("real")
+    try:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        engine.import_events(
+            [
+                EventImport(
+                    dto.EventRequest(
+                        subject=subject,
+                        channel="whatsapp",
+                        verified=True,
+                        observed_at=yesterday,
+                        fields={"delivery_address": old_address},
+                        purposes=[dto.Purpose.FULFILMENT],
+                    ),
+                    yesterday,
+                )
+            ]
+        )
+        before = engine.belief(subject, "delivery_address").candidates[0]
+        change = EventImport(
+            dto.EventRequest(
+                subject=subject,
+                channel="voice",
+                verified=True,
+                observed_at=now,
+                text=observed_change,
+                purposes=[dto.Purpose.SUPPORT],
+            ),
+            now,
+        )
+        (result,) = engine.import_events([change]).results
+        assert len(calls) == 1
+        assert result.claims == []
+        assert result.cascade.stale_marks == ["delivery_address"]
+        (stale,) = engine.belief(subject, "delivery_address").candidates
+        assert stale.state == dto.BeliefState.STALE
+        assert any(flag.event_id == result.event.id for flag in stale.flags)
+        historical = engine.as_of(
+            subject,
+            dto.AsOfQuery(attribute="delivery_address", valid_at=yesterday, tx_at=yesterday),
+        )
+        assert historical.belief is not None
+        assert historical.belief.state == before.state
+        engine.forget(subject, dto.ForgetRequest(kind="event", target=result.event.id))
+        (restored,) = engine.belief(subject, "delivery_address").candidates
+        assert restored.state == before.state
+        assert restored.value == old_address
+    finally:
+        runtime.close()

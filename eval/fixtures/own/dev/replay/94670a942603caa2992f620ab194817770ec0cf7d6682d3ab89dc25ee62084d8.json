@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"suggest_pickup\",\"unresolved_slots\":[\"nearest_branch\"],\"claims\":[],\"premises\":[]}"
+}

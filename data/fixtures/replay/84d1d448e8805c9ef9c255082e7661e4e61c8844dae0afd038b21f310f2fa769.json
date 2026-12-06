@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.standard\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"product_preference\",\"value\":\"crushed dates box\",\"evidence_quote\":\"the crushed dates box\",\"basis\":\"question_premise\",\"hedge\":\"certain\"}]}"
-}

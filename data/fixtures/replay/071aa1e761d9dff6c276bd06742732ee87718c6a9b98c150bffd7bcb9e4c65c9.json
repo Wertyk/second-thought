@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"action_request\",\"action_type\":\"operator_handoff\",\"question_attributes\":[],\"claims\":[],\"premises\":[],\"forget_target\":null,\"restrict_target\":null}"
-}

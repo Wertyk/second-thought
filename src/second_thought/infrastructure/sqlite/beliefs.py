@@ -285,8 +285,8 @@ class SQLiteBeliefs:
                 row[0]
                 for row in connection.execute(
                     """SELECT DISTINCT i.attribute FROM invalidations i
-                JOIN claims c ON c.claim_id = i.cause_claim_id
-                WHERE c.event_id = ? ORDER BY i.attribute""",
+                LEFT JOIN claims c ON c.claim_id = i.cause_claim_id
+                WHERE coalesce(i.cause_event_id, c.event_id) = ? ORDER BY i.attribute""",
                     (event_id,),
                 )
             ]
@@ -576,9 +576,9 @@ class SQLiteBeliefs:
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT i.value_key, i.reason, i.cause_observed_at, i.recorded_at,
-                    c.event_id, e.rowid AS cause_order
+                    e.event_id, e.rowid AS cause_order
                 FROM invalidations i LEFT JOIN claims c ON i.cause_claim_id = c.claim_id
-                LEFT JOIN events e ON c.event_id = e.event_id
+                LEFT JOIN events e ON coalesce(i.cause_event_id, c.event_id) = e.event_id
                 WHERE i.subject_id = ? AND i.attribute = ? AND i.scope_kind = ? AND i.scope_ref IS ?
                     AND i.recorded_at <= ? AND i.cause_observed_at <= ?
                     AND (i.cleared_at IS NULL OR i.cleared_at > ?)

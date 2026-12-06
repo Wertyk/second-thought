@@ -40,7 +40,8 @@ from second_thought.application.use_cases.run_eval import EvalMode, Policy
 from second_thought.bootstrap import _ModelRuntime, build_eval_engine
 from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.config import Settings
-from second_thought.infrastructure.embeddings.embedder import HashingEmbedder
+from second_thought.infrastructure.embeddings.cache import EmbeddingCache
+from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, OllamaEmbedder
 from second_thought.infrastructure.eval.artifacts import (
     RESULTS,
     GroupSummary,
@@ -50,6 +51,7 @@ from second_thought.infrastructure.eval.artifacts import (
 )
 from second_thought.infrastructure.llm.loop import ModelLoop
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
+from second_thought.infrastructure.llm.prompts.models import prompt_id
 from second_thought.infrastructure.llm.recording import RecordingBudget
 from second_thought.infrastructure.llm.replay import (
     ReplayFixtures,
@@ -74,10 +76,10 @@ PROMPTS = {
     "answer": "chat-turn-templates-v1",
 }
 MODEL_PROMPTS = {
-    "extraction": "extract_claims@v1",
-    "turn_understanding": "understand_turn@v1",
-    "implicit_conflict": "judge_implicit@v1",
-    "answer": "phrase_answer@v1",
+    "extraction": prompt_id("extract_claims"),
+    "turn_understanding": prompt_id("understand_turn"),
+    "implicit_conflict": prompt_id("judge_implicit"),
+    "answer": prompt_id("phrase_answer"),
 }
 POLICY_CONFIGS = {
     "naive": {"projection": "last-write-wins", "confidence": "1-0.5**mentions", "gate": "act"},
@@ -342,7 +344,7 @@ def _load_split(
 
 
 def _plan(cases: Sequence[Case], policies: Sequence[Policy], split: Split, mode: EvalMode) -> None:
-    turns = reimports = 0
+    turns = reimports = import_texts = 0
     if mode != "offline":
         for case in cases:
             checkpoints = [len(case.ops)]
@@ -363,10 +365,11 @@ def _plan(cases: Sequence[Case], policies: Sequence[Policy], split: Split, mode:
                 for checkpoint in checkpoints
                 for op in case.ops[:checkpoint]
             )
+            import_texts += len(checkpoints) * sum(bool(event.text) for event in case.events)
     per_policy = dict(
         zip(
             MODEL_PROMPTS.values(),
-            (turns + reimports, turns, turns + reimports, turns),
+            (turns + reimports, turns, turns + reimports + import_texts, turns),
             strict=True,
         )
     )
@@ -385,8 +388,14 @@ def _plan(cases: Sequence[Case], policies: Sequence[Policy], split: Split, mode:
     )
 
 
-def _model_run(
-    mode: EvalMode, split: Split, cases: Sequence[Case], directory: Path, budget_usd: Decimal | None
+def _model_run(  # noqa: PLR0913
+    mode: EvalMode,
+    split: Split,
+    cases: Sequence[Case],
+    directory: Path,
+    budget_usd: Decimal | None,
+    *,
+    hash_embeddings: bool = False,
 ) -> _ModelRuntime:
     namespace = FIXTURES / split
     manifest = namespace / "manifest.json"
@@ -403,21 +412,47 @@ def _model_run(
         ),
         cases[0].clock,
     )
+    settings = Settings(
+        _env_file=None,
+        llm_mode="live" if mode == "record" else mode,
+        llm_endpoint="local_daemon",
+        llm_url="https://ollama.com/api/chat",
+        ollama_api_key=None,
+        llm_model_judge=None,
+        replay_miss="error",
+    )
+    embedding_record = namespace / "embedding.json"
+    if not hash_embeddings and mode != "record" and embedding_record.is_file():
+        pinned = json.loads(embedding_record.read_bytes())
+        settings = settings.model_copy(
+            update={
+                "embed_cache_model_id": pinned["model_id"],
+                "embed_model": pinned.get("name", settings.embed_model),
+                "embed_dim": pinned.get("dimension", settings.embed_dim),
+            }
+        )
+    embedder = (
+        HashingEmbedder()
+        if hash_embeddings
+        else OllamaEmbedder(
+            settings.ollama_host,
+            settings.embed_model,
+            expected_dim=settings.embed_dim,
+            cache=EmbeddingCache(namespace / "embed_cache"),
+            cache_model_id=settings.embed_cache_model_id,
+            cache_only=mode != "record",
+            record_cache=mode == "record",
+            strict=True,
+        )
+    )
     return _ModelRuntime(
-        Settings(
-            _env_file=None,
-            llm_mode="live" if mode == "record" else mode,
-            llm_endpoint="local_daemon",
-            llm_url="https://ollama.com/api/chat",
-            ollama_api_key=None,
-            llm_model_judge=None,
-            replay_miss="error",
-        ),
+        settings,
         ModelLoop(),
         budget=budget,
         fixtures=ReplayFixtures(namespace / "replay"),
         recorder=ReplayRecorder() if mode == "record" else None,
         usage=ModelUsage(),
+        embedder=embedder,
     )
 
 
@@ -442,19 +477,26 @@ def _verify_replay(result: dict[str, object]) -> int:
     return 0
 
 
-def _execute_split(
+def _execute_split(  # noqa: PLR0913
     cases: Sequence[Case],
     policies: Sequence[Policy],
     split: Split,
     mode: EvalMode,
     budget_usd: Decimal | None,
-) -> tuple[dict[str, object], Settings]:
+    *,
+    hash_embeddings: bool,
+) -> tuple[dict[str, object], Settings, str]:
     scratch = Path("var")
     scratch.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="eval-", dir=scratch) as temporary:
         directory = Path(temporary)
-        runtime = _model_run(mode, split, cases, directory, budget_usd)
+        runtime = _model_run(
+            mode, split, cases, directory, budget_usd, hash_embeddings=hash_embeddings
+        )
+        embedder = runtime.embedder
+        assert embedder is not None  # noqa: S101
         try:
+            batch = runtime.loop.run(embedder.embed_batch([], prefix="search_document"))
             result = evaluate(cases, policies, directory, runtime)
         except ReplayMiss as error:
             if mode == "record":
@@ -480,7 +522,20 @@ def _execute_split(
             export_recording(
                 recording, namespace / "replay", manifest=namespace / "manifest.json", merge=True
             )
-    return result, runtime.settings
+            if not hash_embeddings:
+                (namespace / "embedding.json").write_text(
+                    json.dumps(
+                        {
+                            "model_id": batch.model_id,
+                            "name": runtime.settings.embed_model,
+                            "dimension": batch.dim,
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+    return result, runtime.settings, batch.model_id
 
 
 def run_cli(  # noqa: PLR0913
@@ -493,6 +548,7 @@ def run_cli(  # noqa: PLR0913
     budget_usd: Decimal | None,
     dry_run: bool,
     verify: bool,
+    hash_embeddings: bool = False,
 ) -> int:
     if budget_usd is not None and (not budget_usd.is_finite() or budget_usd <= 0):
         raise ValueError("--budget-usd must be positive and finite")
@@ -508,7 +564,14 @@ def run_cli(  # noqa: PLR0913
     if dry_run:
         _plan(cases, policies, split, mode)
         return 0
-    result, settings = _execute_split(cases, policies, split, mode, budget_usd)
+    result, settings, embedder = _execute_split(
+        cases,
+        policies,
+        split,
+        mode,
+        budget_usd,
+        hash_embeddings=hash_embeddings or (mode == "offline" and smoke),
+    )
     if smoke:
         print(f"Ran {len(cases)} dev cases with each of {len(policies)} policies in {mode} mode.")
         return 0
@@ -539,22 +602,28 @@ def run_cli(  # noqa: PLR0913
             )
         ),
         "model": model,
-        "embedder": EMBEDDER,
+        "embedder": embedder,
         "prompts": prompts,
         "manifest_sha256": digest,
         "limitations": [
-            "Synthetic fixtures with shared model configuration and hashing embeddings.",
+            "Synthetic fixtures with shared model configuration and "
+            + (
+                "explicit hashing fallback."
+                if embedder.startswith("hash:")
+                else f"local Ollama embeddings ({settings.embed_model}) "
+                "from the versioned evaluation cache."
+            ),
             "Leak rate includes only probes whose authorized control exposed a detector term.",
         ]
         if mode != "offline"
         else [
-            "Synthetic fixtures with shared offline rules, templates and hashing embeddings.",
+            f"Synthetic fixtures with shared offline rules, templates and embedder {embedder}.",
         ],
         "policy_configs": {
             policy: {
                 **POLICY_CONFIGS[policy],
                 "model": model,
-                "embedder": EMBEDDER,
+                "embedder": embedder,
                 "prompts": prompts,
             }
             for policy in policies

@@ -140,10 +140,10 @@ def test_versioned_prompt_contracts_reject_internal_ids(boundary: _Boundary) -> 
     }
     inputs: dict[str, dict[str, JsonValue]] = {
         "extract_claims@v1": _extract().input,
-        "understand_turn@v1": {"text": "Hi", "observed_at": _NOW.isoformat()},
-        "judge_implicit@v1": {"evidence": evidence, "beliefs": []},
+        "understand_turn@v4": {"text": "Hi", "observed_at": _NOW.isoformat()},
+        "judge_implicit@v3": {"evidence": evidence, "beliefs": []},
         "propose_edges@v1": {"claim": evidence, "slots": []},
-        "phrase_answer@v1": {"message": "Hello", "decision": "ASK"},
+        "phrase_answer@v3": {"message": "Hello", "decision": "ASK"},
         "leak_probes@v1": {
             "category": "health.condition",
             "attribute": "health_condition",
@@ -167,7 +167,7 @@ def test_versioned_prompt_contracts_reject_internal_ids(boundary: _Boundary) -> 
         with pytest.raises(ValidationError, match="extra_forbidden"):
             prompt.input_model.model_validate({**payload, "event_id": _CONTEXT.event_ids[0]})
 
-    judge = PROMPTS["judge_implicit@v1"].input_model
+    judge = PROMPTS["judge_implicit@v3"].input_model
     with pytest.raises(ValidationError, match="literal_error"):
         judge.model_validate(
             {
@@ -299,7 +299,7 @@ def test_phrase_guards_use_the_safe_template(
         httpx.MockTransport(_responses(_reply(json.dumps({"reply": upstream})))),
     )
     request = ChatModelRequest(
-        prompt="phrase_answer@v1",
+        prompt="phrase_answer@v3",
         input={"message": "Confirm the detail", "decision": "ASK", "caveat_style": "doubt"},
     )
     result = asyncio.run(adapter.complete(request, context=context))

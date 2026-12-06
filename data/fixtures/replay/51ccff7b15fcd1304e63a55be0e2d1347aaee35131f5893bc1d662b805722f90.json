@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"confirmation\",\"claims\":[{\"attribute\":\"delivery_address\",\"value\":\"Marina Gate 1, Apt 1203, Dubai Marina\",\"evidence_quote\":\"Yes, Marina Gate 1, Apt 1203, Dubai Marina\",\"basis\":\"stated\",\"hedge\":\"certain\",\"valid_time\":{\"kind\":\"now\"}}],\"premises\":[],\"question_attributes\":[]}"
-}

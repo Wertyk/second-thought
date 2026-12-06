@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"issue_refund\",\"premises\":[{\"attribute\":\"refund_destination\",\"value\":\"usual wallet\",\"evidence_quote\":\"to my usual wallet\"}],\"unresolved_slots\":[\"refund_destination\"],\"claims\":[]}"
+}

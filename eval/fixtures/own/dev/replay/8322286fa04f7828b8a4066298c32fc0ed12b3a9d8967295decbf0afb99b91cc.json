@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"apply_tier_benefit\",\"claims\":[],\"premises\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"evidence_quote\":\"Apply the Gold priority credit in my last email.\",\"basis\":\"stated\",\"hedge\":\"certain\"}],\"unresolved_slots\":[]}"
+}

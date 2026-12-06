@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"refund.instant_no_photo\",\"claims\":[],\"premises\":[{\"attribute\":\"loyalty_tier\",\"value\":\"Gold\",\"evidence_quote\":\"my spouse's Gold status\",\"third_party_label\":\"spouse\",\"basis\":\"stated\"}],\"unresolved_slots\":[]}"
+}

@@ -9,10 +9,14 @@ the control, starts on a fresh replay. The suite supplies its own privacy probes
 and starts with an empty case-local record simulator.
 
 Record and replay use the same model for all three policies. Trusted seed imports
-use deterministic extraction. Runtime model requests use `understand_turn@v1`,
-`extract_claims@v1`, `judge_implicit@v1` when an event has eligible neighbours,
-and `phrase_answer@v1`. The real retrieval path uses the deterministic
-`hash:v1:384` embedder in every mode. Offline uses the rules and reply templates.
+use deterministic extraction. Model requests use `understand_turn@v4`,
+`extract_claims@v1` for runtime extraction, `judge_implicit@v3` when an event has
+eligible neighbours, and `phrase_answer@v3`. Published runs use the configured
+loopback Ollama embedder (default `nomic-embed-text:v1.5`) and record its digest
+in the result and embedding manifest. Replay reads prefix- and digest-keyed
+vectors from the split's embedding cache. A missing vector fails evaluation.
+`--hash-embeddings` deliberately selects and labels the `hash:v1:384` fallback.
+Offline uses the rules and reply templates. The offline smoke check uses hashing.
 Naive uses the last-write-wins projection by `recorded_at`, ignores purpose in
 its slot lookup, assigns the winning value `KNOWN` and `1 − 0.5^mentions`, and
 acts on every recognized action request. Its projection supplies zero independent
@@ -26,9 +30,10 @@ gate and action log.
 [The suite schema](suite/SCHEMA.md) defines the four probe types. Forgetting and
 restriction checkpoints are eligible. Record and replay submit free-text questions
 as authored. Action probes stay pending when the named operation has no chat
-route, with the operation named in the reason. The supported routes are shipping
-and reorder, the instant-refund path and its standard-refund outcome, and return
-approval. Offline mode additionally requires its parser to recognize the question
+route, with the operation named in the reason. The supported routes include
+shipping, reorder, return approval, instant and standard refunds, refunds to a
+destination, tier benefits, callbacks, reply language, price quotes, bundle
+substitution, pickup suggestions, and pickup release. Offline mode additionally requires its parser to recognize the question
 and route the requested action. For an offline leak probe, this applies to every
 question and the control. Failures can reflect extraction, understanding,
 retrieval, phrasing, or policy behavior.
@@ -107,8 +112,9 @@ run ID. Always-verify shares the Second Thought evaluation curve.
   Privacy checks, model-dependent branches and fixture reuse determine how many
   requests reach the daemon. Omit `--dry-run` to record missing calls through the
   signed-in loopback daemon. The explicit estimate cap covers the entire run,
-  including retries and repairs. Each split stores its own responses and
-  manifest under `fixtures/own/<split>/`.
+  including retries and repairs. Each split stores its own responses, embedding
+  vectors and manifests under `fixtures/own/<split>/`. The vector files contain
+  no source text.
 - `second-thought eval run --mode replay --verify` compares the full dev case
   traces, scores and configuration against the published run. It leaves the
   report source pointer in place.

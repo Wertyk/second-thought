@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"action_request\",\"action_type\":\"bundle_substitution\",\"unresolved_slots\":[\"dietary_restriction\"],\"claims\":[],\"premises\":[]}"
+}

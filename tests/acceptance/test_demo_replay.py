@@ -183,7 +183,7 @@ def test_one_character_in_a_hero_message_breaks_replay_coverage(
     changed = request.model_copy(update={"text": request.text + "!"})
     _second_thought(engine, changed)
     with pytest.raises(
-        AssertionError, match=r"Replay fixture miss for understand_turn@v1 \([0-9a-f]{64}\)"
+        AssertionError, match=r"Replay fixture miss for understand_turn@v4 \([0-9a-f]{64}\)"
     ):
         _check_replay(replay_problems(caplog.messages))
 
@@ -209,9 +209,9 @@ def test_versioned_prompt_instructions_match_the_recording() -> None:
 def test_one_character_in_system_instructions_breaks_the_prompt_pin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    prompt = PROMPTS["understand_turn@v1"]
+    prompt = PROMPTS["understand_turn@v4"]
     monkeypatch.setitem(vars(prompt), "instructions", prompt.instructions + "!")
-    with pytest.raises(AssertionError, match="changed prompt instructions: understand_turn@v1"):
+    with pytest.raises(AssertionError, match="changed prompt instructions: understand_turn@v4"):
         _check_prompt_instructions()
 
 

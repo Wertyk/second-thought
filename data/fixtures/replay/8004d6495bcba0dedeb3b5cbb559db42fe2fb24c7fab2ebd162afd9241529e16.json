@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"question\",\"question_attributes\":[\"return_window_days\"],\"claims\":[],\"premises\":[{\"attribute\":\"order\",\"value\":\"B07\",\"basis\":\"question_premise\",\"evidence_quote\":\"order B07\",\"hedge\":\"certain\"}]}"
-}

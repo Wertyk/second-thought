@@ -1,0 +1,3 @@
+{
+  "response": "{\"verdicts\":[{\"ref\":\"b1\",\"verdict\":\"possibly_outdated\",\"reason\":\"A move to a new place in Doha is established, which puts any prior delivery address in doubt, but no replacement address is given.\",\"quote\":\"We have the kids' beds set up at our new place in Doha.\"},{\"ref\":\"b2\",\"verdict\":\"possibly_outdated\",\"reason\":\"The evidence establishes a new residence in Doha, casting doubt on the prior home city of Dammam without directly stating the old value is false.\",\"quote\":\"We have the kids' beds set up at our new place in Doha.\"}]}"
+}

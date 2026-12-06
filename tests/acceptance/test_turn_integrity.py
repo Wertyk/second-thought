@@ -148,7 +148,7 @@ def test_phrasing_failure_rolls_back_action_and_retries_same_turn(
     assert action.state == dto.ActionState.EXECUTED
     assert action.cause_event_id == pending
     assert ledger.receipt(result.receipt.id) == result.receipt
-    assert result.receipt.llm[-1].prompt == "phrase_answer@v1"
+    assert result.receipt.llm[-1].prompt == "phrase_answer@v3"
     with closing(sqlite3.connect(ledger.session_db_path())) as conn:
         assert conn.execute(
             "SELECT count(*) FROM decisions WHERE turn_event_id = ?", (pending,)
@@ -198,9 +198,9 @@ def test_turn_capture_indexes_incrementally_and_rolls_back_until_receipt_commits
     turn = ledger.chat_turn(request).second_thought
     assert turn is not None
     assert [trace.prompt for trace in turn.receipt.llm] == [
-        "understand_turn@v1",
+        "understand_turn@v4",
         "extract_claims@v1",
-        "phrase_answer@v1",
+        "phrase_answer@v3",
     ]
     assert ledger.receipt(turn.receipt.id) == turn.receipt
     with closing(sqlite3.connect(path)) as conn:
@@ -219,7 +219,7 @@ def test_forgetting_turn_preserves_unrelated_understanding_judgment(
         ledger.clock(dto.ClockRequest(now=seed.observed_at))
         ledger.chat_turn(seed.request)
     first, second = [
-        row.id for row in ledger.judgments(layla).judgments if row.prompt == "understand_turn@v1"
+        row.id for row in ledger.judgments(layla).judgments if row.prompt == "understand_turn@v4"
     ]
     event = next(
         event
