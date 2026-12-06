@@ -288,7 +288,8 @@ def test_claim_checks_ground_quote_registry_hedge_and_sim_date(boundary: _Bounda
 def test_phrase_guards_use_the_safe_template(
     boundary: _Boundary, attribute: str, protected: str, upstream: str
 ) -> None:
-    digest = boundary.vault.value_key(_CONTEXT.subject, attribute, protected.encode())
+    key = boundary.vault.value_key(_CONTEXT.subject, attribute, protected.encode())
+    digest = bytes.fromhex(boundary.vault.reference_token("forget-value", key.hex()))
     template = "I'm not sure. Could you confirm?"
     context = replace(
         _CONTEXT, protected_values=(ProtectedValue(attribute, digest),), template_reply=template

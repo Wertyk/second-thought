@@ -113,6 +113,18 @@ class ReadBeliefs:
             raise ResourceNotFound(f"Unknown subject {subject}")
         return self._customers.get(subject) or dto.Customer(id=subject, name=subject)
 
+    def display_customer(
+        self, customer: dto.Customer, revoked: Sequence[dto.RevokedMemory]
+    ) -> dto.Customer:
+        name = self._registry.attributes.get("preferred_name")
+        if any(
+            row.attribute in {"*", "preferred_name"}
+            or (name is not None and in_category(name.category, row.attribute))
+            for row in revoked
+        ):
+            return customer.model_copy(update={"name": customer.id})
+        return customer
+
     def require_subject(self, subject: str, *, all_time: bool = False) -> None:
         cutoff = datetime.max.replace(tzinfo=UTC) if all_time else self._clock.now()
         self._customer(subject, self.projection.events(subject, cutoff))
@@ -152,7 +164,7 @@ class ReadBeliefs:
             restrictions = policies.restrictions(subject) if policies else []
             pending = policies.pending(subject) if policies else []
         return dto.InspectorResponse(
-            customer=customer,
+            customer=self.display_customer(customer, revoked),
             groups=groups,
             revoked=revoked,
             restrictions=restrictions,

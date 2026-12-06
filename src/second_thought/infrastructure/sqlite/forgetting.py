@@ -597,35 +597,34 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 receipt_id,
             ),
         )
-        values: set[tuple[str, bytes]] = set()
-        if scope == "event":
-            remaining = {
-                row["value_key"] for key, row in work.claims.items() if key not in work.plan.claims
-            }
-            values = {
-                (row["attribute"], row["value_key"])
-                for key in work.plan.claims
-                if (row := work.claims[key])["value_key"] not in remaining
-            }
-            conn.executemany(
-                "INSERT INTO tombstones VALUES (?, ?, ?, ?, 'value', ?, ?, ?, ?, ?)",
+        # Preserve keyed fingerprints after shredding for copies in later text and model replies.
+        remaining = {
+            row["value_key"] for key, row in work.claims.items() if key not in work.plan.claims
+        }
+        values = {
+            (row["attribute"], row["value_key"])
+            for key in work.plan.claims
+            if (row := work.claims[key])["value_key"] not in remaining
+        }
+        conn.executemany(
+            "INSERT INTO tombstones VALUES (?, ?, ?, ?, 'value', ?, ?, ?, ?, ?)",
+            (
                 (
-                    (
-                        uuid4().hex,
-                        subject,
-                        attr,
-                        self.registry.attributes[attr].category,
-                        bytes.fromhex(
-                            self.vault.reference_token("forget-slot", f"{subject}/attribute/{attr}")
-                        ),
-                        self.value_hmac(key),
-                        blocks,
-                        required,
-                        receipt_id,
-                    )
-                    for attr, key in sorted(values)
-                ),
-            )
+                    uuid4().hex,
+                    subject,
+                    attr,
+                    self.registry.attributes[attr].category,
+                    bytes.fromhex(
+                        self.vault.reference_token("forget-slot", f"{subject}/attribute/{attr}")
+                    ),
+                    self.value_hmac(key),
+                    blocks,
+                    required,
+                    receipt_id,
+                )
+                for attr, key in sorted(values)
+            ),
+        )
         return dto.Tombstone(
             id=tombstone_id,
             category=category if attrs else scope,

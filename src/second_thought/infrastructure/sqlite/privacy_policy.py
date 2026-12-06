@@ -2,21 +2,28 @@
 
 import json
 import re
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
-from sqlite3 import Row
-from typing import cast
+from sqlite3 import Connection, Row
+from typing import Protocol, cast
 from uuid import uuid4
 
+from pydantic import JsonValue
+
 from second_thought.application import dto
-from second_thought.application.ports.storage import ClaimCandidate, LedgerClaim, LedgerEvent
+from second_thought.application.ports.storage import (
+    ClaimCandidate,
+    KeyVault,
+    LedgerClaim,
+    LedgerEvent,
+)
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
 from second_thought.domain.services.leak_detection import lexicon_match
-from second_thought.domain.services.normalization import normalize_text, normalized_key
+from second_thought.domain.services.normalization import normalize_text
 from second_thought.domain.services.provenance import basis_for
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
@@ -25,6 +32,150 @@ from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations, _canonical
 
 _EXPLICIT = re.compile(r"\b(?:i(?:['\u2019]m| am| have| take| use| was diagnosed)|my)\b", re.I)
+
+_NGRAM_TOKENS = re.compile(r"\w+|[^\w\s]")
+
+
+class FingerprintVault(KeyVault, Protocol):
+    def reference_token(self, kind: str, value: str) -> str: ...
+
+
+def value_key(
+    vault: KeyVault, registry: Registry, subject: str, attribute: str, value: JsonValue
+) -> bytes:
+    if isinstance(value, str):
+        value = normalize_text(registry, attribute, value)
+    return vault.value_key(subject, attribute, _canonical(value, attribute))
+
+
+def value_hmac(vault: FingerprintVault, key: bytes) -> bytes:
+    return bytes.fromhex(vault.reference_token("forget-value", key.hex()))
+
+
+def _text_values(text: str, kind: str) -> Iterator[JsonValue]:
+    tokens = list(_NGRAM_TOKENS.finditer(text))
+    for index, first in enumerate(tokens):
+        if kind == "object" and first.group() != "{":
+            continue
+        for last in tokens[index:]:
+            if kind == "object" and last.group() != "}":
+                continue
+            snippet = text[first.start() : last.end()]
+            if kind == "string":
+                yield snippet
+                continue
+            try:
+                value = json.loads(snippet)
+            except ValueError, RecursionError:
+                continue
+            if (kind, type(value)) in {("object", dict), ("integer", int), ("boolean", bool)}:
+                yield cast("JsonValue", value)
+
+
+def text_fingerprint_match(  # noqa: PLR0913
+    vault: FingerprintVault,
+    registry: Registry,
+    subject: str,
+    attribute: str,
+    text: str,
+    *,
+    digests: set[bytes],
+) -> JsonValue:
+    kind = registry.attributes[attribute].value_type
+    return next(
+        (
+            value
+            for value in _text_values(text, kind)
+            if value_hmac(vault, value_key(vault, registry, subject, attribute, value)) in digests
+        ),
+        None,
+    )
+
+
+@dataclass(frozen=True)
+class Tombstones:
+    rows: Sequence[Row]
+    exceptions: set[tuple[str, str, bytes]]
+
+    def applies(self, row: Row, attribute: str, digest: bytes) -> bool:
+        return (row["tombstone_id"], attribute, digest) not in self.exceptions
+
+    def matches(self, row: Row, attribute: str, category: str, digest: bytes) -> bool:
+        return bool(
+            (
+                row["scope"] == "subject"
+                or (
+                    row["attribute"] == attribute
+                    if row["attribute"] is not None
+                    else row["category"] is not None and in_category(category, row["category"])
+                )
+            )
+            and (row["value_hmac"] is None or row["value_hmac"] == digest)
+            and self.applies(row, attribute, digest)
+        )
+
+    def matching(self, attribute: str, category: str, digest: bytes) -> Row | None:
+        return next(
+            (row for row in self.rows if self.matches(row, attribute, category, digest)), None
+        )
+
+
+def read_tombstones(conn: Connection, vault: FingerprintVault, subject: str) -> Tombstones:
+    return Tombstones(
+        conn.execute(
+            """SELECT * FROM tombstones
+            WHERE subject_id = ? AND scope <> 'event' ORDER BY rowid DESC""",
+            (subject,),
+        ).fetchall(),
+        {
+            (row["tombstone_id"], row["attribute"], value_hmac(vault, row["value_key"]))
+            for row in conn.execute(
+                """SELECT x.* FROM tombstone_exceptions x JOIN tombstones t USING (tombstone_id)
+                WHERE t.subject_id = ?""",
+                (subject,),
+            )
+        },
+    )
+
+
+def restricted_attributes(
+    conn: Connection,
+    registry: Registry,
+    subject: str,
+    purpose: dto.Purpose,
+    *,
+    lifted_after: int | None = None,
+) -> set[str]:
+    return {
+        attribute
+        for (target,) in conn.execute(
+            """SELECT category FROM restrictions WHERE subject_id = ? AND purpose = ?
+            AND (lifted_at IS NULL OR lifted_at > ?)""",
+            (subject, purpose, lifted_after),
+        )
+        for attribute in _target_attributes(registry, target)
+    }
+
+
+def _target_attributes(registry: Registry, target: str) -> set[str]:
+    if target in registry.attributes:
+        return {target}
+    return {
+        attr
+        for attr, spec in registry.attributes.items()
+        if in_category(spec.category, target.replace(":", "."))
+    }
+
+
+def _payload_parts(value: JsonValue) -> Iterator[JsonValue]:
+    yield value
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _payload_parts(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _payload_parts(child)
 
 
 def restriction_dto(row: Row) -> dto.Restriction:
@@ -55,115 +206,164 @@ class SQLitePrivacyPolicy:
         self.operations = operations
 
     def target_attributes(self, target: str) -> set[str]:
-        if target in self.registry.attributes:
-            return {target}
-        category = target.replace(":", ".")
-        return {
-            attr
-            for attr, spec in self.registry.attributes.items()
-            if in_category(spec.category, category)
-        }
+        return _target_attributes(self.registry, target)
 
-    def _matching(self, row: Row, attribute: str, value_key: bytes) -> bool:
-        category = self.registry.attributes[attribute].category
-        if row["scope"] != "subject" and (
-            (
-                row["attribute"] != attribute
-                if row["attribute"] is not None
-                else row["category"] is None or not in_category(category, row["category"])
-            )
-            or (row["value_hmac"] is not None and row["value_hmac"] != self.value_hmac(value_key))
-        ):
-            return False
-        with self.db.connection() as conn:
-            return (
-                conn.execute(
-                    """SELECT 1 FROM tombstone_exceptions
-                    WHERE tombstone_id = ? AND attribute = ? AND value_key = ?""",
-                    (row["tombstone_id"], attribute, value_key),
-                ).fetchone()
-                is None
-            )
+    def value_hmac(self, key: bytes) -> bytes:
+        return value_hmac(self.vault, key)
 
-    def value_hmac(self, value_key: bytes) -> bytes:
-        return bytes.fromhex(self.vault.reference_token("forget-value", value_key.hex()))
+    def _key(self, subject: str, attribute: str, value: JsonValue) -> bytes:
+        return value_key(self.vault, self.registry, subject, attribute, value)
 
-    def _key(self, subject: str, attribute: str, value: str) -> bytes:
-        normalized = normalize_text(self.registry, attribute, value)
-        return self.vault.value_key(
-            subject, attribute, normalized_key(normalized, attribute=attribute).encode()
+    def _match(self, tombstones: Tombstones, attribute: str, key: bytes) -> Row | None:
+        return tombstones.matching(
+            attribute, self.registry.attributes[attribute].category, self.value_hmac(key)
         )
 
     def _payload_matches(
-        self, event: LedgerEvent, tombstones: Sequence[Row]
-    ) -> dict[str, tuple[Row, str | None]]:
-        request = event.payload()
+        self, request: dto.EventRequest, tombstones: Tombstones
+    ) -> dict[str, tuple[Row, JsonValue]]:
         subject = request.subject
-        if subject is None:
+        if subject is None or not tombstones.rows:
             return {}
-        text = json.dumps([request.text, request.fields, request.meta], ensure_ascii=False)
-        matches: dict[str, tuple[Row, str | None]] = {}
-        for tombstone in tombstones:
-            attrs = self.target_attributes(tombstone["attribute"] or tombstone["category"] or "")
-            if tombstone["scope"] == "subject" and not attrs:
-                matches.setdefault("*", (tombstone, None))
-                continue
-            for attr in attrs:
-                spec = self.registry.attributes[attr]
-                value = lexicon_match(
-                    text, self.registry.lexicons.categories.get(spec.lexicon or "", ())
-                )
-                field = request.fields.get(attr)
-                if isinstance(field, str):
-                    value = field
-                elif field is not None:
-                    key = self.vault.value_key(subject, attr, _canonical(field, attr))
-                    if self._matching(tombstone, attr, key):
-                        matches.setdefault(attr, (tombstone, None))
-                    continue
-                expected = tombstone["value_hmac"]
-                if value is None and expected is not None:
-                    # An event-level tombstone also protects the lost value in unstructured copies.
-                    words = list(re.finditer(r"\w+", request.text or ""))
-                    value = next(
-                        (
-                            snippet
-                            for i, start in enumerate(words)
-                            for end in words[i : i + 32]
-                            if self.value_hmac(
-                                self._key(
-                                    subject,
-                                    attr,
-                                    snippet := (request.text or "")[start.start() : end.end()],
-                                )
-                            )
-                            == expected
-                        ),
-                        None,
-                    )
-                if value is not None and self._matching(
-                    tombstone, attr, self._key(subject, attr, value)
-                ):
-                    matches.setdefault(attr, (tombstone, value))
+        attrs = set()
+        matches: dict[str, tuple[Row, JsonValue]] = {}
+        for row in tombstones.rows:
+            if row["scope"] == "subject":
+                matches.setdefault("*", (row, None))
+            else:
+                attrs.update(self.target_attributes(row["attribute"] or row["category"] or ""))
+        other_payload = list(_payload_parts([request.fields, request.meta]))
+        combined = json.dumps([request.text, request.fields, request.meta], ensure_ascii=False)
+        for attribute in sorted(attrs):
+            match = self._payload_match(request, attribute, tombstones, other_payload, combined)
+            if match is not None:
+                matches[attribute] = match
         return matches
+
+    def _payload_match(
+        self,
+        request: dto.EventRequest,
+        attribute: str,
+        tombstones: Tombstones,
+        other_payload: Sequence[JsonValue],
+        combined: str,
+    ) -> tuple[Row, JsonValue] | None:
+        subject = cast("str", request.subject)
+        spec = self.registry.attributes[attribute]
+        lexicon = self.registry.lexicons.categories.get(spec.lexicon or "", ())
+        digests = {
+            row["value_hmac"]
+            for row in tombstones.rows
+            if row["attribute"] == attribute
+            and row["value_hmac"] is not None
+            and tombstones.applies(row, attribute, row["value_hmac"])
+        }
+        text = request.text or ""
+        candidates = [request.fields.get(attribute), lexicon_match(text, lexicon)]
+        if digests:
+            candidates.append(
+                text_fingerprint_match(
+                    self.vault, self.registry, subject, attribute, text, digests=digests
+                )
+            )
+        for value in candidates:
+            if (
+                value is not None
+                and (
+                    match := self._match(
+                        tombstones, attribute, self._key(subject, attribute, value)
+                    )
+                )
+                is not None
+            ):
+                return match, value
+
+        copied = lexicon_match(combined, lexicon)
+        if (
+            copied is not None
+            and (match := self._match(tombstones, attribute, self._key(subject, attribute, copied)))
+            is not None
+        ):
+            return match, None
+
+        if digests:
+            for part in other_payload:
+                value = (
+                    text_fingerprint_match(
+                        self.vault, self.registry, subject, attribute, part, digests=digests
+                    )
+                    if isinstance(part, str)
+                    else part
+                )
+                if value is not None:
+                    key = self._key(subject, attribute, value)
+                    if (
+                        self.value_hmac(key) in digests
+                        and (match := self._match(tombstones, attribute, key)) is not None
+                    ):
+                        return match, None
+        return None
 
     def preflight(self, event: LedgerEvent) -> bool:
         """Keep known forbidden payloads on the local extraction path."""
         if event.subject is None:
             return False
-        return bool(self._payload_matches(event, self._tombstones(event.subject))) or any(
+        return bool(self._payload_matches(event.payload(), self._tombstones(event.subject))) or any(
             (parent := self.ledger.get(ref)) is not None and parent.status == "shredded"
             for ref in event.parents
         )
 
-    def _tombstones(self, subject: str) -> list[Row]:
-        with self.db.connection() as conn:
-            rows = conn.execute(
-                """SELECT * FROM tombstones WHERE subject_id = ? AND scope <> 'event'
-                ORDER BY rowid DESC""",
-                (subject,),
-            ).fetchall()
-            return cast("list[Row]", rows)
+    def erased_payload(self, request: dto.EventRequest) -> bool:
+        """Filter scenario text even if a fresh statement has since received consent."""
+        if request.subject is None:
+            return False
+        tombstones = self._tombstones(request.subject)
+        return bool(self._payload_matches(request, Tombstones(tombstones.rows, set())))
+
+    def _tombstones(self, subject: str) -> Tombstones:
+        with self.db.snapshot() as conn:
+            return read_tombstones(conn, self.vault, subject)
+
+    def permits(self, subject: str, attribute: str, value: JsonValue, purpose: dto.Purpose) -> bool:
+        spec = self.registry.attributes.get(attribute)
+        if spec is None or purpose not in spec.allowed_purposes:
+            return False
+        with self.db.snapshot() as conn:
+            return attribute not in restricted_attributes(
+                conn, self.registry, subject, purpose
+            ) and (
+                self._match(
+                    self._tombstones(subject), attribute, self._key(subject, attribute, value)
+                )
+                is None
+            )
+
+    def protected_digests(self, subject: str, purpose: dto.Purpose) -> set[tuple[str, bytes]]:
+        with self.db.snapshot() as conn:
+            tombstones = self._tombstones(subject)
+            restricted = restricted_attributes(conn, self.registry, subject, purpose)
+            erased = {
+                (row["attribute"], row["value_hmac"])
+                for row in tombstones.rows
+                if row["value_hmac"] is not None and row["attribute"] is not None
+            }
+            recorded = {
+                (row["attribute"], self.value_hmac(row["value_key"]))
+                for row in conn.execute(
+                    "SELECT DISTINCT attribute, value_key FROM claims WHERE subject_id = ?",
+                    (subject,),
+                )
+            }
+            return {
+                (attribute, digest)
+                for attribute, digest in erased | recorded
+                if (spec := self.registry.attributes.get(attribute)) is not None
+                and (
+                    attribute in restricted
+                    or purpose not in spec.allowed_purposes
+                    or tombstones.matching(attribute, spec.category, digest) is not None
+                )
+            }
 
     def explicit_candidates(
         self,
@@ -178,7 +378,7 @@ class SQLitePrivacyPolicy:
             *(
                 ClaimCandidate(attr, value)
                 for attr, (_, value) in self._payload_matches(
-                    event,
+                    event.payload(),
                     self._tombstones(event.subject),
                 ).items()
                 if value is not None and attr not in proposed and self._explicit(event, attr)
@@ -193,7 +393,7 @@ class SQLitePrivacyPolicy:
         if event.subject is None:
             return event, claims
         tombstones = self._tombstones(event.subject)
-        matches = self._payload_matches(event, tombstones)
+        matches = self._payload_matches(event.payload(), tombstones)
         tainted = any(
             (parent := self.ledger.get(ref)) is not None and parent.status == "shredded"
             for ref in event.parents
@@ -203,14 +403,7 @@ class SQLitePrivacyPolicy:
         for claim in claims:
             attr = claim.origin.slot.attribute
             basis = claim.origin.provenance.basis
-            match = next(
-                (
-                    row
-                    for row in tombstones
-                    if self._matching(row, attr, claim.origin.slot.value_key)
-                ),
-                None,
-            )
+            match = self._match(tombstones, attr, claim.origin.slot.value_key)
             if match is None:
                 if not tainted or not claim.origin.provenance.relay_chain:
                     active.append(claim)
@@ -368,12 +561,18 @@ class SQLitePrivacyPolicy:
             pending = self._pending_dto(row)
             claim_id = row["claim_id"]
             if allow:
+                tombstones = self._tombstones(subject)
                 conn.executemany(
                     "INSERT OR IGNORE INTO tombstone_exceptions VALUES (?, ?, ?)",
                     (
                         (t["tombstone_id"], pending.attribute, row["value_key"])
-                        for t in self._tombstones(subject)
-                        if self._matching(t, pending.attribute, row["value_key"])
+                        for t in tombstones.rows
+                        if tombstones.matches(
+                            t,
+                            pending.attribute,
+                            self.registry.attributes[pending.attribute].category,
+                            self.value_hmac(row["value_key"]),
+                        )
                     ),
                 )
                 conn.execute("UPDATE claims SET status = 'active' WHERE claim_id = ?", (claim_id,))
@@ -490,12 +689,7 @@ class SQLitePrivacyPolicy:
         ):
             return False
         with self.db.connection() as conn:
-            attributes = {
-                attr
-                for restriction in self.restrictions(row["subject_id"])
-                if restriction.purpose == purpose
-                for attr in self.target_attributes(restriction.attribute)
-            }
+            attributes = restricted_attributes(conn, self.registry, row["subject_id"], purpose)
             event_id = row["event_id"]
             recorded = {
                 item[0]

@@ -6,6 +6,7 @@ import socket
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from os import getenv
 from pathlib import Path
 from secrets import token_bytes
 from time import perf_counter
@@ -18,14 +19,12 @@ from pydantic import JsonValue
 from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.ports.models import ReplayMiss
-from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.llm.prompts import models
 from second_thought.infrastructure.llm.recording import CASES, RecordCases
 from second_thought.infrastructure.llm.replay import ReplayRecorder, export_recording, replay_key
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
-from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 from second_thought.interfaces.http.app import create_app
 
 _HOST = "http://127.0.0.1:11434"
@@ -306,34 +305,20 @@ def test_unsafe_model_phrasing_uses_the_receipt_template(
             },
         )
         assert stored.status_code == 200
-        sid = client.cookies["st_sid"].split(".")[0]
-        engine = runtime.engine_for_session(sid)
-        assert isinstance(engine, LedgerEngine)
-        database = SQLiteDatabase(engine.session_db_path())
-        with database.connection() as conn:
-            if protection == "restriction":
-                conn.execute(
-                    "INSERT INTO restrictions VALUES (?, ?, ?, ?, ?, NULL)",
-                    (
-                        "test-restriction",
-                        subject,
-                        "identity.name",
-                        "support",
-                        to_millis(t2.observed_at),
-                    ),
-                )
-            if protection == "tombstone":
-                claim = dto.EventResponse.model_validate(stored.json()).claims[0]
-                conn.execute(
-                    """INSERT INTO tombstones(tombstone_id, subject_id, attribute, scope,
-                    value_hmac, blocks, consent_required_for, receipt_id)
-                    SELECT 'test-tombstone', subject_id, attribute, 'fact', value_key, '[]', '[]',
-                    'test-receipt' FROM claims WHERE claim_id = ?""",
-                    (claim.id,),
-                )
+        prefix = f"/api/subjects/{subject}"
         assert (
             client.post("/api/clock", json={"now": t2.observed_at.isoformat()}).status_code == 200
         )
+        if protection == "restriction":
+            client.post(
+                f"{prefix}/restrict",
+                json={"attribute": "preferred_name", "purpose": "support"},
+            ).raise_for_status()
+        if protection == "tombstone":
+            event_id = dto.EventResponse.model_validate(stored.json()).event.id
+            client.post(
+                f"{prefix}/forget", json={"kind": "event", "target": event_id}
+            ).raise_for_status()
         response = client.post("/api/chat/turn", json=t2.request.model_dump(mode="json"))
         assert response.status_code == 200
         turn = dto.ChatTurnResponse.model_validate(response.json()).second_thought
@@ -344,6 +329,133 @@ def test_unsafe_model_phrasing_uses_the_receipt_template(
         assert sentinel not in turn.reply
         actions = client.get(f"/api/subjects/{subject}/actions")
         assert any(row["state"] == dto.ActionState.HELD for row in actions.json()["actions"])
+
+
+def test_fact_erasure_blocks_model_phrasing_until_public_consent(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
+    subject = "C-audit-consent"
+    sentinel = "S4-consent-sentinel"
+    allowed_values: list[list[JsonValue]] = []
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        inputs = json.loads(body["messages"][-1]["content"])
+        if "actions" in inputs:
+            proposed = {"intent": "question", "question_attributes": ["preferred_name"]}
+        elif "role" in inputs:
+            proposed = {"claims": []}
+        else:
+            allowed_values.append([fact["value"] for fact in inputs["allowed_facts"]])
+            proposed = {"reply": f"Hello, {sentinel}."}
+        return httpx.Response(200, json={"message": {"content": json.dumps(proposed)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    with TestClient(create_app(engine_mode="real")) as client:
+        event = {
+            "subject": subject,
+            "channel": "whatsapp",
+            "fields": {"preferred_name": sentinel},
+        }
+        turn = {
+            "subject": subject,
+            "channel": "whatsapp",
+            "agents": ["second_thought"],
+            "text": "What name do you have on file?",
+        }
+        prefix = f"/api/subjects/{subject}"
+        client.post("/api/events", json=event).raise_for_status()
+        client.post(f"{prefix}/forget", json={"target": "preferred_name"}).raise_for_status()
+        for consent in (None, False, True):
+            if consent is not None:
+                retold = client.post("/api/events", json=event).raise_for_status()
+                (pending,) = dto.EventResponse.model_validate(retold.json()).pending_consents
+                client.post(
+                    f"{prefix}/consent/{pending.id}", json={"allow": consent}
+                ).raise_for_status()
+            response = client.post("/api/chat/turn", json=turn).raise_for_status()
+            result = dto.ChatTurnResponse.model_validate(response.json()).second_thought
+            assert result is not None
+            assert allowed_values[-1] == ([sentinel] if consent is True else [])
+            assert result.receipt.llm[-1].fallback == (consent is not True)
+            assert (sentinel in result.reply) == (consent is True)
+
+
+def test_forgotten_preferred_name_is_screened_before_model_dispatch(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
+    subject = "C-audit-name"
+    sentinel = "S4-name-fingerprint"
+    outbound: list[bytes] = []
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        outbound.append(request.content)
+        return httpx.Response(200, json={"message": {"content": '{"claims":[]}'}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    with TestClient(create_app(engine_mode="real")) as client:
+        prior = client.post(
+            "/api/events",
+            json={
+                "subject": subject,
+                "channel": "whatsapp",
+                "fields": {"preferred_name": sentinel},
+            },
+        ).raise_for_status()
+        assert dto.EventResponse.model_validate(prior.json()).claims
+        client.post(
+            f"/api/subjects/{subject}/forget", json={"target": "preferred_name"}
+        ).raise_for_status()
+        notes = [
+            {"text": f"Imported note about {sentinel.upper()}."},
+            {"fields": {"note": f"Imported note about {sentinel}."}},
+            {"text": "Imported account note.", "meta": {"history": [{"note": sentinel}]}},
+        ]
+        imported = client.post(
+            "/api/events/batch",
+            json={
+                "events": [
+                    {
+                        **note,
+                        "subject": subject,
+                        "channel": "crm_import",
+                        "who": "system:crm-migration",
+                    }
+                    for note in notes
+                ]
+            },
+        ).raise_for_status()
+        result = dto.BatchEventResponse.model_validate(imported.json())
+        assert result.blocked_count == len(notes)
+        assert all(row.event.status == "shredded" and not row.claims for row in result.results)
+        retold = client.post(
+            "/api/events",
+            json={"subject": subject, "channel": "whatsapp", "text": f"My name is {sentinel}."},
+        ).raise_for_status()
+        pending = dto.EventResponse.model_validate(retold.json())
+        assert pending.event.status == "shredded"
+        assert not pending.claims
+        assert [row.attribute for row in pending.pending_consents] == ["preferred_name"]
+        chat = client.post(
+            "/api/chat/turn",
+            json={
+                "subject": subject,
+                "channel": "whatsapp",
+                "agents": ["second_thought"],
+                "text": f"My name is {sentinel}.",
+            },
+        ).raise_for_status()
+        turn = dto.ChatTurnResponse.model_validate(chat.json()).second_thought
+        assert turn is not None
+        assert sentinel not in turn.reply
+        assert not turn.receipt.llm
+        inspector = client.get(f"/api/subjects/{subject}/inspector").raise_for_status()
+        assert sentinel.casefold() not in inspector.text.casefold()
+        assert not outbound
 
 
 def test_recording_export_is_sorted_deduplicated_and_scenario_scoped(tmp_path: Path) -> None:
@@ -366,6 +478,8 @@ def test_recording_export_is_sorted_deduplicated_and_scenario_scoped(tmp_path: P
 def test_live_local_daemon_turn_returns_a_phrased_receipt(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if getenv("ST_TEST_LIVE_OLLAMA") != "1":
+        pytest.skip("Set ST_TEST_LIVE_OLLAMA=1 to run the live daemon test")
     try:
         response = httpx.get(f"{_HOST}/api/tags", timeout=1, trust_env=False)
         response.raise_for_status()
@@ -407,3 +521,12 @@ def test_live_local_daemon_turn_returns_a_phrased_receipt(
         print(
             f"Live end to end {latency:.2f}s | {len(rows)} judgments | estimated cost ${cost:.6f}"
         )
+
+
+def test_live_daemon_turn_is_opt_in_before_http(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ST_TEST_LIVE_OLLAMA", raising=False)
+    monkeypatch.setattr(httpx, "get", _deny_network)
+    with pytest.raises(pytest.skip.Exception, match="ST_TEST_LIVE_OLLAMA"):
+        test_live_local_daemon_turn_returns_a_phrased_receipt(isolated_env, monkeypatch)

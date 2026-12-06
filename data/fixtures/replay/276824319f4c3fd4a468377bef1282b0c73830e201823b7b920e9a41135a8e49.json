@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"forget_request\",\"forget_target\":{\"kind\":\"category\",\"label\":\"health.condition\",\"purpose\":\"health info used for recommendations\"},\"restrict_target\":{\"kind\":\"category\",\"label\":\"health.condition\",\"purpose\":\"recommendations\"},\"claims\":[],\"premises\":[],\"question_attributes\":[]}"
-}

@@ -23,7 +23,7 @@ from second_thought.application.ports.models import (
     ChatModelResult,
     ReplayMiss,
 )
-from second_thought.application.ports.storage import Clock, JudgmentLog, JudgmentRecord, KeyVault
+from second_thought.application.ports.storage import Clock, JudgmentLog, JudgmentRecord
 from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.llm.jsonio import ModelOutputError, parse_output
@@ -42,6 +42,7 @@ from second_thought.infrastructure.llm.replay import (
     canonical_json,
     replay_key,
 )
+from second_thought.infrastructure.sqlite.privacy_policy import FingerprintVault
 
 _SLOTS = BoundedSemaphore(3)
 _QUEUE_TIMEOUT = 20
@@ -120,7 +121,7 @@ class ModelBoundary(ChatModel):
         fixtures: ReplayFixtures,
         *,
         clock: Clock,
-        vault: KeyVault,
+        vault: FingerprintVault,
         budget: BudgetGuard,
         judgments: JudgmentLog,
         transport: httpx.AsyncBaseTransport | None = None,

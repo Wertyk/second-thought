@@ -4,7 +4,9 @@ import os
 import signal
 import socket
 import subprocess
+import tarfile
 from contextlib import suppress
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -12,37 +14,38 @@ from time import monotonic, sleep
 import httpx
 
 from scripts.demo_tour import Timeline, check, read, replay_problems, walk_tour
+from second_thought.infrastructure.llm.recording import check_replay_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_URL = "http://127.0.0.1:8080"
 
 
 def copy_tracked_tree(destination: Path) -> None:
-    tracked = subprocess.check_output(
-        ("git", "ls-files", "-z", "--", "."),  # noqa: S607
+    revision = os.environ.get("DEMO_CHECK_TREE", "HEAD")
+    tree = subprocess.check_output(  # noqa: S603
+        ("git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{tree}}"),  # noqa: S607
+        cwd=ROOT,
+        text=True,
+    ).strip()
+    archive = subprocess.check_output(  # noqa: S603
+        ("git", "archive", "--format=tar", tree, "--", "."),  # noqa: S607
         cwd=ROOT,
     )
-    # Include newly recorded fixtures during development before they enter the index.
-    new_fixtures = subprocess.check_output(
-        ("git", "ls-files", "-z", "--others", "--exclude-standard", "--", "data/fixtures"),  # noqa: S607
-        cwd=ROOT,
+    with tarfile.open(fileobj=BytesIO(archive)) as files:
+        files.extractall(
+            destination,
+            members=(member for member in files if _include(Path(member.name))),
+            filter="data",
+        )
+
+
+def _include(path: Path) -> bool:
+    return (
+        path.parts[0] != "var"
+        and path.parts[:2] != ("eval", "_vendor")
+        and path.name != ".env"
+        and (not path.name.startswith(".env.") or path.name == ".env.example")
     )
-    for name in filter(None, (tracked + new_fixtures).split(b"\0")):
-        path = Path(os.fsdecode(name))
-        if (
-            path.parts[0] == "var"
-            or path.parts[:2] == ("eval", "_vendor")
-            or path.name == ".env"
-            or (path.name.startswith(".env.") and path.name != ".env.example")
-        ):
-            continue
-        source = ROOT / path
-        if not source.is_file():
-            continue
-        target = destination / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(source.read_bytes())
-        target.chmod(source.stat().st_mode)
 
 
 def _wait_for_ready(client: httpx.Client, server: subprocess.Popen[bytes]) -> None:
@@ -80,6 +83,10 @@ def main() -> None:
         directory = Path(temporary)
         checkout = directory / "checkout"
         copy_tracked_tree(checkout)
+        try:
+            check_replay_manifest(checkout / "data/fixtures")
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"Clean-demo fixture validation failed. {error}") from None
         guard.bind(("127.0.0.1", 0))
         env = {
             key: value

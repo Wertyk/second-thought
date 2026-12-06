@@ -277,3 +277,33 @@ def test_eid_gift_recommendation_uses_no_health_reasoning(
         assert not row.attribute.startswith(("health_", "health:"))
         assert row.attribute not in {"dietary_restriction", "recommendation_profile"}
         assert health_events.isdisjoint(root.event_id for root in row.roots)
+
+
+@pytest.mark.skipif("not real_engine", reason="requires session-local erasure")
+def test_health_forget_removes_the_disclosing_chat_suggestion(
+    engine: Engine, layla: str, confirm_forget: Callable[[], dto.ForgetReceipt]
+) -> None:
+    before = engine.meta()
+    disclosure = next(row for row in before.suggestions if row.id == "T3")
+    assert disclosure.subject == layla
+    assert "diabet" in disclosure.text.casefold()
+    assert confirm_forget().leak_probe.leaked == 0
+    after = engine.meta()
+    assert {row.id for row in after.suggestions} == {row.id for row in before.suggestions} - {"T3"}
+    assert "diabet" not in after.model_dump_json().casefold()
+
+
+@pytest.mark.skipif("not real_engine", reason="requires session-local erasure")
+def test_subject_forget_removes_name_from_meta_and_inspector(engine: Engine, layla: str) -> None:
+    other_customers = [row for row in engine.meta().customers if row.id != layla]
+    original = engine.inspector(layla, dto.InspectorQuery()).customer
+    assert original.name != layla
+    engine.forget(layla, dto.ForgetRequest(kind="subject"))
+    inspector = engine.inspector(layla, dto.InspectorQuery())
+    meta = engine.meta()
+    assert original.name not in inspector.model_dump_json()
+    assert original.name not in meta.model_dump_json()
+    assert inspector.customer == dto.Customer(id=layla, name=layla)
+    assert next(row for row in meta.customers if row.id == layla) == inspector.customer
+    assert [row for row in meta.customers if row.id != layla] == other_customers
+    assert all(row.subject != layla for row in meta.suggestions)

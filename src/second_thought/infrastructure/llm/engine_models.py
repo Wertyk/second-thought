@@ -184,9 +184,7 @@ class EngineModels:
         return (
             purpose in belief.purposes
             and purpose in self._registry.attributes[belief.attribute].allowed_purposes
-            and self._evidence.permits(
-                subject, belief.attribute, belief.value, purpose, self._clock.now()
-            )
+            and self._evidence.permits(subject, belief.attribute, belief.value, purpose)
         )
 
     def judge(
@@ -293,7 +291,7 @@ class EngineModels:
         if receipt.decision.kind == dto.DecisionKind.ACT_DESPITE_DOUBT:
             draft = f"The exact details might be different. {draft}"
         purpose = receipt.purpose or dto.Purpose.SUPPORT
-        protected = self._evidence.protected(request.subject, purpose, self._clock.now())
+        protected = self._evidence.protected(request.subject, purpose)
         checks = tuple(check.reason for check in receipt.premise_checks if check.reason in draft)
         # Preserve the question and its alternatives when the gate asks the customer.
         ask = (
@@ -331,9 +329,7 @@ class EngineModels:
                 age_days=int(row.freshness.age_days),
             )
             for row in receipt.relied_on
-            if self._evidence.permits(
-                request.subject, row.attribute, row.value, purpose, self._clock.now()
-            )
+            if self._evidence.permits(request.subject, row.attribute, row.value, purpose)
         ]
         refs = tuple(
             dict.fromkeys(

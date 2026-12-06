@@ -14,16 +14,20 @@ from second_thought.application.ports.storage import (
     Clock,
     HybridSearchIndex,
     HybridSearchResult,
-    KeyVault,
     SearchHit,
     SearchRequest,
 )
 from second_thought.domain.model.registry import Registry
-from second_thought.domain.services.forget_plan import in_category
 from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, _hash
 from second_thought.infrastructure.embeddings.vectors import unit_vector
 from second_thought.infrastructure.sqlite.capabilities import load_sqlite_vec
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
+from second_thought.infrastructure.sqlite.privacy_policy import (
+    FingerprintVault,
+    read_tombstones,
+    restricted_attributes,
+    value_hmac,
+)
 
 _TERMS = re.compile(r"[^\W_]+")
 _LIMIT = 8
@@ -51,7 +55,7 @@ class SQLiteHybridSearch(HybridSearchIndex):
         self,
         database: SQLiteDatabase,
         registry: Registry,
-        vault: KeyVault,
+        vault: FingerprintVault,
         embedder: Embedder,
         clock: Clock,
         *,
@@ -130,17 +134,21 @@ class SQLiteHybridSearch(HybridSearchIndex):
             return False
 
     def _live_rows(self, conn: Connection) -> list[Row]:
-        tombstones: dict[str, list[Row]] = defaultdict(list)
-        for t in conn.execute(
-            """SELECT subject_id, attribute, category, scope, value_hmac FROM tombstones
-            WHERE blocks = '[]'"""
-        ):
-            tombstones[t["subject_id"]].append(t)
+        tombstones = {
+            subject: read_tombstones(conn, self._vault, subject)
+            for (subject,) in conn.execute("SELECT DISTINCT subject_id FROM tombstones")
+        }
         return [
             row
             for row in conn.execute(_LIVE_CLAIMS)
             if (spec := self._registry.attributes.get(row["attribute"])) is not None
-            and not any(_blocked(row, spec.category, t) for t in tombstones[row["subject_id"]])
+            and (
+                (marks := tombstones.get(row["subject_id"])) is None
+                or marks.matching(
+                    row["attribute"], spec.category, value_hmac(self._vault, row["value_key"])
+                )
+                is None
+            )
         ]
 
     def _claim_text(self, row: Row) -> str:
@@ -256,27 +264,21 @@ class SQLiteHybridSearch(HybridSearchIndex):
         return HybridSearchResult(hits, query.model_id, query.degraded)
 
     def _eligible(self, conn: Connection, request: SearchRequest, rows: list[Row]) -> list[str]:
-        now = to_millis(self._clock.now())
-        restrictions = [
-            row[0]
-            for row in conn.execute(
-                """SELECT category FROM restrictions WHERE subject_id = ? AND purpose = ?
-                AND (lifted_at IS NULL OR (NOT ? AND lifted_at > ?))""",
-                (request.subject, request.purpose, self._live_restrictions, now),
-            )
-        ]
+        restrictions = restricted_attributes(
+            conn,
+            self._registry,
+            request.subject,
+            request.purpose,
+            lifted_after=None if self._live_restrictions else to_millis(self._clock.now()),
+        )
         return [
             row["claim_id"]
             for row in rows
             if row["subject_id"] == request.subject
             and _in_scope(row, request)
             and request.purpose in json.loads(row["capture_purposes"])
-            and request.purpose
-            in (spec := self._registry.attributes[row["attribute"]]).allowed_purposes
-            and not any(
-                in_category(spec.category, restriction) or row["attribute"] == restriction
-                for restriction in restrictions
-            )
+            and request.purpose in self._registry.attributes[row["attribute"]].allowed_purposes
+            and row["attribute"] not in restrictions
         ]
 
 
@@ -286,23 +288,6 @@ def _identity(batch: EmbeddingBatch) -> tuple[str, int]:
 
 def _identity_json(batch: EmbeddingBatch) -> str:
     return json.dumps(_identity(batch))
-
-
-def _blocked(claim: Row, category: str, tombstone: Row) -> bool:
-    return bool(
-        tombstone["scope"] == "subject"
-        or (
-            (
-                tombstone["attribute"] == claim["attribute"]
-                or (
-                    tombstone["attribute"] is None
-                    and tombstone["category"] is not None
-                    and in_category(category, tombstone["category"])
-                )
-            )
-            and (tombstone["value_hmac"] is None or tombstone["value_hmac"] == claim["value_key"])
-        )
-    )
 
 
 def _in_scope(row: Row, request: SearchRequest) -> bool:

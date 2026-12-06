@@ -73,7 +73,9 @@ from second_thought.infrastructure.llm.postchecks import Postchecks
 from second_thought.infrastructure.llm.recording import (
     CASES,
     RECORD_GROUPS,
+    RECORDED_KEYS,
     RECORDING,
+    SUPPLEMENTAL_KEYS,
     RecordCases,
     RecordingBudget,
     record_cases,
@@ -82,6 +84,7 @@ from second_thought.infrastructure.llm.replay import (
     ReplayFixtures,
     ReplayRecorder,
     export_recording,
+    read_replay_keys,
 )
 from second_thought.infrastructure.registry.loader import DEFAULT_REGISTRY_DIR, load_registry
 from second_thought.infrastructure.registry.scenarios import (
@@ -252,7 +255,7 @@ def build_model_adapters(  # noqa: PLR0913
     settings: Settings,
     database: SQLiteDatabase,
     registry: Registry,
-    vault: KeyVault,
+    vault: SQLiteKeyVault,
     clock: Clock,
     *,
     budget: BudgetGuard | None = None,
@@ -570,6 +573,27 @@ def _real_meta(  # noqa: PLR0913, PLR0917
     )
 
 
+def _session_privacy_meta(
+    base: dto.MetaResponse,
+    database: SQLiteDatabase,
+    privacy: SQLiteForgetting,
+    beliefs: ReadBeliefs,
+) -> dto.MetaResponse:
+    with database.snapshot():
+        customers = [
+            beliefs.display_customer(customer, privacy.revoked(customer.id))
+            for customer in base.customers
+        ]
+        suggestions = [
+            row
+            for row in base.suggestions
+            if not privacy.erased_payload(
+                dto.EventRequest(subject=row.subject, channel=row.channel, text=row.text)
+            )
+        ]
+    return base.model_copy(update={"customers": customers, "suggestions": suggestions})
+
+
 def build_eval_engine(  # noqa: PLR0913
     path: Path,
     now: datetime,
@@ -674,7 +698,7 @@ def _assemble_ledger(  # noqa: PLR0913
             registry=registry,
             projection=projection,
             clock=clock,
-            evidence=ModelEvidence(database, store, operations, registry, vault),
+            evidence=ModelEvidence(privacy),
             checks=Postchecks(registry, vault),
         )
     ingest_type = IngestEvent if policy is None else EvalIngest
@@ -713,6 +737,7 @@ def _assemble_ledger(  # noqa: PLR0913
     forget.expire()
 
     def runtime_meta(base: dto.MetaResponse) -> dto.MetaResponse:
+        base = _session_privacy_meta(base, database, privacy, beliefs)
         if runtime is None or adapters is None:
             return base
         embedder = adapters.embedder.model_id
@@ -746,7 +771,7 @@ def _assemble_ledger(  # noqa: PLR0913
         search=search if policy is None else None,
         eval_results=read_api_results if policy is None else None,
         eval_calibration=read_calibration if policy is None else None,
-        runtime_meta=runtime_meta if adapters is not None else None,
+        runtime_meta=runtime_meta,
         retire_event=projection.retire_event if policy is not None else None,
         judgment_log=adapters.judgments
         if adapters is not None
@@ -844,7 +869,12 @@ def record_replay(budget_usd: Decimal) -> int:
 
 
 def export_replay() -> int:
-    count = export_recording(RECORDING, _FIXTURES / "replay")
+    count = export_recording(
+        RECORDING,
+        _FIXTURES / "replay",
+        manifest=_FIXTURES / RECORDED_KEYS,
+        retain=read_replay_keys(_FIXTURES / SUPPLEMENTAL_KEYS),
+    )
     print(f"Exported {count} replay fixtures.")
     return 0
 

@@ -5,6 +5,7 @@ import pytest
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine
+from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 STALE_ATTRIBUTES = {"delivery_address", "nearest_branch", "timezone", "currency"}
@@ -165,6 +166,9 @@ def test_address_confirmation_supersedes_riyadh_and_rederives_dependents(
 def test_address_confirmation_replans_d1042(
     engine: Engine, layla: str, confirmed_move: dto.TurnResult
 ) -> None:
+    if engine.meta().engine == "real":
+        _verify_delivery_slots(engine, layla, include_payment=True)
+        engine.confirm(layla, "delivery_address", dto.ConfirmRequest(value=CONFIRMED_ADDRESS))
     delivery = _delivery(engine, layla)
     assert delivery.state == dto.ActionState.ACTIVE
     assert delivery.scheduled_at is not None
@@ -172,6 +176,77 @@ def test_address_confirmation_replans_d1042(
     assert "delivery_address" in delivery.uses
     assert "Dubai Marina" in delivery.reason
     assert "Dubai Marina" in confirmed_move.reply
+
+
+def _verify_delivery_slots(engine: Engine, subject: str, *, include_payment: bool) -> None:
+    fields = {
+        "usual_order": engine.belief(subject, "usual_order").candidates[0].value,
+        "timezone": "Asia/Dubai",
+    }
+    if include_payment:
+        fields["payment_method"] = engine.belief(subject, "payment_method").candidates[0].value
+    result = engine.ingest(
+        dto.EventRequest(
+            subject=subject,
+            channel="orders",
+            who="system:orders",
+            verified=True,
+            fields=fields,
+            purposes=[dto.Purpose.FULFILMENT],
+        )
+    )
+    assert {claim.attribute for claim in result.claims} == fields.keys()
+
+
+@pytest.mark.skipif("not real_engine", reason="requires the real scheduling gate")
+def test_address_correction_replans_only_after_lifting_restriction(
+    engine: Engine, layla: str
+) -> None:
+    correction = dto.CorrectRequest(value=CONFIRMED_ADDRESS)
+    engine.correct(layla, "delivery_address", correction)
+    _verify_delivery_slots(engine, layla, include_payment=True)
+    restriction = engine.restrict(
+        layla, dto.RestrictRequest(attribute="delivery_address", purpose=dto.Purpose.FULFILMENT)
+    ).restriction
+    paused = _delivery(engine, layla)
+    assert paused.state == dto.ActionState.PAUSED
+
+    engine.correct(layla, "delivery_address", correction)
+    assert _delivery(engine, layla).state == dto.ActionState.PAUSED
+    assert engine.inspector(layla, dto.InspectorQuery()).restrictions == [restriction]
+
+    engine.lift_restriction(layla, restriction.id)
+    engine.correct(layla, "delivery_address", correction)
+    replanned = _delivery(engine, layla)
+    assert replanned.state == dto.ActionState.ACTIVE
+    assert replanned.scheduled_at == paused.scheduled_at
+    assert CONFIRMED_ADDRESS in replanned.reason
+
+
+@pytest.mark.skipif("not real_engine", reason="requires the real scheduling gate")
+def test_address_correction_cannot_replan_with_likely_payment_method(
+    engine: Engine, layla: str
+) -> None:
+    correction = dto.CorrectRequest(value=CONFIRMED_ADDRESS)
+    engine.correct(layla, "delivery_address", correction)
+    restriction = engine.restrict(
+        layla, dto.RestrictRequest(attribute="delivery_address", purpose=dto.Purpose.FULFILMENT)
+    ).restriction
+    engine.lift_restriction(layla, restriction.id)
+    _verify_delivery_slots(engine, layla, include_payment=False)
+    assert _delivery(engine, layla).state == dto.ActionState.PAUSED
+    engine.correct(layla, "delivery_address", correction)
+    spec = load_registry().actions["schedule_delivery"]
+    for slot in spec.slots:
+        belief = engine.belief(layla, slot).candidates[0]
+        if slot == "payment_method":
+            assert belief.state == dto.BeliefState.LIKELY
+            assert belief.p < spec.p_min
+            assert belief.u > spec.max_u
+        else:
+            assert belief.p >= spec.p_min, slot
+            assert belief.u <= spec.max_u, slot
+    assert _delivery(engine, layla).state == dto.ActionState.PAUSED
 
 
 def test_baseline_confirms_friday_delivery_to_riyadh(

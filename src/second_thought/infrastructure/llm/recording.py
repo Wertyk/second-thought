@@ -13,10 +13,27 @@ from second_thought.application import dto
 from second_thought.application.ports.models import BudgetGuard
 from second_thought.application.use_cases.engine import OperationConflict
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
+from second_thought.infrastructure.llm.replay import read_replay_keys
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 RECORDING = Path("var/record/replay.json")
 CASES = Path("data/fixtures/record_cases.json")
+RECORDED_KEYS = "recorded_keys.json"
+# Responses used by tests outside the scenario recording run.
+SUPPLEMENTAL_KEYS = "supplemental_keys.json"
+
+
+def check_replay_manifest(fixtures: Path) -> None:
+    expected = read_replay_keys(fixtures / RECORDED_KEYS) | read_replay_keys(
+        fixtures / SUPPLEMENTAL_KEYS
+    )
+    actual = {file.stem for file in (fixtures / "replay").glob("*.json")}
+    if expected != actual:
+        missing = ", ".join(sorted(expected - actual))
+        unlisted = ", ".join(sorted(actual - expected))
+        raise ValueError(
+            f"Replay manifest drift. missing responses: {missing}. unlisted: {unlisted}."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +66,7 @@ class RecordCases(BaseModel):
     privacy_address_confirmation: str
 
 
-RECORD_GROUPS = 11
+RECORD_GROUPS = 12
 
 
 def record_cases(  # noqa: PLR0915
@@ -197,6 +214,7 @@ def record_cases(  # noqa: PLR0915
             lambda engine: leak_probes(engine, turns["T3"].observed_at),
             category_probe,
             historical_probe,
+            lambda engine: engine.forget(layla, dto.ForgetRequest(kind="subject")),
             tour,
         )
         results = executor.map(run, zip(cases_to_record, engines, strict=True))

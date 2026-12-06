@@ -18,6 +18,7 @@ from second_thought.application.use_cases.engine import OperationConflict, Resou
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.stakes import Confidence, passes
 
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
@@ -264,7 +265,7 @@ class ResolveEvidence:
                 ),
             )
         belief = self._beliefs.belief(subject, attribute).candidates[0]
-        if attribute == "delivery_address":
+        if attribute == "delivery_address" and result.event.status == "recorded":
             self._replan(subject, now, belief, result.event.id)
         return dto.FeedbackResponse(belief=belief, graph_delta=delta)
 
@@ -293,29 +294,47 @@ class ResolveEvidence:
                 and row.values.get("delivery_address") == belief.value
             ):
                 continue
-            values = dict(row.values)
-            for slot in action.uses:
-                candidates = self._beliefs.projection.current(subject, now, slot)
-                if candidates and candidates[0].state in {
-                    dto.BeliefState.KNOWN,
-                    dto.BeliefState.LIKELY,
-                }:
-                    values[slot] = candidates[0].value
-                else:
-                    break
-            else:
-                revised = action.model_copy(
-                    update={
-                        "state": dto.ActionState.ACTIVE,
-                        "reason": f"Re-planned for {belief.value}",
-                        "cause_event_id": event_id,
-                    }
-                )
-                self._operations.save_action(
-                    ActionRevision(revised, row.agent, values),
-                    observed_at=now,
-                    recorded_at=now,
-                )
+            values = self._replan_values(action, now)
+            if values is None:
+                continue
+            revised = action.model_copy(
+                update={
+                    "state": dto.ActionState.ACTIVE,
+                    "reason": f"Re-planned for {values['delivery_address']}",
+                    "cause_event_id": event_id,
+                }
+            )
+            self._operations.save_action(
+                ActionRevision(revised, row.agent, values),
+                observed_at=now,
+                recorded_at=now,
+            )
+
+    def _replan_values(self, action: dto.Action, now: datetime) -> dict[str, JsonValue] | None:
+        spec = self._registry.actions.get(action.kind)
+        if spec is None or not self._gate.purpose_allowed(action.kind, action.purpose):
+            return None
+        values = {}
+        for slot in dict.fromkeys((*spec.slots, *action.uses)):
+            if self._beliefs.restricted(action.subject, slot, action.purpose):
+                return None
+            top = next(
+                (
+                    candidate
+                    for candidate in self._beliefs.projection.current(action.subject, now, slot)
+                    if factual([candidate])
+                ),
+                None,
+            )
+            if top is None or action.purpose not in top.purposes:
+                return None
+            confidence = Confidence(
+                top.p, top.u, top.state, frozenset(root.kind for root in top.roots)
+            )
+            if top.value is None or not passes(spec, confidence):
+                return None
+            values[slot] = top.value
+        return values
 
     @staticmethod
     def _record_event(record: dto.SoRRecord) -> dto.EventRequest:

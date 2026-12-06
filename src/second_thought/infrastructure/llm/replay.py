@@ -94,15 +94,19 @@ class ReplayRecorder:
         return len(self._entries)
 
 
-def export_recording(source: Path, destination: Path, *, manifest: Path | None = None) -> int:
+def export_recording(
+    source: Path,
+    destination: Path,
+    *,
+    manifest: Path | None = None,
+    retain: frozenset[str] = frozenset(),
+) -> int:
     entries = TypeAdapter(dict[str, str]).validate_json(source.read_bytes())
     if not entries or not all(_valid_key(key) for key in entries):
         raise ValueError("Invalid scenario recording keys")
-    previous: list[str] = []
-    if manifest is not None and manifest.exists():
-        previous = TypeAdapter(list[str]).validate_json(manifest.read_bytes())
-        if not all(_valid_key(key) for key in previous):
-            raise ValueError("Invalid prior scenario recording keys")
+    previous = (
+        read_replay_keys(manifest) if manifest is not None and manifest.exists() else frozenset()
+    )
     destination.mkdir(parents=True, exist_ok=True)
     for key, response in sorted(entries.items()):
         target = destination / f"{key}.json"
@@ -112,10 +116,17 @@ def export_recording(source: Path, destination: Path, *, manifest: Path | None =
         )
         temporary.replace(target)
     if manifest is not None:
-        for key in sorted(set(previous) - entries.keys()):
+        for key in sorted(previous - entries.keys() - retain):
             (destination / f"{key}.json").unlink(missing_ok=True)
         manifest.write_text(json.dumps(sorted(entries), indent=2) + "\n", encoding="utf-8")
     return len(entries)
+
+
+def read_replay_keys(manifest: Path) -> frozenset[str]:
+    keys = TypeAdapter(list[str]).validate_json(manifest.read_bytes())
+    if keys != sorted(set(keys)) or not all(_valid_key(key) for key in keys):
+        raise ValueError(f"{manifest.name} must list sorted, unique replay keys")
+    return frozenset(keys)
 
 
 def _valid_key(key: str) -> bool:
