@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"premises\":[{\"attribute\":\"health_condition\",\"value\":\"diabetic\",\"polarity\":1,\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"third_party_label\":\"she\",\"evidence_quote\":\"Is she diabetic?\"}],\"claims\":[]}"
+}

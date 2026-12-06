@@ -36,6 +36,7 @@ class ChatContext:
     protected_values: tuple[ProtectedValue, ...] = ()
     template_reply: str | None = field(default=None, repr=False)
     required_phrases: tuple[str, ...] = field(default=(), repr=False)
+    persist_judgment: bool = True
 
 
 class ChatModelResult(dto.Contract):

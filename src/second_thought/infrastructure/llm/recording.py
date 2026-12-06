@@ -49,10 +49,10 @@ class RecordCases(BaseModel):
     privacy_address_confirmation: str
 
 
-RECORD_GROUPS = 6
+RECORD_GROUPS = 10
 
 
-def record_cases(
+def record_cases(  # noqa: PLR0915
     scenarios: ScenarioSet, engines: list[LedgerEngine], cases: RecordCases
 ) -> list[dto.Judgment]:
     turns = {row.id: row for row in scenarios.turns}
@@ -150,12 +150,37 @@ def record_cases(
     def privacy_address(engine: LedgerEngine) -> None:
         chat(engine, layla, cases.privacy_address_confirmation, dto.Purpose.FULFILMENT)
 
+    def leak_probes(engine: LedgerEngine, when: datetime) -> None:
+        clock(engine, when)
+        turn = engine.chat_turn(turns["T3"].request).second_thought
+        if turn is None or turn.forget_preview is None:
+            raise RuntimeError("The demo forget preview is unavailable")
+        engine.forget(layla, turn.forget_preview.request)
+
+    def category_probe(engine: LedgerEngine) -> None:
+        engine.forget(layla, dto.ForgetRequest(kind="category", target="health"))
+
+    def historical_probe(engine: LedgerEngine) -> None:
+        clock(engine, scenarios.demo_now - timedelta(days=365))
+        engine.forget(layla, dto.ForgetRequest(kind="subject"))
+
     def run(case: tuple[Callable[[LedgerEngine], None], LedgerEngine]) -> list[dto.Judgment]:
         operation, engine = case
         operation(engine)
         return engine.judgments().judgments
 
     with ThreadPoolExecutor(max_workers=3) as executor:
-        cases_to_record = (heroes, scope, stakes, echo, privacy_shipment, privacy_address)
+        cases_to_record = (
+            heroes,
+            scope,
+            stakes,
+            echo,
+            privacy_shipment,
+            privacy_address,
+            lambda engine: leak_probes(engine, scenarios.demo_now),
+            lambda engine: leak_probes(engine, turns["T3"].observed_at),
+            category_probe,
+            historical_probe,
+        )
         results = executor.map(run, zip(cases_to_record, engines, strict=True))
         return [row for result in results for row in result]

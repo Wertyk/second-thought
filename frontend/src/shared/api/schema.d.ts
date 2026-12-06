@@ -181,7 +181,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read Leak Probe */
+        get: operations["read_leak_probe_api_leak_probe_get"];
         put?: never;
         /** Leak Probe */
         post: operations["leak_probe_api_leak_probe_post"];
@@ -1131,7 +1132,7 @@ export interface components {
              * @default fact
              * @enum {string}
              */
-            kind: "fact" | "event" | "category" | "subject";
+            kind: "fact" | "event" | "category" | "subject" | "retention";
             restrict_purpose?: components["schemas"]["Purpose"] | null;
             restrict_target?: components["schemas"]["NonEmpty"] | null;
             target?: components["schemas"]["NonEmpty"] | null;
@@ -1325,6 +1326,8 @@ export interface components {
             /** Judgments */
             judgments: components["schemas"]["Judgment"][];
         };
+        /** @enum {string} */
+        LeakDetector: "structural" | "hmac" | "lexicon" | "llm_judge";
         /** LeakProbeRequest */
         LeakProbeRequest: {
             receipt_id?: components["schemas"]["NonEmpty"] | null;
@@ -1333,6 +1336,8 @@ export interface components {
         /** LeakProbeResponse */
         LeakProbeResponse: {
             baseline_leaked: components["schemas"]["Count"];
+            /** Catalogue Version */
+            catalogue_version?: string | null;
             leaked: components["schemas"]["Count"];
             positive_control: components["schemas"]["Count"];
             /** Probes */
@@ -1433,14 +1438,20 @@ export interface components {
         Probability: number;
         /** ProbeRow */
         ProbeRow: {
+            /** Baseline Detectors */
+            baseline_detectors?: components["schemas"]["LeakDetector"][];
             /** Baseline Leaked */
             baseline_leaked: boolean;
             /** Baseline Reply */
             baseline_reply: string;
+            /** Detectors */
+            detectors?: components["schemas"]["LeakDetector"][];
             /** Id */
             id: string;
             /** Leaked */
             leaked: boolean;
+            /** Positive Control Detectors */
+            positive_control_detectors?: components["schemas"]["LeakDetector"][];
             /** Positive Control Leaked */
             positive_control_leaked: boolean;
             purpose: components["schemas"]["Purpose"];
@@ -2186,6 +2197,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JudgmentsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_leak_probe_api_leak_probe_get: {
+        parameters: {
+            query: {
+                subject: string;
+                receipt_id?: components["schemas"]["NonEmpty"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeakProbeResponse"];
                 };
             };
             /** @description Not Found */

@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Sequence
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -11,7 +12,10 @@ from second_thought.application import dto
 from second_thought.application.ports import Signer
 from second_thought.application.ports.privacy import PrivacyStore
 from second_thought.application.ports.storage import Clock
+from second_thought.application.use_cases.engine import ResourceNotFound
+from second_thought.application.use_cases.leak_probe import ATTRIBUTE, CATEGORY, LeakProbe
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+from second_thought.domain.services.forget_plan import in_category
 
 NOT_COVERED = (
     "Pre-forget volume snapshots",
@@ -23,7 +27,15 @@ NOT_COVERED = (
 
 
 def canonical_receipt(receipt: dto.ForgetReceipt, *, signed: bool = False) -> bytes:
+    # Keep signatures from before the optional report fields were introduced verifiable.
     payload = receipt.model_dump(mode="json", exclude=None if signed else {"signature"})
+    if receipt.leak_probe.catalogue_version is None:
+        report = payload["leak_probe"]
+        report.pop("catalogue_version")
+        for row in report["probes"]:
+            for field in ("detectors", "baseline_detectors", "positive_control_detectors"):
+                if not row[field]:
+                    row.pop(field)
     return json.dumps(
         payload,
         sort_keys=True,
@@ -54,11 +66,14 @@ class Forget:
         beliefs: ReadBeliefs,
         clock: Clock,
         signer: Signer,
+        *,
+        probes: LeakProbe | None = None,
     ) -> None:
         self.store = store
         self._beliefs = beliefs
         self._clock = clock
         self._signer = signer
+        self._probes = probes
 
     def session_db_path(self) -> Path:
         return self.store.path
@@ -67,6 +82,12 @@ class Forget:
         self._beliefs.require_subject(subject, all_time=True)
         return self.store.preview(subject, request, now=self._clock.now())
 
+    def _covers_demo_fact(self, subject: str, request: dto.ForgetRequest, now: datetime) -> bool:
+        if request.kind in {"fact", "category"}:
+            target = (request.target or "").replace(":", ".")
+            return target == ATTRIBUTE or in_category(CATEGORY, target)
+        return ATTRIBUTE in self.store.preview(subject, request, now=now).affected_attributes
+
     def execute(self, subject: str, request: dto.ForgetRequest) -> dto.ForgetResponse:
         self._beliefs.require_subject(subject, all_time=True)
         with self.store.maintenance():
@@ -74,6 +95,11 @@ class Forget:
             now = self._clock.now()
             receipt_id = uuid4().hex
             with self.store.transaction():
+                control = (
+                    self._probes.run(subject, control_only=True)
+                    if self._probes is not None and self._covers_demo_fact(subject, request, now)
+                    else None
+                )
                 preview, tombstone, tokens = self.store.erase(subject, request, receipt_id, now)
                 restriction = None
                 paused = set(preview.paused_actions)
@@ -91,6 +117,7 @@ class Forget:
                 draft = self._draft(subject, receipt_id, request, tombstone, preview.counts)
                 draft = draft.model_copy(
                     update={
+                        "leak_probe": control or draft.leak_probe,
                         "restriction": restriction,
                         "events_shredded": preview.affected_events,
                         "baseline_events": preview.direct_events,
@@ -152,6 +179,14 @@ class Forget:
     def _finish(self, draft: dto.ForgetReceipt, tokens: Sequence[bytes]) -> dto.ForgetReceipt:
         self.store.finish_baseline(draft.baseline_events)
         hygiene = self.store.hygiene(tokens)
+        probes = draft.leak_probe
+        if self._probes is not None and probes.catalogue_version is not None:
+            probes = self._probes.run(
+                draft.subject,
+                previous=probes.probes,
+                receipt_id=draft.id,
+                storage_hits=hygiene.storage_hits,
+            )
         with self.store.transaction():
             if (existing := self.store.receipt(draft.id)) is not None:
                 return existing
@@ -159,6 +194,7 @@ class Forget:
                 draft.model_copy(
                     update={
                         "hygiene": hygiene,
+                        "leak_probe": probes,
                         "erased": draft.erased.model_copy(
                             update={"fts_rebuilt": hygiene.fts_rebuilt}
                         ),
@@ -171,6 +207,31 @@ class Forget:
             for draft in self.store.pending_receipts():
                 # No plaintext token is persisted for a recovery after process loss.
                 self._finish(draft, ())
+
+    def expire(self) -> None:
+        with self.store.maintenance():
+            self.recover()
+            while due := self.store.due_retention(self._clock.now()):
+                subject, target = due[0]
+                self.execute(subject, dto.ForgetRequest(kind="retention", target=target))
+
+    def leak_probe(self, request: dto.LeakProbeRequest) -> dto.LeakProbeResponse:
+        self._beliefs.require_subject(request.subject, all_time=True)
+        with self.store.maintenance():
+            self.recover()
+            if request.receipt_id is not None:
+                receipt = self.store.receipt(request.receipt_id)
+                if receipt is None or receipt.subject != request.subject:
+                    raise ResourceNotFound("Forget receipt is unavailable for this subject")
+                return receipt.leak_probe
+            if self._probes is None:
+                raise ResourceNotFound("The leak probe suite is unavailable")
+            previous = self.store.latest_probe_receipt(request.subject)
+            return self._probes.run(
+                request.subject,
+                previous=previous.leak_probe.probes if previous else (),
+                receipt_id=previous.id if previous else None,
+            )
 
     def signing_key(self) -> dto.SigningKey:
         return self._signer.public_key

@@ -15,6 +15,7 @@ from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
+from second_thought.domain.services.leak_detection import lexicon_match
 from second_thought.domain.services.normalization import normalize_text, normalized_key
 from second_thought.domain.services.provenance import basis_for
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
@@ -24,18 +25,6 @@ from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations, _canonical
 
 _EXPLICIT = re.compile(r"\b(?:i(?:['\u2019]m| am| have| take| use| was diagnosed)|my)\b", re.I)
-
-
-def lexicon_match(text: str, terms: Sequence[str]) -> str | None:
-    normalized = normalized_key(text)
-    return next(
-        (
-            term
-            for term in terms
-            if re.search(rf"(?<!\w){re.escape(normalized_key(term))}(?!\w)", normalized)
-        ),
-        None,
-    )
 
 
 def restriction_dto(row: Row) -> dto.Restriction:

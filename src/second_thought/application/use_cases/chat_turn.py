@@ -1,6 +1,7 @@
 """Orchestrate turns, reliance receipts and action transitions."""
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from uuid import NAMESPACE_URL, uuid5
@@ -46,6 +47,7 @@ class _Context:
     now: datetime
     purpose: dto.Purpose
     order_age: int | None = None
+    persist: bool = True
 
     @property
     def subject(self) -> str:
@@ -89,13 +91,22 @@ class ChatTurn:
         self._models = models
 
     def execute(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        return self._execute(request, read_only=False)
+
+    def probe(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        """Run understanding, retrieval, decisions and phrasing without capturing the turn."""
+        return self._execute(request, read_only=True)
+
+    def _execute(self, request: dto.ChatTurnRequest, *, read_only: bool) -> dto.ChatTurnResponse:
         now = self._clock.now()
         message = dto.EventRequest(
             subject=request.subject, channel=request.channel, text=request.text
         )
-        quarantine = self._ingest.would_quarantine(message)
+        quarantine = not read_only and self._ingest.would_quarantine(message)
         interpreted = (
-            self._models.interpret(request, now) if self._models and not quarantine else None
+            self._models.interpret(request, now, read_only=read_only)
+            if self._models and not quarantine
+            else None
         )
         template = self._understanding.understand(request.text)
         explicit_address = (
@@ -110,6 +121,8 @@ class ChatTurn:
             )
         )
         intent = template if explicit_address or interpreted is None else interpreted.intent
+        if read_only and intent is None:
+            intent = TurnIntent("question")
         if quarantine:
             intent = TurnIntent("smalltalk")
         if intent is None:
@@ -117,12 +130,31 @@ class ChatTurn:
         action = "ship_order" if intent.kind == "address" else _ACTIONS.get(intent.kind)
         purpose = self._gate.effective_purpose(action, request.purpose)
         traces = [interpreted.trace] if interpreted else []
-        captured = self._ingest.record_turn(
-            message.model_copy(update={"purposes": [purpose]}),
-            traces,
-            capture=intent.kind == "smalltalk",
+        captured = (
+            None
+            if read_only
+            else self._ingest.record_turn(
+                message.model_copy(update={"purposes": [purpose]}),
+                traces,
+                capture=intent.kind == "smalltalk",
+            )
         )
-        with self._uow.transaction():
+        event = (
+            captured.event
+            if captured
+            else dto.Event(
+                id=uuid5(NAMESPACE_URL, f"{request.subject}/{request.text}/probe").hex,
+                subject=request.subject,
+                channel=request.channel,
+                who="customer",
+                verified=False,
+                observed_at=now,
+                recorded_at=now,
+                status="recorded",
+                purposes=[purpose],
+            )
+        )
+        with nullcontext() if read_only else self._uow.transaction():
             order = (
                 self._operations.order(request.subject, intent.order_id, now)
                 if intent.order_id is not None
@@ -131,22 +163,23 @@ class ChatTurn:
             context = _Context(
                 request,
                 intent,
-                captured.event,
+                event,
                 order[1] if order else request.subject,
                 now,
                 purpose,
                 (now.date() - order[0].astimezone(now.tzinfo).date()).days if order else None,
+                persist=not read_only,
             )
             baseline = self._baseline(context) if dto.Agent.BASELINE in request.agents else None
             actual = self._run(context) if dto.Agent.SECOND_THOUGHT in request.agents else None
-            if actual is not None and not actual.delta.changed_beliefs:
+            if actual is not None and captured is not None and not actual.delta.changed_beliefs:
                 actual.delta = captured.cascade
         return dto.ChatTurnResponse(
             second_thought=self._save(context, dto.Agent.SECOND_THOUGHT, actual, traces),
             baseline=self._save(context, dto.Agent.BASELINE, baseline, []),
         )
 
-    def _conversation(self, context: _Context) -> _Turn:
+    def _conversation(self, context: _Context, *, baseline: bool = False) -> _Turn:
         purpose = context.purpose
         restricted = sum(
             purpose not in self._registry.attributes[attribute].allowed_purposes
@@ -154,20 +187,26 @@ class ChatTurn:
             for attribute in context.intent.attributes
             if attribute in self._registry.attributes
         )
-        if context.request.purpose is not None and restricted:
+        if not baseline and context.request.purpose is not None and restricted:
             return _refuse_purpose(None, restricted)
-        rows = {
-            attribute: [
-                belief
-                for belief in self._beliefs.projection.current(
-                    context.subject, context.now, attribute
-                )
-                if factual([belief])
-                and self._models is not None
-                and self._models.allows(context.subject, purpose, belief)
-            ][:1]
-            for attribute in context.intent.attributes
-        }
+        rows: dict[str, Sequence[dto.ReliedOn]] = {}
+        for attribute in context.intent.attributes:
+            if attribute not in self._registry.attributes:
+                continue
+            if baseline:
+                row = self._baseline_row(context, attribute)
+                rows[attribute] = [] if row is None else [row]
+            else:
+                rows[attribute] = [
+                    belief
+                    for belief in self._current(context, context.subject, attribute)
+                    if factual([belief])
+                    and purpose in belief.purposes
+                    and (
+                        self._models is None
+                        or self._models.allows(context.subject, purpose, belief)
+                    )
+                ][:1]
         checks = self._premises(context, rows)
         facts = [row for candidates in rows.values() for row in candidates]
         if facts:
@@ -294,8 +333,12 @@ class ChatTurn:
         checks = self._premises(context, rows)
         # New premises can be remembered as tentative assertions. Resolve and
         # verify decisions still use the independently supported candidates.
-        self._record_new_premises(context, checks, purpose)
-        gate, updated, delta = self._run_lookups(context, action, rows)
+        if context.persist:
+            self._record_new_premises(context, checks, purpose)
+            gate, updated, delta = self._run_lookups(context, action, rows)
+        else:
+            gate = self._gate.run(self._gate_request(context, action, rows, {}))
+            updated, delta = rows, dto.GraphDelta()
         if intent.kind == "order" and gate.decision.kind in _ACT:
             reorder = self._gate.run(self._gate_request(context, "reorder", updated, {}))
             gate = replace(
@@ -331,6 +374,11 @@ class ChatTurn:
                 _simple(None, dto.DecisionKind.REFUSE_PURPOSE, "purpose_not_allowed"),
                 "I can't use an address for this purpose.",
                 excluded=dto.Excluded(restricted=1),
+            )
+        if not context.persist:
+            return _Turn(
+                _simple(None, dto.DecisionKind.ASK, "confirm_address"),
+                "Should I update your delivery address?",
             )
         value = context.intent.premises[_ADDRESS]
         response = self._resolve.feedback(
@@ -370,10 +418,20 @@ class ChatTurn:
         slots = self._registry.actions[action].slots
         if action == "ship_order":
             slots += self._registry.actions["reorder"].slots
-        return {
-            slot: self._beliefs.projection.current(context.scope, context.now, slot)
-            for slot in slots
-        }
+        return {slot: self._current(context, context.scope, slot) for slot in slots}
+
+    def _current(
+        self, context: _Context, subject: str, attribute: str | None = None
+    ) -> list[dto.Belief]:
+        projection = self._beliefs.projection
+        if context.persist:
+            return projection.current(subject, context.now, attribute)
+        attributes = self._registry.attributes if attribute is None else (attribute,)
+        return [
+            row
+            for name in attributes
+            for row in projection.snapshot(subject, name, valid_at=context.now, tx_at=context.now)
+        ]
 
     @staticmethod
     def _permitted(
@@ -464,7 +522,7 @@ class ChatTurn:
     def _premises(
         self,
         context: _Context,
-        rows: Mapping[str, Sequence[dto.Belief]],
+        rows: Mapping[str, Sequence[dto.ReliedOn]],
     ) -> list[dto.PremiseCheck]:
         checks = []
         for slot, value in context.intent.premises.items():
@@ -531,13 +589,13 @@ class ChatTurn:
             return None, dto.GraphDelta(), []
         city = [
             row
-            for row in self._beliefs.projection.current(context.subject, context.now, "home_city")
+            for row in self._current(context, context.subject, "home_city")
             if context.purpose in row.purposes
         ]
         announced = [row for row in city if any(flag.code == "announced" for flag in row.flags)]
         if not announced:
             return None, dto.GraphDelta(), []
-        all_rows = self._beliefs.projection.current(context.subject, context.now)
+        all_rows = self._current(context, context.subject)
         affected = [
             row
             for row in all_rows
@@ -615,7 +673,7 @@ class ChatTurn:
     def _baseline(self, context: _Context) -> _Turn:
         kind = context.intent.kind
         if kind in {"question", "smalltalk"}:
-            return self._conversation(context)
+            return self._conversation(context, baseline=True)
         if kind == "address":
             return _Turn(
                 _simple(None, dto.DecisionKind.ACT, "address_acknowledged"),
@@ -728,7 +786,8 @@ class ChatTurn:
         action = decision.action
         hold = action == _REFUND and decision.kind == dto.DecisionKind.VERIFY
         if (
-            action is None
+            not context.persist
+            or action is None
             or (not hold and decision.kind not in _ACT)
             or gate.outcome == "decline_return"
         ):
@@ -817,9 +876,24 @@ class ChatTurn:
             and context.turn.status != "shredded"
         ):
             turn.reply, trace = self._models.phrase(
-                context.request, context.turn.id, receipt, turn.reply
+                context.request,
+                context.turn.id,
+                receipt,
+                turn.reply,
+                read_only=not context.persist,
             )
             receipt.llm.append(trace)
+        # A conversational baseline reply can come from the separate, naively
+        # erased projection. Keep those facts out of the evidence ledger.
+        isolated_baseline = (
+            agent == dto.Agent.BASELINE
+            and context.intent.kind in {"question", "smalltalk"}
+            and bool(turn.relied_on)
+        )
+        if not context.persist or isolated_baseline:
+            return dto.TurnResult(
+                reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
+            )
         with self._uow.transaction():
             reply = self._ingest.record_message(
                 dto.EventRequest(

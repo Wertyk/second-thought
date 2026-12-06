@@ -29,3 +29,10 @@ async def signing_key(engine: EngineDep) -> dto.SigningKey:
 @router.post("/api/leak-probe", response_model=dto.LeakProbeResponse, responses=NOT_FOUND)
 async def leak_probe(body: dto.LeakProbeRequest, engine: EngineDep) -> dto.LeakProbeResponse:
     return engine.leak_probe(body)
+
+
+@router.get("/api/leak-probe", response_model=dto.LeakProbeResponse, responses=NOT_FOUND)
+async def read_leak_probe(
+    subject: dto.NonEmpty, engine: EngineDep, receipt_id: dto.NonEmpty | None = None
+) -> dto.LeakProbeResponse:
+    return engine.leak_probe(dto.LeakProbeRequest(subject=subject, receipt_id=receipt_id))

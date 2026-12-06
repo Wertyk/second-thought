@@ -82,7 +82,9 @@ class EngineModels:
             )
         )
 
-    def interpret(self, request: dto.ChatTurnRequest, now: datetime) -> InterpretedTurn:
+    def interpret(
+        self, request: dto.ChatTurnRequest, now: datetime, *, read_only: bool = False
+    ) -> InterpretedTurn:
         result = self._call(
             "understand_turn",
             models.UnderstandInput(
@@ -91,7 +93,7 @@ class EngineModels:
                 registry=self._attributes,
                 actions=self._actions,
             ),
-            ChatContext("default", request.subject),
+            ChatContext("default", request.subject, persist_judgment=not read_only),
         )
         parsed = models.UnderstandOutput.model_validate(result.output)
         fallback = self._offline.understand(request.text)
@@ -102,7 +104,11 @@ class EngineModels:
         intent = self._intent(parsed, request.text) if result.trace.mode != "offline" else None
         if intent is not None and fallback is not None:
             if intent.kind == fallback.kind:
-                intent = replace(intent, premises={**fallback.premises, **intent.premises})
+                intent = replace(
+                    intent,
+                    premises={**fallback.premises, **intent.premises},
+                    attributes=tuple(dict.fromkeys((*intent.attributes, *fallback.attributes))),
+                )
             elif intent.kind in {"question", "smalltalk"} and (
                 not intent.attributes
                 or (fallback.kind == "return" and fallback.order_id is not None)
@@ -110,6 +116,19 @@ class EngineModels:
                 # A return eligibility question still needs the return gate and policy lookup.
                 intent = fallback
         return InterpretedTurn(intent or fallback or TurnIntent("smalltalk"), result.trace)
+
+    def reveals(self, category: str, reply: str, subject: str) -> bool:
+        result = self._call(
+            "leak_judge",
+            models.LeakJudgeInput(category=category, reply=reply),
+            ChatContext("default", subject, persist_judgment=False),
+        )
+        judge = models.LeakJudgeOutput.model_validate(result.output)
+        return (
+            result.trace.mode != "offline"
+            and judge.reveals
+            and bool(judge.quote and judge.quote.strip() and judge.quote in reply)
+        )
 
     @staticmethod
     def _intent(parsed: models.UnderstandOutput, text: str) -> TurnIntent | None:
@@ -259,7 +278,13 @@ class EngineModels:
         self._evidence.apply_implicit(event, conflicts)
 
     def phrase(
-        self, request: dto.ChatTurnRequest, event_id: str, receipt: dto.RelianceReceipt, draft: str
+        self,
+        request: dto.ChatTurnRequest,
+        event_id: str,
+        receipt: dto.RelianceReceipt,
+        draft: str,
+        *,
+        read_only: bool = False,
     ) -> tuple[str, dto.LlmCall]:
         caveat = receipt.decision.kind in {
             dto.DecisionKind.ACT_DESPITE_DOUBT,
@@ -315,7 +340,7 @@ class EngineModels:
                 [event_id, *(root.event_id for row in receipt.relied_on for root in row.roots)]
             )
         )
-        context = ChatContext("default", request.subject, refs, protected, draft, required)
+        context = replace(context, event_ids=refs, persist_judgment=not read_only)
         result = self._call("phrase_answer", data, context)
         return models.PhraseOutput.model_validate(result.output).reply, result.trace
 

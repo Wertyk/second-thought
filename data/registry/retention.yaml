@@ -1,0 +1,3 @@
+version: 1
+retention_days:
+  analytics: 30

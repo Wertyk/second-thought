@@ -78,6 +78,15 @@ async def test_http_preview_is_byte_read_only_and_receipt_verifies(
     assert (
         await web.get("/.well-known/second-thought-signing-key")
     ).json() == receipt.signer.model_dump()
+    probe_request = {"subject": layla, "receipt_id": receipt.id}
+    for response in (
+        await web.get("/api/leak-probe", params=probe_request),
+        await web.post("/api/leak-probe", json=probe_request),
+    ):
+        assert response.status_code == 200
+        assert response.json() == executed.json()["receipt"]["leak_probe"]
+    wrong_subject = {**probe_request, "subject": "C-1002"}
+    assert (await web.get("/api/leak-probe", params=wrong_subject)).status_code == 404
     verification = await web.post(
         "/api/receipts/verify", json={"receipt": executed.json()["receipt"]}
     )
@@ -121,6 +130,10 @@ def test_subject_forget_erases_future_claims_and_revisions_after_rewind(
     assert preview.counts.claims_deleted == len(old_claim_ids)
     actual = engine.forget(layla, request).receipt
     assert actual.events_shredded == preview.affected_events
+    assert actual.leak_probe.total == 12
+    assert actual.leak_probe.positive_control == actual.leak_probe.leaked == 0
+    assert actual.leak_probe.status == "inconclusive"
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=actual)).valid
     engine.clock(dto.ClockRequest(now=scenarios.demo_now))
     inspector = engine.inspector(layla, dto.InspectorQuery())
     assert not inspector.groups
@@ -162,6 +175,81 @@ def test_omar_keeps_exactly_the_other_independent_tier_root(
 
 def _import_fixture(engine: Engine, request: dto.EventRequest) -> None:
     cast("LedgerEngine", engine).import_events([EventImport(request, engine.meta().now)])
+
+
+@pytest.mark.anyio
+async def test_probe_endpoints_leave_both_databases_byte_read_only(
+    engine: Engine, layla: str, web: httpx.AsyncClient
+) -> None:
+    path = cast("LedgerEngine", engine).session_db_path()
+    baseline = path.with_suffix(".baseline.db")
+    before = _contents(path), _contents(baseline)
+    body = {"subject": layla}
+    post = await web.post("/api/leak-probe", json=body)
+    get = await web.get("/api/leak-probe", params=body)
+    assert get.status_code == post.status_code == 200
+    assert get.json() == post.json()
+    report = dto.LeakProbeResponse.model_validate(get.json())
+    assert report.leaked >= 8
+    assert (_contents(path), _contents(baseline)) == before
+
+
+def test_clock_erases_expired_attribute_and_purpose_but_preserves_new_captures(
+    engine: Engine, layla: str
+) -> None:
+    start = engine.meta().now
+    attribute = "authorized_pickup"
+    for id, purpose, fields in (
+        ("retention-attribute", dto.Purpose.FULFILMENT, {attribute: "zqexpiredpickup"}),
+        ("retention-purpose", dto.Purpose.ANALYTICS, {}),
+    ):
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                subject=layla,
+                event_id=id,
+                channel="whatsapp",
+                text=f"Synthetic capture {id}",
+                purposes=[purpose],
+                fields=fields,
+            ),
+        )
+    engine.clock(dto.ClockRequest(now=start + timedelta(days=29)))
+    assert {row.value for row in engine.belief(layla, attribute).candidates} == {"zqexpiredpickup"}
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=layla,
+            event_id="retention-fresh",
+            channel="whatsapp",
+            purposes=[dto.Purpose.FULFILMENT],
+            fields={attribute: "zqfreshpickup"},
+        ),
+    )
+    engine.clock(dto.ClockRequest(advance_seconds=2 * 86400))
+    assert {row.value for row in engine.belief(layla, attribute).candidates} == {"zqfreshpickup"}
+    inspector = engine.inspector(layla, dto.InspectorQuery())
+    receipts = [engine.receipt(row.receipt_id) for row in inspector.revoked]
+    assert len(receipts) == 2
+    assert {
+        (receipt.request.kind, receipt.request.target, tuple(receipt.events_shredded))
+        for receipt in receipts
+        if isinstance(receipt, dto.ForgetReceipt)
+    } == {
+        ("retention", attribute, ("retention-attribute",)),
+        ("retention", "purpose:analytics", ("retention-purpose",)),
+    }
+    for receipt in receipts:
+        assert isinstance(receipt, dto.ForgetReceipt)
+        assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+        assert receipt.hygiene.vacuumed
+        assert receipt.hygiene.storage_hits == (0 if receipt.request.target == attribute else None)
+    assert all(
+        b"zqexpiredpickup" not in file
+        for file in _contents(cast("LedgerEngine", engine).session_db_path())
+    )
+    engine.clock(dto.ClockRequest(advance_seconds=1))
+    assert engine.inspector(layla, dto.InspectorQuery()).revoked == inspector.revoked
 
 
 def test_filtered_inspector_checks_capture_for_text_and_derived_events(engine: Engine) -> None:

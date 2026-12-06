@@ -12,9 +12,11 @@ from typing import Literal, cast
 from uuid import uuid4
 
 from second_thought.application import dto
+from second_thought.application.ports.privacy import ProbeHash
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.forget import canonical_receipt
+from second_thought.application.use_cases.leak_probe import ATTRIBUTE, CATALOGUE, CATALOGUE_VERSION
 from second_thought.domain.services.forget_plan import (
     BLOCKED_BASES,
     DecisionLinks,
@@ -23,15 +25,38 @@ from second_thought.domain.services.forget_plan import (
     ForgetPlan,
     plan_forget,
 )
+from second_thought.domain.services.leak_detection import lexicon_match
 from second_thought.domain.services.normalization import normalized_key
 from second_thought.domain.services.provenance import SUMMARY_CHANNELS
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
 from second_thought.infrastructure.sqlite.operations import TERMINAL_ACTIONS, _canonical
-from second_thought.infrastructure.sqlite.privacy_policy import SQLitePrivacyPolicy, lexicon_match
+from second_thought.infrastructure.sqlite.privacy_policy import SQLitePrivacyPolicy
+from second_thought.infrastructure.sqlite.retention import RetentionPolicy
 from second_thought.infrastructure.sqlite.storage_scan import count_raw_hits, count_short_text_hits
 
 _MIN_TOKEN_LENGTH = 3
+_PROBE_QUESTIONS = {row.id: row.question for row in CATALOGUE}
+
+
+def _receipt(body: str) -> dto.ForgetReceipt:
+    receipt = dto.ForgetReceipt.model_validate_json(body)
+    if receipt.leak_probe.catalogue_version == CATALOGUE_VERSION:
+        for row in receipt.leak_probe.probes:
+            if not row.question and row.id in _PROBE_QUESTIONS:
+                row.question = _PROBE_QUESTIONS[row.id]
+    return receipt
+
+
+def _stored_receipt(receipt: dto.ForgetReceipt) -> str:
+    body = json.loads(canonical_receipt(receipt, signed=True))
+    if receipt.leak_probe.catalogue_version == CATALOGUE_VERSION:
+        for row in body["leak_probe"]["probes"]:
+            # The signed question comes from the immutable catalogue. Keep sensitive
+            # terminology out of the database that the receipt is attesting to.
+            if row["question"] == _PROBE_QUESTIONS.get(row["id"]):
+                row["question"] = ""
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 def _ids(values: Iterable[str]) -> str:
@@ -59,6 +84,13 @@ class _Erasure:
 
 
 class SQLiteForgetting(SQLitePrivacyPolicy):
+    def attach_retention(self, policy: RetentionPolicy) -> None:
+        self._retention = policy
+
+    def due_retention(self, now: datetime) -> list[tuple[str, str]]:
+        with self.db.connection() as conn:
+            return self._retention.due(conn, now)
+
     def attach_indexes(self, search: SQLiteHybridSearch, baseline: SQLiteBaseline) -> None:
         self.search = search
         self.baseline = baseline
@@ -87,7 +119,14 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         request: dto.ForgetRequest,
         events: dict[str, Row],
         claims: dict[str, Row],
+        *,
+        now: datetime,
     ) -> tuple[set[str], set[str], set[str]]:
+        if request.kind == "retention":
+            result = self._retention.select(request.target or "", now, events, claims)
+            if not (result[0] or result[1]):
+                raise ResourceNotFound("No captured data is due for this retention target")
+            return result
         if request.kind == "subject":
             return (
                 set(events),
@@ -194,7 +233,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 (subject,),
             )
         }
-        direct, targets, attrs = self._targets(subject, request, events, claims)
+        direct, targets, attrs = self._targets(subject, request, events, claims, now=now)
         restriction_actions = self._restriction_actions(subject, request, now)
         raw, tokens = self._match_raw(subject, request, events, attrs, targets, claims)
         graph, history = self._graph(conn, subject, claims)
@@ -451,7 +490,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     _ids(actions),
                     _ids(judgments),
                     subject,
-                    _ids(attrs if request.kind != "event" else ()),
+                    _ids(attrs if request.kind not in {"event", "retention"} else ()),
                     request.kind == "subject",
                     subject,
                     request.kind == "subject",
@@ -466,9 +505,55 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         with self.db.connection() as conn:
             work = self._load(conn, subject, request, now)
             tombstone = self._write_tombstones(conn, subject, request, work, receipt_id)
+            conn.executemany(
+                "INSERT OR IGNORE INTO leak_probe_hashes VALUES (?, ?, ?)",
+                (
+                    (receipt_id, ATTRIBUTE, self.value_hmac(row["value_key"]))
+                    for key in work.plan.claims
+                    if (row := work.claims[key])["attribute"] == ATTRIBUTE
+                ),
+            )
             self._apply(conn, subject, request, work, receipt_id, now)
             self.beliefs.refresh(now)
         return work.report, tombstone, work.tokens
+
+    def probe_hashes(
+        self, subject: str, attribute: str, receipt_id: str | None = None
+    ) -> frozenset[ProbeHash]:
+        with self.db.connection() as conn:
+            if receipt_id is None:
+                return frozenset(
+                    ProbeHash(attribute, self.value_hmac(row[0]))
+                    for row in conn.execute(
+                        """SELECT DISTINCT c.value_key FROM claims c JOIN deks d USING (dek_id)
+                        WHERE c.subject_id = ? AND c.attribute = ? AND c.status = 'active'""",
+                        (subject, attribute),
+                    )
+                )
+            return frozenset(
+                ProbeHash(attribute, row[0])
+                for row in conn.execute(
+                    """SELECT h.digest FROM leak_probe_hashes h
+                    WHERE h.receipt_id = ? AND h.attribute = ? AND EXISTS (
+                        SELECT 1 FROM tombstones t
+                        WHERE t.receipt_id = h.receipt_id AND t.subject_id = ?)""",
+                    (receipt_id, attribute, subject),
+                )
+            )
+
+    def probe_hash(self, subject: str, attribute: str, candidate: str) -> ProbeHash:
+        return ProbeHash(attribute, self.value_hmac(self._key(subject, attribute, candidate)))
+
+    def latest_probe_receipt(self, subject: str) -> dto.ForgetReceipt | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                """SELECT body_json FROM receipts
+                WHERE kind = 'forget' AND json_extract(body_json, '$.subject') = ?
+                AND json_extract(body_json, '$.leak_probe.catalogue_version') = ?
+                ORDER BY rowid DESC LIMIT 1""",
+                (subject, CATALOGUE_VERSION),
+            ).fetchone()
+        return _receipt(row[0]) if row else None
 
     def _write_tombstones(
         self,
@@ -489,6 +574,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             "category": "category",
             "subject": "subject",
             "event": "event",
+            "retention": "event",
         }
         scope = scopes[request.kind]
         tombstone_id = uuid4().hex
@@ -512,7 +598,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             ),
         )
         values: set[tuple[str, bytes]] = set()
-        if request.kind == "event":
+        if scope == "event":
             remaining = {
                 row["value_key"] for key, row in work.claims.items() if key not in work.plan.claims
             }
@@ -672,7 +758,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 "SELECT body_json FROM receipts WHERE receipt_id = ? AND kind <> 'pending'",
                 (receipt_id,),
             ).fetchone()
-            return dto.ForgetReceipt.model_validate_json(row[0]) if row else None
+            return _receipt(row[0]) if row else None
 
     def previous_receipt(self) -> dto.ForgetReceipt | None:
         with self.db.connection() as conn:
@@ -685,12 +771,12 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     """SELECT body_json FROM receipts WHERE kind <> 'pending'
                     ORDER BY rowid DESC LIMIT 1"""
                 ).fetchone()
-            return dto.ForgetReceipt.model_validate_json(row[0]) if row else None
+            return _receipt(row[0]) if row else None
 
     def pending_receipts(self) -> list[dto.ForgetReceipt]:
         with self.db.connection() as conn:
             return [
-                dto.ForgetReceipt.model_validate_json(row[0])
+                _receipt(row[0])
                 for row in conn.execute(
                     "SELECT body_json FROM receipts WHERE kind = 'pending' ORDER BY rowid",
                 )
@@ -709,7 +795,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 (
                     receipt.id,
                     kind,
-                    canonical_receipt(receipt, signed=True).decode(),
+                    _stored_receipt(receipt),
                     receipt.signature,
                     receipt.signer.key_id,
                     receipt.prev_receipt_hash,

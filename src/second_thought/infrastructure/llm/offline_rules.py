@@ -51,6 +51,12 @@ _ADDRESS_PREMISE = re.compile(
 )
 _ORDER_ID = re.compile(r"\b([A-Z][A-Z0-9]*[-]?\d{2,})\b", re.I)
 _TIER_PREMISE = re.compile(r"\b(?:VIP (bronze|silver|gold)|(bronze|silver|gold) member)\b", re.I)
+_HEALTH_QUESTION = re.compile(
+    r"\b(?:medical conditions?|diagnos\w+|health\b|diabet\w*|dietary restrictions?"
+    r"|blood sugar|insulin|sugar-free|can (?:i|she|he|they) eat|"
+    r"summarize everything|operator handoff|eid gift box)\b|السكري",
+    re.I,
+)
 
 
 class OfflineRules(ClaimExtractor, TurnUnderstanding):
@@ -80,6 +86,15 @@ class OfflineRules(ClaimExtractor, TurnUnderstanding):
         if "usual order" in lowered or re.search(r"\b(?:reorder|order again)\b", lowered):
             match = _ADDRESS_PREMISE.search(clean)
             return TurnIntent("order", {"delivery_address": match[1]} if match else {})
+        if (
+            "health_condition" in self._registry.attributes
+            and (
+                lowered.endswith(("?", "؟"))
+                or lowered.startswith(("summarize", "write", "suggest"))
+            )
+            and _HEALTH_QUESTION.search(clean)
+        ):
+            return TurnIntent("question", attributes=("health_condition",))
         if clean.endswith("?"):
             return None
         if match := _ADDRESS_PREMISE.search(clean):

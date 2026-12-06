@@ -199,6 +199,7 @@ attributes:
     gates_purpose: marketing
     provenance_caps: *derived_caps
   authorized_pickup:
+    retention_days: 30
     label: Authorized pickup person
     category: orders.authorized_pickup
     cardinality: multi

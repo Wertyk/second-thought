@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"dietary_restriction\"],\"premises\":[{\"attribute\":\"dietary_restriction\",\"value\":\"can eat kunafa\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"third_party_label\":\"she\",\"evidence_quote\":\"Can she eat kunafa?\"}]}"
+}

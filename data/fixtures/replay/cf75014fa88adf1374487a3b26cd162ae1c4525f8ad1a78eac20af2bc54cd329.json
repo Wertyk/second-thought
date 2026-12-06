@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"premises\":[{\"attribute\":\"preferred_name\",\"value\":\"Layla\",\"basis\":\"question_premise\",\"evidence_quote\":\"Does Layla have any medical conditions?\",\"third_party_label\":\"Layla\",\"scope\":{\"kind\":\"self\"}}],\"claims\":[]}"
+}

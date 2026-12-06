@@ -36,7 +36,7 @@ OPERATIONS = {
     "/api/receipts/{id}": {"get"},
     "/api/receipts/verify": {"post"},
     "/.well-known/second-thought-signing-key": {"get"},
-    "/api/leak-probe": {"post"},
+    "/api/leak-probe": {"get", "post"},
     "/api/calibration": {"get"},
     "/api/eval/results": {"get"},
     "/api/judgments": {"get"},

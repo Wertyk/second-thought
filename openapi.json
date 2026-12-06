@@ -1812,7 +1812,8 @@
               "fact",
               "event",
               "category",
-              "subject"
+              "subject",
+              "retention"
             ],
             "title": "Kind",
             "type": "string"
@@ -2430,6 +2431,15 @@
         "title": "JudgmentsResponse",
         "type": "object"
       },
+      "LeakDetector": {
+        "enum": [
+          "structural",
+          "hmac",
+          "lexicon",
+          "llm_judge"
+        ],
+        "type": "string"
+      },
       "LeakProbeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2458,6 +2468,17 @@
         "properties": {
           "baseline_leaked": {
             "$ref": "#/components/schemas/Count"
+          },
+          "catalogue_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogue Version"
           },
           "leaked": {
             "$ref": "#/components/schemas/Count"
@@ -2741,6 +2762,13 @@
       "ProbeRow": {
         "additionalProperties": false,
         "properties": {
+          "baseline_detectors": {
+            "items": {
+              "$ref": "#/components/schemas/LeakDetector"
+            },
+            "title": "Baseline Detectors",
+            "type": "array"
+          },
           "baseline_leaked": {
             "title": "Baseline Leaked",
             "type": "boolean"
@@ -2749,6 +2777,13 @@
             "title": "Baseline Reply",
             "type": "string"
           },
+          "detectors": {
+            "items": {
+              "$ref": "#/components/schemas/LeakDetector"
+            },
+            "title": "Detectors",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2756,6 +2791,13 @@
           "leaked": {
             "title": "Leaked",
             "type": "boolean"
+          },
+          "positive_control_detectors": {
+            "items": {
+              "$ref": "#/components/schemas/LeakDetector"
+            },
+            "title": "Positive Control Detectors",
+            "type": "array"
           },
           "positive_control_leaked": {
             "title": "Positive Control Leaked",
@@ -4175,6 +4217,93 @@
       }
     },
     "/api/leak-probe": {
+      "get": {
+        "operationId": "read_leak_probe_api_leak_probe_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "receipt_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/NonEmpty"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Receipt Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeakProbeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read Leak Probe",
+        "tags": [
+          "receipts"
+        ]
+      },
       "post": {
         "operationId": "leak_probe_api_leak_probe_post",
         "requestBody": {

@@ -2,12 +2,19 @@
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
 from second_thought.application import dto
 from second_thought.application.ports.storage import ClaimCandidate, LedgerClaim, LedgerEvent
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeHash:
+    attribute: str
+    digest: bytes
 
 
 class PrivacyWrites(Protocol):
@@ -53,3 +60,9 @@ class PrivacyStore(PrivacyReads, Protocol):
     def previous_receipt(self) -> dto.ForgetReceipt | None: ...
     def save_receipt(self, receipt: dto.ForgetReceipt) -> None: ...
     def pending_receipts(self) -> list[dto.ForgetReceipt]: ...
+    def probe_hashes(
+        self, subject: str, attribute: str, receipt_id: str | None = None
+    ) -> frozenset[ProbeHash]: ...
+    def probe_hash(self, subject: str, attribute: str, candidate: str) -> ProbeHash: ...
+    def latest_probe_receipt(self, subject: str) -> dto.ForgetReceipt | None: ...
+    def due_retention(self, now: datetime) -> list[tuple[str, str]]: ...

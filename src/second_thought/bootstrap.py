@@ -27,6 +27,7 @@ from second_thought.application.use_cases.decide_action import DecideAction
 from second_thought.application.use_cases.engine import Engine, ResourceNotFound
 from second_thought.application.use_cases.forget import Forget, canonical_receipt
 from second_thought.application.use_cases.ingest_event import IngestEvent
+from second_thought.application.use_cases.leak_probe import LeakProbe
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
@@ -84,6 +85,7 @@ from second_thought.infrastructure.sqlite.forgetting import SQLiteForgetting
 from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
+from second_thought.infrastructure.sqlite.retention import RetentionPolicy, load_purpose_retention
 
 __all__ = [
     "EngineMode",
@@ -398,6 +400,14 @@ def _assemble_ledger(  # noqa: PLR0913
     )
     privacy = SQLiteForgetting(database, store, vault, registry, projection, operations)
     privacy.attach_indexes(search, baseline)
+    privacy.attach_retention(
+        RetentionPolicy(
+            registry,
+            load_purpose_retention(_catalog_directory(DEFAULT_REGISTRY_DIR) / "retention.yaml")
+            if policy is None
+            else None,
+        )
+    )
     projection.rebuild(clock.now())
     if policy is None:
         search.refresh_local()
@@ -431,8 +441,6 @@ def _assemble_ledger(  # noqa: PLR0913
             for record in records:
                 simulator.upsert(record)
     beliefs = ReadBeliefs(projection, clock, registry, database, customers, privacy=privacy)
-    forget = Forget(privacy, beliefs, clock, signer or DemoSigner())
-    forget.recover()
     resolve = ResolveEvidence(ingest, beliefs, operations, simulator, registry, clock, database)
     gate_type = {"naive": NaiveGate, "always-verify": AlwaysVerifyGate}.get(
         policy or "", DecideAction
@@ -450,6 +458,9 @@ def _assemble_ledger(  # noqa: PLR0913
         database,
         models=models,
     )
+    probes = LeakProbe(privacy, turns, registry, models.reveals if models else None)
+    forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), probes=probes)
+    forget.expire()
 
     def runtime_meta(base: dto.MetaResponse) -> dto.MetaResponse:
         if runtime is None or adapters is None:
@@ -563,13 +574,12 @@ def record_replay(budget_usd: Decimal) -> int:
                 )
                 engine.import_events(scenarios.imports)
                 engines.append(engine)
-            rows = [row for row in record_cases(scenarios, engines, cases) if row.mode == "live"]
+            record_cases(scenarios, engines, cases)
         finally:
             loop.close()
     print(
-        f"Live calls {len(rows)} | input tokens {sum(row.input_tokens for row in rows)} | "
-        f"output tokens {sum(row.output_tokens for row in rows)} | "
-        f"estimated cost ${sum(row.cost_usd for row in rows):.6f}"
+        f"Live calls {recorder.calls} | input tokens {recorder.input_tokens} | "
+        f"output tokens {recorder.output_tokens} | estimated cost ${recorder.cost:.6f}"
     )
     count = recorder.save(RECORDING)
     print(f"Recorded {count} unique scenario inputs.")
@@ -577,9 +587,7 @@ def record_replay(budget_usd: Decimal) -> int:
 
 
 def export_replay() -> int:
-    count = export_recording(
-        RECORDING, _FIXTURES / "replay", manifest=_FIXTURES / "recorded_keys.json"
-    )
+    count = export_recording(RECORDING, _FIXTURES / "replay")
     print(f"Exported {count} replay fixtures.")
     return 0
 

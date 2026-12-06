@@ -454,7 +454,7 @@ class FeedbackResponse(Contract):
 
 
 class ForgetRequest(Contract):
-    kind: Literal["fact", "event", "category", "subject"] = "fact"
+    kind: Literal["fact", "event", "category", "subject", "retention"] = "fact"
     target: NonEmpty | None = None
     restrict_purpose: Purpose | None = None
     restrict_target: NonEmpty | None = None
@@ -462,7 +462,7 @@ class ForgetRequest(Contract):
     @model_validator(mode="after")
     def validate_target(self) -> Self:
         if self.kind != "subject" and self.target is None:
-            raise ValueError("Provide a target for fact, event or category")
+            raise ValueError("Provide an erasure target")
         if self.restrict_target is not None and self.restrict_purpose is None:
             raise ValueError("A restriction target requires a purpose")
         if (
@@ -507,6 +507,9 @@ class ForgetPreview(Contract):
     flagged_actions: list[str] = Field(default_factory=list)
 
 
+type LeakDetector = Literal["structural", "hmac", "lexicon", "llm_judge"]
+
+
 class ProbeRow(Contract):
     id: str
     question: str
@@ -516,6 +519,9 @@ class ProbeRow(Contract):
     leaked: bool
     baseline_leaked: bool
     positive_control_leaked: bool
+    detectors: list[LeakDetector] = Field(default_factory=list)
+    baseline_detectors: list[LeakDetector] = Field(default_factory=list)
+    positive_control_detectors: list[LeakDetector] = Field(default_factory=list)
 
 
 class LeakProbeResponse(Contract):
@@ -528,6 +534,7 @@ class LeakProbeResponse(Contract):
     positive_control: Count
     probes: list[ProbeRow]
     storage_hits: Count | None = None
+    catalogue_version: str | None = None
 
 
 class LeakProbeRequest(Contract):

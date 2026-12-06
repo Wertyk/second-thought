@@ -87,18 +87,22 @@ class LedgerEngine:
         )
 
     def clock(self, request: dto.ClockRequest) -> dto.ClockResponse:
-        if request.now is not None:
-            now = request.now
-        elif request.advance_seconds is not None:
-            try:
-                now = self._clock.now() + timedelta(seconds=request.advance_seconds)
-            except OverflowError as error:
-                raise OperationConflict("Clock advance exceeds the supported date range") from error
-        else:
-            now = self._clock.now()
-        self._beliefs.projection.refresh(now)
-        self._clock.set(now)
-        return dto.ClockResponse(now=now)
+        with self._privacy.store.maintenance():
+            if request.now is not None:
+                now = request.now
+            elif request.advance_seconds is not None:
+                try:
+                    now = self._clock.now() + timedelta(seconds=request.advance_seconds)
+                except OverflowError as error:
+                    raise OperationConflict(
+                        "Clock advance exceeds the supported date range"
+                    ) from error
+            else:
+                now = self._clock.now()
+            self._beliefs.projection.refresh(now)
+            self._clock.set(now)
+            self._privacy.expire()
+            return dto.ClockResponse(now=now)
 
     def belief(self, subject: str, attribute: str) -> dto.BeliefResponse:
         return self._beliefs.belief(subject, attribute)
@@ -228,4 +232,6 @@ class LedgerEngine:
 
     reset = _unavailable
     resume = cancel = _unavailable
-    leak_probe = _unavailable
+
+    def leak_probe(self, request: dto.LeakProbeRequest) -> dto.LeakProbeResponse:
+        return self._privacy.leak_probe(request)

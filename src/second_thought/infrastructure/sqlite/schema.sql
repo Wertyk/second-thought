@@ -334,6 +334,13 @@ CREATE TABLE IF NOT EXISTS tombstones (
     receipt_id TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS leak_probe_hashes (
+    receipt_id TEXT NOT NULL,
+    attribute TEXT NOT NULL,
+    digest BLOB NOT NULL,
+    PRIMARY KEY (receipt_id, attribute, digest)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS restrictions (
     restriction_id TEXT PRIMARY KEY NOT NULL,
     subject_id TEXT NOT NULL,

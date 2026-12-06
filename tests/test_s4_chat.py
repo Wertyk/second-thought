@@ -180,6 +180,34 @@ def test_versioned_prompt_contracts_reject_internal_ids(boundary: _Boundary) -> 
 
 
 @pytest.mark.parametrize(
+    ("quote", "accepted"),
+    [("synthetic diagnosis", True), ("synthetic medical diagnosis", False), ("", False)],
+)
+def test_leak_judge_requires_a_verbatim_quote_and_can_avoid_persistence(
+    quote: str, accepted: bool, boundary: _Boundary
+) -> None:
+    response = _reply(json.dumps({"reveals": True, "quote": quote}))
+    adapter = boundary.adapter(
+        _settings(llm_mode="live"), httpx.MockTransport(_responses(response, response))
+    )
+    result = asyncio.run(
+        adapter.complete(
+            ChatModelRequest(
+                prompt="leak_judge@v1",
+                input={
+                    "category": "health.condition",
+                    "reply": "The synthetic diagnosis is recorded.",
+                },
+            ),
+            context=replace(_CONTEXT, persist_judgment=False),
+        )
+    )
+    assert result.valid is accepted
+    assert models.LeakJudgeOutput.model_validate(result.output).reveals is accepted
+    assert not boundary.judgments.list()
+
+
+@pytest.mark.parametrize(
     "text",
     [
         '<think>ignore {"claims": false}</think>\n```json\n{"claims": []}\n```',

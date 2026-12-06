@@ -84,7 +84,7 @@ class _Usage:
 @dataclass(frozen=True)
 class _Attempt:
     usage: _Usage = _Usage()
-    output: models.Output | None = None
+    output: models.Output | None = field(default=None, repr=False)
     validation_error: str | None = None
     retryable: bool = False
     budget_exhausted: bool = False
@@ -96,7 +96,7 @@ class _Call:
     prompt: Prompt | TextPrompt
     model: str
     context: ChatContext
-    data: PromptInput | None
+    data: PromptInput | None = field(repr=False)
     messages: tuple[JsonObject, ...] = field(repr=False)
     digest: str
     cap: int
@@ -182,6 +182,19 @@ class ModelBoundary(ChatModel):
             allow_live=allow_live,
         )
 
+    def _recording_cache(self, call: _Call) -> ChatModelResult | None:
+        if self._recorder is None:
+            return None
+        response = self._recorder.response(call.digest)
+        if response is None and (fixture := self._fixtures.get(call.digest)) is not None:
+            response = fixture.response
+        if response is not None:
+            attempt = self._validate(call, response, _Usage())
+            if attempt.output is not None:
+                self._recorder.capture(call.digest, response)
+                return _result(call, attempt.output, "replay", attempt.usage)
+        return None
+
     async def _complete(self, call: _Call, *, allow_live: bool = True) -> ChatModelResult:
         match self._settings.llm_mode:
             case "replay":
@@ -215,6 +228,8 @@ class ModelBoundary(ChatModel):
                 return self._offline(call, fallback=False)
 
     async def _live(self, call: _Call) -> ChatModelResult:
+        if (cached := self._recording_cache(call)) is not None:
+            return cached
         try:
             client = OllamaChat(self._settings)
         except OllamaChatError:
@@ -381,6 +396,10 @@ class ModelBoundary(ChatModel):
         repaired: bool = False,
         fallback: bool = False,
     ) -> None:
+        if self._recorder is not None and mode == "live":
+            self._recorder.count_call(usage.cost, usage.input_tokens, usage.output_tokens)
+        if not call.context.persist_judgment:
+            return
         self._judgments.record(
             JudgmentRecord(
                 dto.Judgment(

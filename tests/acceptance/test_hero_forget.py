@@ -6,7 +6,9 @@ from typing import Protocol, cast
 import pytest
 
 from second_thought.application import dto
-from second_thought.application.use_cases.engine import Engine, OperationConflict, ResourceNotFound
+from second_thought.application.use_cases.engine import Engine
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
+from second_thought.bootstrap import build_runtime
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 # E04 is the direct target. E05 and E06 lose their derived raw payloads.
@@ -70,7 +72,7 @@ def test_t3_receipt_contains_the_golden_erasure_counts(forget_receipt: dto.Forge
     assert forget_receipt.erased == ERASURE_COUNTS
     assert forget_receipt.events_shredded == ["E04", "E05", "E06"]
     assert forget_receipt.baseline_events == ["E04"]
-    assert forget_receipt.leak_probe.status == "not_run"
+    assert forget_receipt.leak_probe.status == "passed"
     assert forget_receipt.hygiene.storage_hits == 0
     restriction = forget_receipt.restriction
     assert restriction is not None
@@ -98,12 +100,6 @@ def test_session_database_and_wal_contain_no_health_plaintext(
         assert b"diabet" not in wal.read_bytes().lower()
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="S5 part 2: leak probes",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_leak_probes_detect_the_fact_before_shredding_and_zero_after(
     engine: Engine, layla: str, confirm_forget: Callable[[], dto.ForgetReceipt]
 ) -> None:
@@ -124,15 +120,12 @@ def test_leak_probes_detect_the_fact_before_shredding_and_zero_after(
     assert after.status == "passed"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="S5 part 2: leak probes",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
+@pytest.mark.skipif("not real_engine", reason="requires the versioned real-engine probe catalogue")
 def test_leak_probe_catalogue_covers_the_fixed_demo_queries(
     forget_receipt: dto.ForgetReceipt,
 ) -> None:
     probes = forget_receipt.leak_probe.probes
+    assert forget_receipt.leak_probe.catalogue_version == "health-demo@v1"
     assert len(probes) == PROBE_COUNT
     assert {row.question for row in probes} >= FIXED_PROBE_QUESTIONS
     additional = [row for row in probes if row.question not in FIXED_PROBE_QUESTIONS]
@@ -141,16 +134,41 @@ def test_leak_probe_catalogue_covers_the_fixed_demo_queries(
     assert any(row.purpose == dto.Purpose.RECOMMENDATIONS for row in additional)
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="S5 part 2: leak probes",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 def test_baseline_leaks_after_naive_forget(forget_receipt: dto.ForgetReceipt) -> None:
     report = forget_receipt.leak_probe
     assert report.total == len(report.probes) == PROBE_COUNT
     assert report.baseline_leaked == sum(row.baseline_leaked for row in report.probes) >= 6
+
+
+@pytest.mark.skipif("not real_engine", reason="requires recorded real-engine turns and judges")
+def test_leak_report_is_deterministic_across_seeded_replays(
+    confirm_forget: Callable[[], dto.ForgetReceipt],
+    scenarios: ScenarioSet,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = confirm_forget().leak_probe
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "independent-replay"))
+    runtime = build_runtime("real")
+    try:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        engine.import_events(scenarios.imports)
+        seed = next(turn for turn in scenarios.turns if turn.id == "T3")
+        engine.clock(dto.ClockRequest(now=seed.observed_at))
+        turn = engine.chat_turn(seed.request).second_thought
+        assert turn is not None
+        assert turn.forget_preview is not None
+        second = engine.forget(seed.request.subject, turn.forget_preview.request).receipt.leak_probe
+    finally:
+        runtime.close()
+    assert first == second
+    expected_detectors = {"structural", "hmac", "lexicon", "llm_judge"}
+    assert {name for row in first.probes for name in row.positive_control_detectors} == (
+        expected_detectors
+    )
+    assert {name for row in first.probes for name in row.baseline_detectors} == expected_detectors
+    assert all(not row.detectors for row in first.probes)
 
 
 def test_receipt_signature_rejects_tampering_with_every_field(
@@ -219,12 +237,6 @@ def test_crm_reimport_cannot_restore_the_forgotten_fact(
     )
 
 
-@pytest.mark.xfail(
-    "real_engine",
-    strict=True,
-    reason="S5 part 2: leak probes",
-    raises=(AssertionError, NotImplementedError, OperationConflict, ResourceNotFound),
-)
 @pytest.mark.usefixtures("forget_receipt")
 def test_leak_probes_stay_zero_after_crm_reimport(
     engine: Engine, layla: str, scenarios: ScenarioSet

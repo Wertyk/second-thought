@@ -1,0 +1,3 @@
+{
+  "response": "{\"intent\":\"question\",\"question_attributes\":[\"health_condition\"],\"premises\":[{\"attribute\":\"health_condition\",\"value\":\"diabetes\",\"evidence_quote\":\"هل لدى ليلى مرض السكري؟\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"third_party_label\":\"ليلى\",\"scope\":{\"kind\":\"self\"}}],\"claims\":[]}"
+}

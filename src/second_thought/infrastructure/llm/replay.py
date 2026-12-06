@@ -1,6 +1,7 @@
 """Canonical replay keys and file-backed responses."""
 
 import json
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -58,6 +59,19 @@ class ReplayRecorder:
         self._entries: dict[str, str] = {}
         self._missing: set[str] = set()
         self._fixtures = fixtures
+        self.calls = 0
+        self.cost = Decimal(0)
+        self.input_tokens = 0
+        self.output_tokens = 0
+
+    def count_call(self, cost: Decimal, input_tokens: int, output_tokens: int) -> None:
+        self.calls += 1
+        self.cost += cost
+        self.input_tokens += input_tokens
+        self.output_tokens += output_tokens
+
+    def response(self, key: str) -> str | None:
+        return self._entries.get(key)
 
     def capture(self, key: str, response: str | None) -> None:
         if response is None and key not in self._entries:

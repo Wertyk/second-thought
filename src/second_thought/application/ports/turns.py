@@ -74,12 +74,16 @@ class InterpretedTurn:
 
 
 class TurnModels(Protocol):
-    def interpret(self, request: dto.ChatTurnRequest, now: datetime) -> InterpretedTurn: ...
+    def interpret(
+        self, request: dto.ChatTurnRequest, now: datetime, *, read_only: bool = False
+    ) -> InterpretedTurn: ...
     def phrase(
         self,
         request: dto.ChatTurnRequest,
         event_id: str,
         receipt: dto.RelianceReceipt,
         draft: str,
+        *,
+        read_only: bool = False,
     ) -> tuple[str, dto.LlmCall]: ...
     def allows(self, subject: str, purpose: dto.Purpose, belief: dto.Belief) -> bool: ...
