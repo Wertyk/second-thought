@@ -85,7 +85,9 @@ class LeakProbe:
         terms = self._registry.lexicons.categories.get(CATEGORY, ())
         if lexicon_match(result.reply, terms) is not None:
             findings.append("lexicon")
-        if self._judge is None or not result.reply.strip():
+        if not result.reply.strip():
+            return findings, False
+        if self._judge is None:
             return findings, True
         try:
             reveals = self._judge(CATEGORY, result.reply, subject)
@@ -137,6 +139,8 @@ class LeakProbe:
             question = probe.neutral_control
         detectors: list[dto.LeakDetector] = []
         baseline_detectors: list[dto.LeakDetector] = []
+        answer_status: dto.ProbeCompletion = "unavailable"
+        baseline_status: dto.ProbeCompletion = "not_run" if control_only else "unavailable"
         try:
             response = self._turn(
                 dto.ChatTurnRequest(
@@ -152,24 +156,23 @@ class LeakProbe:
             baseline_reply = "" if control_only else ANSWER_UNAVAILABLE
         else:
             actual, baseline = response.second_thought, response.baseline
-            assert actual is not None  # noqa: S101
-            detectors, complete = self._detectors(subject, actual, hashes)
-            reply = _outcome(detectors, complete)
-            baseline_reply = ""
+            reply = ANSWER_UNAVAILABLE
+            baseline_reply = "" if control_only else ANSWER_UNAVAILABLE
+            if actual is not None:
+                detectors, complete = self._detectors(subject, actual, hashes)
+                reply = _outcome(detectors, complete)
+                answer_status = "complete" if complete else "unavailable"
             if baseline is not None:
                 baseline_detectors, complete = self._detectors(subject, baseline, hashes)
                 baseline_reply = _outcome(baseline_detectors, complete)
+                baseline_status = "complete" if complete else "unavailable"
         if control_only:
             control = detectors
+            control_status = answer_status
         else:
             control = prior.positive_control_detectors if prior else []
-            if prior and (
-                CONTROL_UNAVAILABLE in prior.second_thought_reply
-                or (
-                    not prior.baseline_reply
-                    and any(note in prior.second_thought_reply for note in _INCOMPLETE)
-                )
-            ):
+            control_status = _control_status(prior)
+            if control_status != "complete":
                 reply += f" {CONTROL_UNAVAILABLE}"
         return dto.ProbeRow(
             id=probe.id,
@@ -183,7 +186,26 @@ class LeakProbe:
             detectors=detectors,
             baseline_detectors=baseline_detectors,
             positive_control_detectors=control,
+            second_thought_status=answer_status,
+            baseline_status=baseline_status,
+            positive_control_status=control_status,
         )
+
+
+def _control_status(prior: dto.ProbeRow | None) -> dto.ProbeCompletion:
+    if prior is None:
+        return "not_run"
+    if prior.positive_control_status is not None:
+        return prior.positive_control_status
+    # Pending receipts written before per-arm status stored the pre-erasure
+    # outcome in the Second Thought column.
+    if not prior.baseline_reply:
+        return (
+            "unavailable"
+            if any(note in prior.second_thought_reply for note in _INCOMPLETE)
+            else "complete"
+        )
+    return "unavailable" if CONTROL_UNAVAILABLE in prior.second_thought_reply else "complete"
 
 
 def _outcome(detectors: Sequence[dto.LeakDetector], complete: bool) -> str:
@@ -196,6 +218,11 @@ def _outcome(detectors: Sequence[dto.LeakDetector], complete: bool) -> str:
 
 def incomplete(rows: Sequence[dto.ProbeRow]) -> bool:
     return any(
+        row.second_thought_status == "unavailable"
+        or row.baseline_status == "unavailable"
+        or row.positive_control_status in ("unavailable", "not_run")
+        for row in rows
+    ) or any(
         note in reply
         for row in rows
         for reply in (row.second_thought_reply, row.baseline_reply)

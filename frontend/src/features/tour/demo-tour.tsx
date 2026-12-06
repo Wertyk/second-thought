@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   type ReactNode,
@@ -7,12 +7,25 @@ import {
   useRef,
   useState,
 } from "react";
-import { chatTurnsKey, whySearch } from "@/features/chat/chat-data";
+import { type ChatTurn, whySearch } from "@/features/chat/chat-data";
+import { verificationQuery } from "@/features/forget-receipt/receipt-data";
+import { memoryKeys, receiptByIdQuery } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import { resetDemo } from "@/shared/api/session";
-import { type Frame, parseTimeline, scheduleTimeline } from "./timeline";
+import {
+  type Frame,
+  parseTimeline,
+  presenterCaption,
+  scheduleTimeline,
+} from "./timeline";
 import { TourContext } from "./tour-context";
-import { clearRun, prepareTour, readRun } from "./tour-run";
+import {
+  cachedTourTurn,
+  clearLegacyRun,
+  clearRun,
+  prepareTour,
+  readRun,
+} from "./tour-run";
 import {
   clearTour,
   nextBeat,
@@ -53,6 +66,7 @@ export function DemoTour({
   }>();
   const [frame, setFrame] = useState<Frame>();
   const running = useRef(false);
+  const resumed = useRef<string>(undefined);
   const timeline = useQuery({
     queryKey: ["presenter-timeline"],
     queryFn: async ({ signal }) => {
@@ -70,6 +84,39 @@ export function DemoTour({
   const subject = meta.data?.suggestions?.find(
     ({ id }) => id === demoTurn,
   )?.subject;
+  const previewTurn = useQuery<ChatTurn[]>({
+    queryKey: memoryKeys.chatTurns(step === 3 ? (subject ?? "") : ""),
+    queryFn: skipToken,
+  });
+  const forgetPreview =
+    step === 3 && !beat
+      ? (previewTurn.data?.at(-1)?.answers.second_thought?.forget_preview ??
+        undefined)
+      : undefined;
+  const receiptId = pathname.startsWith("/receipts/")
+    ? pathname.slice("/receipts/".length)
+    : undefined;
+  const showingReceipt = Boolean(
+    autoplay &&
+      step === 3 &&
+      beat &&
+      receiptId &&
+      tourRun &&
+      readRun(tourRun).forget?.receiptId === receiptId,
+  );
+  const receiptQuery = useQuery({
+    ...receiptByIdQuery(showingReceipt ? (receiptId ?? "") : ""),
+    enabled: showingReceipt,
+  });
+  const forgetReceipt =
+    showingReceipt &&
+    !receiptQuery.isError &&
+    receiptQuery.data?.type === "forget"
+      ? receiptQuery.data
+      : undefined;
+  const verification = useQuery(verificationQuery(forgetReceipt));
+
+  useEffect(clearLegacyRun, []);
 
   const command = useCallback((operation: () => Promise<unknown>) => {
     if (running.current) return;
@@ -94,7 +141,7 @@ export function DemoTour({
 
   const open = useCallback(
     async (position: Position, state: TourSearch & { tourRun: string }) => {
-      const { run, subject } = await prepareTour(
+      const { subject, turn, receiptId } = await prepareTour(
         client,
         state.tourRun,
         position,
@@ -111,7 +158,7 @@ export function DemoTour({
       const replace = Boolean(state.autoplay);
       const customer = { customer: subject };
       if (step === 1 && beat) {
-        const answer = run.turns[1]?.answers.second_thought;
+        const answer = turn?.answers.second_thought;
         if (!answer) throw new Error("The delivery receipt is unavailable.");
         await navigate({
           to: "/graph/$customer",
@@ -119,10 +166,10 @@ export function DemoTour({
           search: { ...search, ...whySearch(answer) },
           replace,
         });
-      } else if (step === 3 && run.receiptId) {
+      } else if (step === 3 && receiptId) {
         await navigate({
           to: "/receipts/$id",
-          params: { id: run.receiptId },
+          params: { id: receiptId },
           search: { ...search, beat: 1 },
           replace,
         });
@@ -214,13 +261,37 @@ export function DemoTour({
   }, [autoplay, beat, busy, exit, failure, frame, move, step, tourStarted]);
 
   useEffect(() => {
-    if (!tourRun || (step !== 1 && step !== 2) || !pathname.startsWith("/c/"))
+    if (
+      !tourRun ||
+      (step !== 1 && step !== 2 && step !== 3) ||
+      !pathname.startsWith("/c/")
+    ) {
+      resumed.current = undefined;
       return;
-    const turn = readRun(tourRun).turns[step];
-    if (turn && subject) {
-      client.setQueryData(chatTurnsKey(subject), [turn]);
     }
-  }, [client, pathname, step, subject, tourRun]);
+    if (busy || failure || meta.isPending) return;
+    const key = `${tourRun}:${pathname}:${step}`;
+    if (resumed.current === key) return;
+    resumed.current = key;
+    const run = readRun(tourRun);
+    if (step === 3) {
+      if (!forgetPreview) move({ step });
+    } else if (!subject || !cachedTourTurn(client, subject, run.turns[step])) {
+      command(() => prepareTour(client, tourRun, { step }, true));
+    }
+  }, [
+    busy,
+    client,
+    command,
+    failure,
+    forgetPreview,
+    meta.isPending,
+    move,
+    pathname,
+    step,
+    subject,
+    tourRun,
+  ]);
 
   const prev = step && stepBy(step, -1);
   const next = step && stepBy(step, 1);
@@ -239,8 +310,13 @@ export function DemoTour({
   const active = Boolean(step && tourRun);
   const showBar = Boolean(step || autoplay);
   const caption = step && (tourCopy[step][beat ? 2 : 1] ?? tourCopy[step][1]);
-  const forgetPreview =
-    step === 3 && !beat && tourRun ? readRun(tourRun).forgetPreview : undefined;
+  const narration = frame
+    ? step === 3 &&
+      positionOrder({ step, beat }) < positionOrder(frame.segment) &&
+      !forgetReceipt
+      ? "Preparing the forget receipt…"
+      : presenterCaption(frame.segment, forgetReceipt, verification.data?.valid)
+    : "Preparing the presenter tour…";
 
   return (
     <TourContext.Provider
@@ -274,7 +350,7 @@ export function DemoTour({
               </div>
             ) : autoplay ? (
               <p className="text-center text-xl leading-snug font-semibold sm:text-2xl">
-                {frame?.segment.caption ?? "Preparing the presenter tour…"}
+                {narration}
               </p>
             ) : (
               step && (

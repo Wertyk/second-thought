@@ -39,7 +39,9 @@ export function BeliefDetails({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h4 className="min-w-0 text-sm wrap-break-word">
           <span className="text-stone-600">{label(belief.attribute)} </span>
-          <strong className="font-semibold">{valueLabel(belief.value)}</strong>
+          <strong className="font-semibold">
+            {valueLabel(belief.value, belief.attribute)}
+          </strong>
         </h4>
         <BeliefState state={belief.state} />
       </div>

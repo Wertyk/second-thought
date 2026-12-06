@@ -859,6 +859,9 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         operations,
         meta.model_copy(update={"signing_key": forget.signing_key()}),
         privacy=forget,
+        read_receipt_transcript=lambda receipt_id: operations.receipt(
+            receipt_id, include_transcript=True
+        ),
         search=search if policy is None else None,
         eval_results=read_api_results if policy is None else None,
         eval_calibration=read_calibration if policy is None else None,

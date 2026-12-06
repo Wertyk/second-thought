@@ -15,8 +15,8 @@ NOT_FOUND: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {404: {"model":
 
 
 @router.get("/api/receipts/{id}", response_model=dto.Receipt, responses=NOT_FOUND)
-def receipt(id: str, engine: EngineDep) -> dto.Receipt:
-    return engine.receipt(id)
+def receipt(id: str, engine: EngineDep, include_transcript: bool = False) -> dto.Receipt:
+    return engine.receipt(id, include_transcript=include_transcript)
 
 
 @router.post(

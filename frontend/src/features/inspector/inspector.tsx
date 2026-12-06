@@ -7,7 +7,7 @@ import {
   type ForgetSelection,
 } from "@/features/forget-dialog/forget-dialog";
 import { MemoryExport } from "@/features/memory-export/memory-export";
-import { memoryKeys, refreshMemory } from "@/shared/api/memory-queries";
+import { purgeForgottenMemory } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import type { components } from "@/shared/api/schema";
 import { label } from "@/shared/lib/format";
@@ -17,40 +17,60 @@ import { inspectorQuery } from "./inspector-data";
 
 type Schema = components["schemas"];
 
-const categoryOrder = new Map(
-  [
-    "Identity",
-    "Address & delivery",
-    "Orders",
-    "Loyalty",
-    "Health & sensitive",
-    "Preferences",
-  ].map((category, index) => [category.toLowerCase(), index]),
-);
+const sections = [
+  ["identity", "Identity"],
+  ["location", "Address & delivery"],
+  ["orders", "Orders"],
+  ["loyalty", "Loyalty"],
+  ["health", "Health & sensitive"],
+  ["preferences", "Preferences"],
+  ["payments", "Payments"],
+  ["policy", "Policies"],
+  ["privacy", "Privacy"],
+] as const;
 
 function orderedCategories(data: Schema["InspectorResponse"]) {
-  const groups = new Map(
-    Object.entries(data.groups).map(([category, beliefs]) => [
-      category,
-      {
-        beliefs: beliefs.filter(({ state }) => state !== "REVOKED"),
-        forgotten: [] as Schema["RevokedMemory"][],
-      },
-    ]),
-  );
+  const groups = new Map<
+    string,
+    {
+      title: string;
+      order: number;
+      beliefs: Schema["Belief"][];
+      forgotten: Schema["RevokedMemory"][];
+    }
+  >();
+  function groupFor(category: string) {
+    const root = category.split(".", 1)[0] ?? category;
+    const order = sections.findIndex(
+      ([selector, title]) => selector === root || title === category,
+    );
+    const section = sections[order];
+    const selector = section?.[0] === root ? root : category;
+    const existing = groups.get(selector);
+    if (existing) return existing;
+    const group = {
+      title: section?.[1] ?? label(category),
+      order: order < 0 ? sections.length : order,
+      beliefs: [],
+      forgotten: [],
+    };
+    groups.set(selector, group);
+    return group;
+  }
+  for (const [category, beliefs] of Object.entries(data.groups)) {
+    groupFor(category).beliefs.push(
+      ...beliefs.filter(({ state }) => state !== "REVOKED"),
+    );
+  }
   for (const row of data.revoked) {
-    const category = row.category ?? "Forgotten memory";
-    const group = groups.get(category);
-    if (group) group.forgotten.push(row);
-    else groups.set(category, { beliefs: [], forgotten: [row] });
+    groupFor(
+      row.category === "*" || !row.category ? "Forgotten memory" : row.category,
+    ).forgotten.push(row);
   }
   return [...groups.entries()]
     .filter(([, group]) => group.beliefs.length || group.forgotten.length)
     .sort(
-      ([a], [b]) =>
-        (categoryOrder.get(a.toLowerCase()) ?? Infinity) -
-          (categoryOrder.get(b.toLowerCase()) ?? Infinity) ||
-        a.localeCompare(b),
+      ([, a], [, b]) => a.order - b.order || a.title.localeCompare(b.title),
     );
 }
 
@@ -103,7 +123,6 @@ export function Inspector({
   const hasMemory =
     categories.some(([, { beliefs }]) => beliefs.length > 0) ||
     data?.events.some(({ status }) => status === "recorded");
-  const revoked = new Set(data?.revoked.map(({ attribute }) => attribute));
 
   return (
     <div className="space-y-5">
@@ -174,7 +193,7 @@ export function Inspector({
         <p className="text-stone-700">There are no beliefs on record.</p>
       )}
       {data &&
-        categories.map(([category, { beliefs, forgotten }], index) => {
+        categories.map(([selector, { title, beliefs, forgotten }], index) => {
           const active = new Set(
             beliefs
               .filter(({ state }) => state !== "SUPERSEDED")
@@ -184,19 +203,19 @@ export function Inspector({
           return (
             <section
               aria-labelledby={heading}
-              key={category}
+              key={selector}
               className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white"
             >
               <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl bg-stone-100/70 px-4 py-2.5 sm:px-5">
-                <h2 id={heading}>{category}</h2>
+                <h2 id={heading}>{title}</h2>
                 {active.size > 0 && (
                   <button
                     type="button"
                     className="memory-destructive"
                     onClick={() =>
                       setForget({
-                        name: category,
-                        request: { kind: "category", target: category },
+                        name: title,
+                        request: { kind: "category", target: selector },
                       })
                     }
                   >
@@ -207,8 +226,7 @@ export function Inspector({
               {beliefs
                 .filter(
                   ({ state, attribute }) =>
-                    !revoked.has(attribute) &&
-                    (state !== "SUPERSEDED" || !active.has(attribute)),
+                    state !== "SUPERSEDED" || !active.has(attribute),
                 )
                 .map((belief) => (
                   <BeliefRow
@@ -241,7 +259,10 @@ export function Inspector({
                   />
                 ))}
               {forgotten.map((row) => (
-                <ForgottenRow key={row.attribute} row={row} />
+                <ForgottenRow
+                  key={`${row.receipt_id}:${row.attribute}`}
+                  row={row}
+                />
               ))}
             </section>
           );
@@ -252,8 +273,9 @@ export function Inspector({
           selection={forget}
           onClose={() => setForget(undefined)}
           onForgotten={async (result) => {
-            client.removeQueries({ queryKey: memoryKeys.beliefs(customer) });
-            await refreshMemory(client, customer);
+            setCorrect(undefined);
+            setVisibleHistory([]);
+            await purgeForgottenMemory(client, customer);
             setReceipt(result.id);
             setForget(undefined);
           }}

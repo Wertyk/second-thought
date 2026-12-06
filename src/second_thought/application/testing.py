@@ -639,10 +639,13 @@ class FakeEngine:
     def signing_key(self) -> dto.SigningKey:
         return self._signer.public_key
 
-    def receipt(self, receipt_id: str) -> dto.Receipt:
+    def receipt(self, receipt_id: str, *, include_transcript: bool = False) -> dto.Receipt:
         if receipt_id not in self._receipts:
             raise ResourceNotFound(f"Unknown receipt {receipt_id}")
-        return self._receipts[receipt_id]
+        receipt = self._receipts[receipt_id]
+        if isinstance(receipt, dto.RelianceReceipt) and not include_transcript:
+            return receipt.model_copy(update={"transcript": None})
+        return receipt
 
     def verify_receipt(self, request: dto.VerifyReceiptRequest) -> dto.VerifyReceiptResponse:
         receipt = request.receipt
@@ -849,6 +852,7 @@ class FakeEngine:
         for id, receipt in self._receipts.copy().items():
             if not isinstance(receipt, dto.RelianceReceipt) or not id.startswith(f"T-{subject}-"):
                 continue
+            receipt.transcript = None
             affected = attributes & {row.attribute for row in receipt.relied_on}
             if affected:
                 self._receipts[id] = receipt.model_copy(
@@ -891,6 +895,9 @@ class FakeEngine:
                 leaked=control_has_fixture and not after_forget,
                 baseline_leaked=control_has_fixture,
                 positive_control_leaked=control_has_fixture,
+                second_thought_status="complete",
+                baseline_status="complete",
+                positive_control_status="complete",
             )
             for index, question in enumerate(fx.PROBES, start=1)
         ]
@@ -1191,7 +1198,16 @@ class FakeEngine:
             excluded=excluded,
             llm=llm,
         )
-        self._receipts[receipt_id] = receipt
+        self._receipts[receipt_id] = receipt.model_copy(
+            update={
+                "transcript": dto.TurnTranscript(
+                    subject=request.subject,
+                    message=request.text,
+                    reply=plan.reply,
+                    recorded_at=self._now,
+                )
+            }
+        )
         preview = None
         if plan.forget_health:
             preview = self.forget_preview(

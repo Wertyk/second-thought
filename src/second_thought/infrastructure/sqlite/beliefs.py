@@ -16,6 +16,7 @@ from second_thought.domain.model.registry import AttributeSpec, Registry
 from second_thought.domain.services.beliefs import Candidate, Invalidation, age_days, project_slot
 from second_thought.domain.services.cascade import Change
 from second_thought.domain.services.forget_plan import in_category
+from second_thought.domain.services.normalization import preferred_name_projection_keys
 from second_thought.domain.services.provenance import ClaimOrigin
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.sqlite.cascade import Snapshot, SQLiteCascade, country_changed
@@ -510,6 +511,13 @@ class SQLiteBeliefs:
             for key, row in visible.items()
             if key not in revoked
         }
+        origins = [_with_retirement(row) for row in rows]
+        resolutions = frozenset(row["claim_id"] for row in rows if row["resolution"])
+        aliases = (
+            preferred_name_projection_keys(origins, values, time.valid_at, resolutions)
+            if slot.attribute == "preferred_name"
+            else {}
+        )
         base_rates = {
             key: spec.domain.base_rates.get(str(value).lower(), 1 / len(spec.domain.values))
             for key, value in values.items()
@@ -523,14 +531,19 @@ class SQLiteBeliefs:
             and self._marks(row["event_id"])
         )
         result = project_slot(
-            [_with_retirement(row) for row in rows],
+            [
+                replace(origin, slot=replace(origin.slot, value_key=aliases[key]))
+                if (key := origin.slot.value_key) in aliases
+                else origin
+                for origin in origins
+            ],
             self._operations.learning.registry(time.tx_at),
             spec,
             now=time.valid_at,
             base_rates=base_rates,
             invalidations=self._invalidations(slot, time, rows),
             revoked=revoked,
-            resolutions=frozenset(row["claim_id"] for row in rows if row["resolution"]),
+            resolutions=resolutions,
             announced_changes=announcements,
             action_derived=frozenset(
                 row["claim_id"]
@@ -547,7 +560,10 @@ class SQLiteBeliefs:
                 slot.scope,
                 candidate,
                 self._belief(
-                    slot, spec, _Rendered(candidate, values.get(candidate.key), claims), time
+                    slot,
+                    spec,
+                    _Rendered(candidate, values.get(candidate.key), claims, aliases),
+                    time,
                 ),
             )
             for candidate in result.candidates
@@ -688,7 +704,7 @@ class SQLiteBeliefs:
         captured = {
             purpose
             for row in rendered.claims.values()
-            if row["value_key"] == candidate.key
+            if rendered.aliases.get(row["value_key"], row["value_key"]) == candidate.key
             and row["polarity"] == 1
             and row["observed_at"] <= to_millis(time.valid_at)
             for purpose in json.loads(row["capture_purposes"])
@@ -841,3 +857,4 @@ class _Rendered:
     candidate: Candidate
     value: dto.JsonValue
     claims: dict[str, Row]
+    aliases: dict[bytes, bytes]

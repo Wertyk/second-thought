@@ -68,6 +68,68 @@ def _event(  # noqa: PLR0913
     )
 
 
+def test_seeded_full_name_and_given_name_support_one_preferred_name(engine: LedgerEngine) -> None:
+    engine.import_events(load_scenarios().imports)
+    inspector = engine.inspector(LAYLA, dto.InspectorQuery())
+    (name,) = inspector.groups["identity.name"]
+    assert name.value == "Layla"
+    assert name.state != dto.BeliefState.CONTESTED
+    assert name.mentions == name.independent_roots == 2
+    assert {root.event_id for root in name.roots} == {"E01", "E02"}
+    before_intro = datetime.fromisoformat("2026-10-02T00:00:00+03:00")
+    historical = engine.as_of(
+        LAYLA,
+        dto.AsOfQuery(attribute="preferred_name", valid_at=before_intro, tx_at=before_intro),
+    )
+    assert historical.belief is not None
+    assert historical.belief.value == "Layla Al-Harbi"
+
+    graph = engine.graph(LAYLA, dto.GraphQuery())
+    claims = {
+        node.data.id: node.data.claim.value
+        for node in graph.nodes
+        if node.data.claim is not None and node.data.claim.attribute == "preferred_name"
+    }
+    assert set(claims.values()) == {"Layla", "Layla Al-Harbi"}
+    assert {
+        edge.data.source
+        for edge in graph.edges
+        if edge.data.type == "supports" and edge.data.target == name.id
+    } == claims.keys()
+    assert not any(
+        edge.data.type == "contradicts"
+        and edge.data.source in claims
+        and edge.data.target in claims
+        for edge in graph.edges
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (("Mira Nova", "MIRA", "Sana"), {"MIRA", "Sana"}),
+        (("Mira Nova", "Mira Silva", "Mira"), {"Mira Nova", "Mira Silva", "Mira"}),
+        (("Mirabel", "Mira"), {"Mirabel", "Mira"}),
+    ],
+)
+def test_preferred_name_projection_only_joins_unambiguous_token_prefixes(
+    engine: LedgerEngine, names: tuple[str, ...], expected: set[str]
+) -> None:
+    for index, value in enumerate(names):
+        engine.ingest(
+            _event(
+                f"synthetic-name-{index}",
+                "preferred_name",
+                value,
+                subject="C-synthetic-names",
+                channel="crm_import" if index == 0 else "whatsapp",
+                who="system:crm-migration" if index == 0 else "customer",
+            )
+        )
+    candidates = engine.belief("C-synthetic-names", "preferred_name").candidates
+    assert {belief.value for belief in candidates} == expected
+
+
 def test_gold_echo_and_naive_projection(engine: LedgerEngine) -> None:
     first = NOW - timedelta(days=30)
     echoes = [

@@ -4,9 +4,11 @@ import {
   defaultStringifySearch,
 } from "@tanstack/react-router";
 import { afterEach, expect, test, vi } from "vitest";
+import type { ForgetReceipt } from "@/features/forget-receipt/receipt-data";
 import {
   type Frame,
   parseTimeline,
+  presenterCaption,
   scheduleTimeline,
 } from "@/features/tour/timeline";
 import {
@@ -24,6 +26,37 @@ const timeline = parseTimeline(
     ),
   ),
 );
+
+test("keeps erasure narration neutral until the delayed signature and probe verdict arrive", () => {
+  const erasure = timeline.find(({ requires }) => requires === "erasure");
+  const probes = timeline.find(({ requires }) => requires === "probes");
+  if (!erasure || !probes) throw new Error("Missing forget result captions");
+  const receipt = {
+    erased: {
+      events_shredded: 3,
+      beliefs_revoked: 1,
+      vectors_deleted: 5,
+      summaries_rewritten: 1,
+    },
+    leak_probe: { status: "passed", total: 12, leaked: 0 },
+  } as ForgetReceipt;
+  expect(presenterCaption(erasure)).toBe("Preparing the forget receipt…");
+  expect(presenterCaption(probes)).not.toContain("zero leaks");
+  expect(presenterCaption(erasure, receipt)).not.toContain("crypto-shredded");
+  expect(presenterCaption(probes, receipt)).not.toContain("zero leaks");
+  expect(presenterCaption(erasure, receipt, true)).toContain(
+    "summary is rewritten",
+  );
+  expect(presenterCaption(probes, receipt, true)).toContain("zero leaks");
+
+  const inconclusive: ForgetReceipt = {
+    ...receipt,
+    leak_probe: { ...receipt.leak_probe, status: "inconclusive" },
+  };
+  expect(presenterCaption(probes, inconclusive, true)).toBe(
+    "The signed receipt records the leak-probe verdict.",
+  );
+});
 
 afterEach(() => vi.useRealTimers());
 

@@ -16,6 +16,11 @@ test("scrubs the Nov 20 and Nov 22 cascade with provenance at 1280 × 720", asyn
 
   await page.goto(`/graph/${subject}`);
   await expect(page).toHaveTitle(/Second Thought/);
+  if (meta.engine === "fake") {
+    await expect(
+      page.getByRole("status").filter({ hasText: "Synthetic data" }),
+    ).toBeVisible();
+  }
   const graph = page.getByRole("region", {
     name: "Justification graph canvas",
   });

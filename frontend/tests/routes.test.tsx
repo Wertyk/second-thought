@@ -7,6 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -40,13 +41,42 @@ const erasure: components["schemas"]["ErasureCounts"] = {
   vectors_deleted: 1,
 };
 
+const { fetchRoute } = vi.hoisted(() => ({
+  fetchRoute: vi.fn<(request: Request) => Promise<Response>>(),
+}));
+
+vi.mock("@/shared/api/client", async (importOriginal) => {
+  const { default: createClient } = await import("openapi-fetch");
+  return {
+    ...(await importOriginal<typeof import("@/shared/api/client")>()),
+    api: createClient({ baseUrl: "https://routes.test", fetch: fetchRoute }),
+  };
+});
+
+const reliance: components["schemas"]["RelianceReceipt"] = {
+  id: "T-synthetic",
+  type: "reliance",
+  decision: { kind: "ASK", reason_code: "needs_confirmation", action: null },
+  relied_on: [],
+  premise_checks: [],
+  branches: [],
+  verification: { chosen: null, cost: null, rejected: [] },
+  outcome_invariant: false,
+  excluded: { revoked: 0, restricted: 0 },
+  llm: [],
+};
+
 beforeEach(() => {
   // jsdom has no layout or scrolling implementation.
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  fetchRoute.mockImplementation(async () =>
+    Response.json({ detail: "Not found" }, { status: 404 }),
+  );
 });
 
 afterEach(() => {
   cleanup();
+  fetchRoute.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -119,24 +149,23 @@ test.each([
 });
 
 test("renders a standalone turn receipt with the existing reliance card", async () => {
-  const receipt: components["schemas"]["RelianceReceipt"] = {
-    id: "T-synthetic",
-    type: "reliance",
-    decision: { kind: "ASK", reason_code: "needs_confirmation", action: null },
-    relied_on: [],
-    premise_checks: [],
-    branches: [],
-    verification: { chosen: null, cost: null, rejected: [] },
-    outcome_invariant: false,
-    excluded: { revoked: 0, restricted: 0 },
-    llm: [],
-  };
-  const client = renderRoute(`/receipts/${receipt.id}`);
-  client.setQueryData(receiptByIdQuery(receipt.id).queryKey, receipt);
+  fetchRoute.mockResolvedValueOnce(Response.json(reliance));
+  renderRoute(`/receipts/${reliance.id}`);
   const card = within(
     await screen.findByRole("region", { name: "Reliance receipt" }),
   );
   expect(card.getByTestId("gate-decision-line").textContent).toBe("ASK");
+});
+
+test("hides the old receipt when the ledger returns 404 on refetch", async () => {
+  fetchRoute.mockResolvedValueOnce(Response.json(reliance));
+  const client = renderRoute(`/receipts/${reliance.id}`);
+  const { queryKey } = receiptByIdQuery(reliance.id);
+  await screen.findByRole("region", { name: "Reliance receipt" });
+  await act(() => client.invalidateQueries({ queryKey }));
+  const alert = await screen.findByRole("alert");
+  expect(screen.queryByRole("region", { name: "Reliance receipt" })).toBeNull();
+  expect(alert.textContent).toContain("Receipt unavailable");
 });
 
 test("renders each agent's logged actions and reasons in its own column", async () => {
@@ -177,7 +206,7 @@ test("renders each agent's logged actions and reasons in its own column", async 
   }
 });
 
-test("shows the ordinary chat forget preview and clears it when the visitor cancels", async () => {
+test("cancels the ordinary chat preview and purges cached evidence after confirmation", async () => {
   const customer = "C-1001";
   const client = renderRoute(`/c/${customer}`);
   const answer = {
@@ -199,33 +228,22 @@ test("shows the ordinary chat forget preview and clears it when the visitor canc
       judgments_deleted: 0,
     },
   } satisfies Omit<components["schemas"]["TurnResult"], "receipt">;
-  client.setQueryData(
-    ["chat-turns", customer],
-    [
-      {
-        message:
-          "Forget that health detail and restrict health recommendations.",
-        now: "2026-12-06T09:00:00+03:00",
-        answers: {
-          second_thought: {
-            ...answer,
-            receipt: {
-              type: "reliance",
-              id: "synthetic-preview",
-              decision: answer.decision,
-              relied_on: [],
-              premise_checks: [],
-              branches: [],
-              verification: { chosen: null, cost: null, rejected: [] },
-              outcome_invariant: false,
-              excluded: { revoked: 0, restricted: 0 },
-              llm: [],
-            },
-          } satisfies components["schemas"]["TurnResult"],
+  const transcript = ["chat-turns", customer];
+  const turn = {
+    message: "Forget that health detail and restrict health recommendations.",
+    now: "2026-12-06T09:00:00+03:00",
+    answers: {
+      second_thought: {
+        ...answer,
+        receipt: {
+          ...reliance,
+          id: "synthetic-preview",
+          decision: answer.decision,
         },
-      },
-    ],
-  );
+      } satisfies components["schemas"]["TurnResult"],
+    },
+  };
+  client.setQueryData(transcript, [turn]);
   const review = within(
     await screen.findByRole("region", { name: "Review forget request" }),
   );
@@ -242,6 +260,65 @@ test("shows the ordinary chat forget preview and clears it when the visitor canc
       screen.queryByRole("region", { name: "Review forget request" }),
     ).toBeNull();
   });
+
+  const sentinel = "synthetic-erased-chat-sentinel";
+  const cachedReceipt = {
+    ...reliance,
+    decision: { ...reliance.decision, reason_code: sentinel },
+  };
+  const standaloneKey = receiptByIdQuery(cachedReceipt.id).queryKey;
+  const chatReceiptKey = receiptQuery(customer, cachedReceipt.id).queryKey;
+  client.setQueryData(standaloneKey, cachedReceipt);
+  client.setQueryData(transcript, [
+    {
+      ...turn,
+      message: sentinel,
+      answers: {
+        second_thought: {
+          ...answer,
+          forget_preview: null,
+          receipt: cachedReceipt,
+        },
+      },
+    },
+    turn,
+  ]);
+  const signedReceipt = {
+    id: "F-synthetic",
+    type: "forget",
+    subject: customer,
+  };
+  fetchRoute.mockImplementation(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === `/api/subjects/${customer}/forget`) {
+      expect(await request.json()).toEqual(answer.forget_preview.request);
+      return Response.json({ receipt: signedReceipt });
+    }
+    if (path === "/api/meta") {
+      return Response.json({
+        now: turn.now,
+        customers: [{ id: customer, name: "Synthetic customer" }],
+        suggestions: [],
+      });
+    }
+    return Response.json({ actions: [] });
+  });
+  const confirm = await screen.findByRole("button", {
+    name: "Confirm forgetting",
+  });
+  expect(client.getQueryData(chatReceiptKey)).toEqual(cachedReceipt);
+  fireEvent.click(confirm);
+  const link = await screen.findByRole("link", {
+    name: "View signed forget receipt",
+  });
+  expect(link.getAttribute("href")).toBe("/receipts/F-synthetic");
+  expect(
+    client.getQueryData(receiptByIdQuery(signedReceipt.id).queryKey),
+  ).toEqual(signedReceipt);
+  expect(client.getQueryData(standaloneKey)).toBeUndefined();
+  expect(client.getQueryData(chatReceiptKey)).toBeUndefined();
+  expect(client.getQueryData(transcript)).toEqual([]);
+  expect(screen.queryByText(sentinel)).toBeNull();
 });
 
 test("shows destroyed ledger payloads and links only the events listed on the forget receipt", async () => {

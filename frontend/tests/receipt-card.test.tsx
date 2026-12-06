@@ -15,7 +15,7 @@ type Schema = components["schemas"];
 
 const belief: Schema["ReliedOn"] = {
   attribute: "loyalty_tier",
-  value: "Gold",
+  value: "gold",
   state: "UNSURE",
   b: 0.25,
   d: 0.11,
@@ -62,8 +62,8 @@ const receipt: Schema["RelianceReceipt"] = {
   relied_on: [belief],
   premise_checks: [],
   branches: [
-    { assignment: { loyalty_tier: "Gold" }, outcome: "instant_refund" },
-    { assignment: { loyalty_tier: "Silver" }, outcome: "photo_required" },
+    { assignment: { loyalty_tier: "gold" }, outcome: "instant_refund" },
+    { assignment: { loyalty_tier: "silver" }, outcome: "photo_required" },
   ],
   outcome_invariant: false,
   verification: {

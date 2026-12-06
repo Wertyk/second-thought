@@ -90,10 +90,7 @@ async def session_page(request: Request, content: bytes) -> HTMLResponse:
             if cookie:
                 notice = _NEW_DEMO
     if notice:
-        banner = (
-            '<p role="status" style="padding:.5rem 1rem;margin:0;text-align:center;'
-            f'background:#fef3c7;color:#451a03">{notice}</p>'
-        ).encode()
+        banner = f'<p role="status" class="session-notice">{notice}</p>'.encode()
         if b"<body>" in content:
             content = content.replace(b"<body>", b"<body>" + banner, 1)
         else:

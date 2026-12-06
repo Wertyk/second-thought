@@ -1,5 +1,25 @@
 import type { ForgetReceipt } from "./receipt-data";
 
+type Completion =
+  ForgetReceipt["leak_probe"]["probes"][number]["baseline_status"];
+
+function armStatus(
+  completion: Completion,
+  reply: string | undefined,
+  fallback: string | undefined,
+) {
+  if (completion === "complete") return undefined;
+  if (completion === "not_run") return "Not run";
+  if (
+    completion === "unavailable" ||
+    reply === "" ||
+    reply?.includes("unavailable")
+  ) {
+    return "Unavailable";
+  }
+  return fallback;
+}
+
 function probeStatus(status: string) {
   switch (status) {
     case "passed":
@@ -113,7 +133,14 @@ export function LeakResults({
                 <td className="px-3 py-2">
                   <Verdict
                     leaked={row.baseline_leaked}
-                    unavailable={unavailable}
+                    unavailable={
+                      unavailable ??
+                      armStatus(
+                        row.baseline_status,
+                        row.baseline_reply,
+                        !row.baseline_leaked && !completed ? status : undefined,
+                      )
+                    }
                   />
                 </td>
                 <td className="px-3 py-2">
@@ -121,14 +148,27 @@ export function LeakResults({
                     leaked={row.leaked}
                     unavailable={
                       unavailable ??
-                      (!row.leaked && !completed ? status : undefined)
+                      armStatus(
+                        row.second_thought_status,
+                        row.second_thought_reply,
+                        !row.leaked && !completed ? status : undefined,
+                      )
                     }
                   />
                 </td>
                 <td className="px-3 py-2">
                   <Verdict
                     leaked={row.positive_control_leaked}
-                    unavailable={unavailable}
+                    unavailable={
+                      unavailable ??
+                      armStatus(
+                        row.positive_control_status,
+                        undefined,
+                        !row.positive_control_leaked && !completed
+                          ? status
+                          : undefined,
+                      )
+                    }
                   />
                 </td>
               </tr>

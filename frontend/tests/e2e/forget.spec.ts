@@ -83,3 +83,185 @@ test("a control without visible evidence reports an inconclusive receipt", async
   await expect(probes.getByText("Passed", { exact: true })).toHaveCount(0);
   await expect(probes.getByText("0/12 leaked", { exact: true })).toHaveCount(0);
 });
+
+test("Back cannot restore earlier turns, an erased suggestion, or a cached receipt", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const meta = await page.request.get("/api/meta");
+  expect(meta.ok()).toBe(true);
+  test.skip((await meta.json()).engine !== "real", "requires the real engine");
+  expect((await page.request.post("/api/session/reset")).ok()).toBe(true);
+  const metadata: Schema["MetaResponse"] = await (
+    await page.request.get("/api/meta")
+  ).json();
+  const suggestion = metadata.suggestions?.find(({ id }) => id === "T3");
+  if (!suggestion) throw new Error("Missing the disclosure suggestion");
+  const subject = suggestion.subject;
+  const sentinel = "zqaddresssentinel";
+  const text = `My new address is Building 89 ${sentinel}`;
+  const captured = await page.request.post("/api/chat/turn", {
+    data: {
+      subject,
+      text,
+      channel: "whatsapp",
+      purpose: "fulfilment",
+      agents: ["second_thought"],
+    },
+  });
+  expect(captured.ok()).toBe(true);
+  const turn: Schema["ChatTurnResponse"] = await captured.json();
+  const id = turn.second_thought?.receipt.id;
+  if (!id) throw new Error("Missing the address receipt");
+
+  await page.goto(`/receipts/${id}`);
+  const reliance = page.getByRole("region", {
+    name: "Reliance receipt",
+    exact: true,
+  });
+  await expect(reliance).toContainText(sentinel);
+  await page.getByRole("link", { name: "Second Thought", exact: true }).click();
+  await page.locator(`a[href="/c/${subject}"]`).click();
+
+  const send = page.getByRole("textbox", { name: "Message both agents" });
+  await send.fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(send).toHaveValue("");
+  const disclosingSuggestion = page.getByRole("button", {
+    name: suggestion.text,
+    exact: true,
+  });
+  await expect(disclosingSuggestion).toBeVisible();
+  await disclosingSuggestion.click();
+  const history = page.getByRole("region", { name: "Earlier turns" });
+  await expect(
+    history.locator("summary").filter({ hasText: text }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Memory inspector" }).click();
+  await page
+    .getByRole("button", { name: "Forget everything about me" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Forget everything about me",
+  });
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Confirm forgetting" }).click();
+  await expect(page.getByText("Memory forgotten.")).toBeVisible();
+
+  await page.goBack();
+  await expect(send).toBeVisible();
+  await expect(history).toHaveCount(0);
+  await expect(disclosingSuggestion).toHaveCount(0);
+  await expect(page.getByRole("main")).not.toContainText(sentinel);
+
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/receipts/${id}$`));
+  await expect(page.getByRole("alert")).toContainText("Receipt unavailable");
+  await expect(reliance).toHaveCount(0);
+  await expect(page.getByRole("main")).not.toContainText(sentinel);
+});
+
+test("shows real registry sections at 1280×720 and uses the identity root for the preview", async ({
+  page,
+}) => {
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  const meta: Schema["MetaResponse"] = await response.json();
+  test.skip(meta.engine !== "real", "requires the real registry");
+  expect((await page.request.post("/api/session/reset")).ok()).toBe(true);
+  const subject = meta.suggestions?.find(({ id }) => id === "T1")?.subject;
+  if (!subject) throw new Error("Missing the delivery demo");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/me/${subject}`);
+  const identity = page.getByRole("region", { name: "Identity", exact: true });
+  await expect(
+    identity.getByRole("heading", { name: "Identity", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  const preferredName = identity.getByRole("article", {
+    name: "Preferred name",
+    exact: true,
+  });
+  await expect(preferredName).toHaveCount(1);
+  await expect(preferredName.getByText("Layla", { exact: true })).toBeVisible();
+  await expect(preferredName).not.toContainText("CONTESTED");
+  expect(await identity.getByRole("article").count()).toBeGreaterThan(1);
+  await expect(
+    page.getByRole("heading", { name: "identity.name", exact: true }),
+  ).toHaveCount(0);
+
+  const [previewResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+        `/api/subjects/${subject}/forget/preview`,
+    ),
+    identity.getByRole("button", { name: "Forget category" }).click(),
+  ]);
+  expect(previewResponse.ok()).toBe(true);
+  const preview: Schema["ForgetPreview"] = await previewResponse.json();
+  expect(preview.request).toMatchObject({
+    kind: "category",
+    target: "identity",
+  });
+  expect(preview.affected_attributes).toContain("preferred_name");
+  expect(preview.affected_attributes.length).toBeGreaterThan(1);
+});
+
+test("explains the location restriction in the inspector and excludes location from the next receipt", async ({
+  page,
+}) => {
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  const meta: Schema["MetaResponse"] = await response.json();
+  test.skip(meta.engine !== "real", "requires category-level restrictions");
+  expect((await page.request.post("/api/session/reset")).ok()).toBe(true);
+  const delivery = meta.suggestions?.find(({ id }) => id === "T1");
+  if (!delivery) throw new Error("Missing the delivery demo");
+  const restricted = await page.request.post(
+    `/api/subjects/${delivery.subject}/restrict`,
+    {
+      data: { attribute: "location", purpose: "fulfilment" },
+    },
+  );
+  expect(restricted.ok()).toBe(true);
+
+  await page.goto(`/me/${delivery.subject}`);
+  const address = page.getByRole("article", {
+    name: "Delivery address",
+    exact: true,
+  });
+  await expect(address.getByText("No allowed purposes")).toBeVisible();
+  await address.getByRole("button", { name: "Restrict (1)" }).click();
+  const fulfilment = address.getByRole("checkbox", {
+    name: "Restrict Fulfilment",
+  });
+  await expect(fulfilment).toBeChecked();
+  await expect(fulfilment).toBeDisabled();
+  await expect(
+    address.getByText("Broader restriction (location)"),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  const [turn] = await Promise.all([
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/chat/turn",
+    ),
+    page.getByRole("button", { name: delivery.text, exact: true }).click(),
+  ]);
+  expect(turn.ok()).toBe(true);
+  const result: Schema["ChatTurnResponse"] = await turn.json();
+  const receipt = result.second_thought?.receipt;
+  if (!receipt) throw new Error("Missing the delivery receipt");
+  expect(receipt.excluded.restricted).toBeGreaterThan(0);
+  expect(
+    receipt.relied_on.some(({ attribute }) =>
+      ["home_city", "delivery_address"].includes(attribute),
+    ),
+  ).toBe(false);
+  await expect(
+    page.getByRole("region", { name: "Reliance receipt" }),
+  ).toContainText(/\d+ restricted/);
+});

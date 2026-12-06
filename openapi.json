@@ -2816,6 +2816,14 @@
         "minimum": 0.0,
         "type": "number"
       },
+      "ProbeCompletion": {
+        "enum": [
+          "complete",
+          "unavailable",
+          "not_run"
+        ],
+        "type": "string"
+      },
       "ProbeRow": {
         "additionalProperties": false,
         "properties": {
@@ -2833,6 +2841,16 @@
           "baseline_reply": {
             "title": "Baseline Reply",
             "type": "string"
+          },
+          "baseline_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeCompletion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "detectors": {
             "items": {
@@ -2860,6 +2878,16 @@
             "title": "Positive Control Leaked",
             "type": "boolean"
           },
+          "positive_control_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeCompletion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "purpose": {
             "$ref": "#/components/schemas/Purpose"
           },
@@ -2870,6 +2898,16 @@
           "second_thought_reply": {
             "title": "Second Thought Reply",
             "type": "string"
+          },
+          "second_thought_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeCompletion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3065,6 +3103,16 @@
             },
             "title": "Relied On",
             "type": "array"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnTranscript"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "type": {
             "const": "reliance",
@@ -3543,6 +3591,36 @@
           "graph_delta"
         ],
         "title": "TurnResult",
+        "type": "object"
+      },
+      "TurnTranscript": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "message",
+          "reply",
+          "recorded_at"
+        ],
+        "title": "TurnTranscript",
         "type": "object"
       },
       "ValidationError": {
@@ -4755,6 +4833,16 @@
             "schema": {
               "title": "Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_transcript",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Transcript",
+              "type": "boolean"
             }
           }
         ],

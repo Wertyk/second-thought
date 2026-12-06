@@ -5,9 +5,36 @@ from datetime import datetime
 
 from second_thought.application import dto
 from second_thought.application.use_cases.read_beliefs import event_dto
+from second_thought.domain.services.normalization import preferred_name_prefix
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
+
+
+def _supports(claim: dto.Claim, belief: dto.Belief) -> bool:
+    if claim.attribute != belief.attribute:
+        return False
+    return claim.value == belief.value or (
+        claim.attribute == "preferred_name"
+        and isinstance(claim.value, str)
+        and isinstance(belief.value, str)
+        and preferred_name_prefix(belief.value, claim.value)
+        and any(root.event_id == claim.event_id for root in belief.roots)
+    )
+
+
+def _compatible_names(left: dto.Claim | None, right: dto.Claim | None) -> bool:
+    return (
+        left is not None
+        and right is not None
+        and left.attribute == right.attribute == "preferred_name"
+        and isinstance(left.value, str)
+        and isinstance(right.value, str)
+        and (
+            preferred_name_prefix(left.value, right.value)
+            or preferred_name_prefix(right.value, left.value)
+        )
+    )
 
 
 def render_graph(  # noqa: PLR0913, PLR0917
@@ -66,7 +93,7 @@ def render_graph(  # noqa: PLR0913, PLR0917
         edges.update(
             (claim.id, "supports", belief.id)
             for claim in claims.values()
-            if claim.attribute == belief.attribute and claim.value == belief.value
+            if _supports(claim, belief)
         )
         edges.update(
             (flag.event_id, "depends_on", belief.id)
@@ -78,10 +105,13 @@ def render_graph(  # noqa: PLR0913, PLR0917
         edges.update(
             (row["src"], "contradicts", row["dst"])
             for row in connection.execute(
-                """SELECT g.src, g.dst FROM graph_edges g JOIN claims c ON c.claim_id = g.src
+                """SELECT g.src, g.dst, g.origin FROM graph_edges g
+                JOIN claims c ON c.claim_id = g.src
                 WHERE g.rel = 'contradicts' AND c.subject_id = ? AND c.recorded_at <= ?""",
                 (subject, to_millis(tx_at)),
             )
+            if row["origin"] != "explicit"
+            or not _compatible_names(claims.get(row["src"]), claims.get(row["dst"]))
         )
         edges.update(
             (row[0], "derived_from", row[1])

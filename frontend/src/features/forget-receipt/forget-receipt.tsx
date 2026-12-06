@@ -2,7 +2,6 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ShieldCheck } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
-import { api, apiError } from "@/shared/api/client";
 import { Disclosure } from "@/shared/ui/disclosure";
 import { LeakResults } from "./leak-results";
 import {
@@ -10,18 +9,11 @@ import {
   erasureCounts,
   type ForgetReceipt,
   tamperReceipt,
+  verificationQuery,
+  verifySignature,
 } from "./receipt-data";
 
 type Verification = "original" | "tampered";
-
-async function verifySignature(receipt: ForgetReceipt, signal?: AbortSignal) {
-  const { data, error } = await api.POST("/api/receipts/verify", {
-    body: { receipt },
-    signal,
-  });
-  if (!data) throw apiError(error?.detail, "Could not verify the signature.");
-  return data;
-}
 
 function SignedReceipt({
   receipt,
@@ -38,12 +30,9 @@ function SignedReceipt({
     mutationFn: (target: Verification) =>
       verifySignature(target === "tampered" ? tamperReceipt(receipt) : receipt),
   });
-  const automatic = useQuery({
-    queryKey: ["receipt-verification", receipt.id, receipt.signature],
-    queryFn: ({ signal }) => verifySignature(receipt, signal),
-    enabled: presenter,
-    staleTime: Infinity,
-  });
+  const automatic = useQuery(
+    verificationQuery(presenter ? receipt : undefined),
+  );
   const result = presenter ? automatic.data : verify.data;
   const pending = presenter ? automatic.isFetching : verify.isPending;
   const error = presenter ? automatic.error : verify.error;

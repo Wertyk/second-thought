@@ -40,7 +40,7 @@ export function BeliefOpinion({ belief }: { belief: Schema["Belief"] }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold wrap-break-word">
-          {valueLabel(belief.value)}
+          {valueLabel(belief.value, belief.attribute)}
         </p>
         <BeliefState state={belief.state} />
       </div>
@@ -75,7 +75,7 @@ export function NodeDetail({
       ? valueLabel(event.fields)
       : null);
   const description = claim
-    ? valueLabel(claim.value)
+    ? valueLabel(claim.value, claim.attribute)
     : (action?.reason ?? eventContent);
   const provenance = new Map<string, string | undefined | null>();
   for (const { claim: evidence } of nodes) {

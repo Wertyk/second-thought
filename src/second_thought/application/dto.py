@@ -245,6 +245,13 @@ class LlmCall(Contract):
     cost_usd: float = Field(ge=0)
 
 
+class TurnTranscript(Contract):
+    subject: str
+    message: str
+    reply: str
+    recorded_at: AwareDatetime
+
+
 class RelianceReceipt(Contract):
     type: Literal["reliance"] = "reliance"
     id: str
@@ -257,6 +264,7 @@ class RelianceReceipt(Contract):
     verification: VerificationChoice
     excluded: Excluded
     llm: list[LlmCall]
+    transcript: TurnTranscript | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Action(Contract):
@@ -515,6 +523,7 @@ class ForgetPreview(Contract):
 
 
 type LeakDetector = Literal["structural", "hmac", "lexicon", "llm_judge"]
+type ProbeCompletion = Literal["complete", "unavailable", "not_run"]
 
 
 class ProbeRow(Contract):
@@ -529,6 +538,15 @@ class ProbeRow(Contract):
     detectors: list[LeakDetector] = Field(default_factory=list)
     baseline_detectors: list[LeakDetector] = Field(default_factory=list)
     positive_control_detectors: list[LeakDetector] = Field(default_factory=list)
+    second_thought_status: ProbeCompletion | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    baseline_status: ProbeCompletion | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    positive_control_status: ProbeCompletion | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LeakProbeResponse(Contract):

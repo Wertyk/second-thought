@@ -12,8 +12,9 @@ export const nodeTypes = ["event", "claim", "belief", "action"] as const;
 export function nodeName(node: GraphNode) {
   const name = label(node.label);
   if (node.belief)
-    return `${name} · ${valueLabel(node.belief.value)} · ${node.state}`;
-  if (node.claim) return `${name} · ${valueLabel(node.claim.value)}`;
+    return `${name} · ${valueLabel(node.belief.value, node.belief.attribute)} · ${node.state}`;
+  if (node.claim)
+    return `${name} · ${valueLabel(node.claim.value, node.claim.attribute)}`;
   return `${node.id} · ${name} · ${label(node.state)}`;
 }
 
@@ -27,9 +28,9 @@ function truncate(value: string, limit: number) {
 function canvasLabel(node: GraphNode) {
   const title = truncate(label(node.label), 23);
   if (node.belief)
-    return `${title}\n${node.state} · ${truncate(valueLabel(node.belief.value), 16)}`;
+    return `${title}\n${node.state} · ${truncate(valueLabel(node.belief.value, node.belief.attribute), 16)}`;
   if (node.claim)
-    return `${title}\n${truncate(valueLabel(node.claim.value), 20)}`;
+    return `${title}\n${truncate(valueLabel(node.claim.value, node.claim.attribute), 20)}`;
   if (node.action) return `${truncate(node.id, 13)}\n${node.state}`;
   return `${truncate(node.id, 13)}\n${title}`;
 }

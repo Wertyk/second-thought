@@ -18,9 +18,10 @@ export function CorrectDialog({
   onCorrected: () => void;
 }) {
   const isText = typeof belief.value === "string";
-  const [input, setInput] = useState(
-    isText ? valueLabel(belief.value) : JSON.stringify(belief.value, null, 2),
-  );
+  const initial = isText
+    ? valueLabel(belief.value, belief.attribute)
+    : JSON.stringify(belief.value, null, 2);
+  const [input, setInput] = useState(initial);
   const [invalid, setInvalid] = useState(false);
   const feedback = useFeedback(customer);
 
@@ -37,7 +38,11 @@ export function CorrectDialog({
           event.preventDefault();
           let value: Belief["value"];
           try {
-            value = isText ? input.trim() : JSON.parse(input);
+            value = isText
+              ? input.trim() === initial
+                ? belief.value
+                : input.trim()
+              : JSON.parse(input);
           } catch {
             setInvalid(true);
             return;

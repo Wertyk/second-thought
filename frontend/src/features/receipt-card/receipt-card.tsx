@@ -44,7 +44,8 @@ function DecisionDetails({ receipt }: { receipt: Receipt }) {
           <ul className="mt-1 list-disc space-y-1 pl-4">
             {checks.map((check) => (
               <li key={check.attribute}>
-                {label(check.attribute)} ({valueLabel(check.assumed_value)}) ·{" "}
+                {label(check.attribute)} (
+                {valueLabel(check.assumed_value, check.attribute)}) ·{" "}
                 {check.status}. {check.reason}
               </li>
             ))}

@@ -166,7 +166,7 @@ test("compares both agents, follows Why, and refreshes the ledger after echo and
     responseFrom("/api/events/batch", "POST"),
     ...actionResponses(),
     responseFrom(loyaltyPath, "GET"),
-    liveEvidence.getByRole("button", { name: "Echo it 10×" }).click(),
+    liveEvidence.getByRole("button", { name: "Echo Gold 10×" }).click(),
   ]);
   const events: Schema["EventRequest"][] = batch
     .request()
@@ -255,7 +255,7 @@ test("echoes the real Gold claim ten times without changing its root count or pr
         new URL(response.url()).pathname === "/api/events/batch" &&
         response.request().method() === "POST",
     ),
-    evidence.getByRole("button", { name: "Echo it 10×" }).click(),
+    evidence.getByRole("button", { name: "Echo Gold 10×" }).click(),
   ]);
   expect(batch.ok()).toBe(true);
   const events: Schema["EventRequest"][] = batch

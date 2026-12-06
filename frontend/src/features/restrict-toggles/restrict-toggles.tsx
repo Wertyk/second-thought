@@ -8,11 +8,17 @@ type Schema = components["schemas"];
 type Purpose = Schema["Purpose"];
 type Restriction = Schema["Restriction"];
 
-export function appliesTo(restriction: Restriction, attribute: string) {
+export function appliesTo(
+  restriction: Restriction,
+  { attribute, category }: Pick<Schema["Belief"], "attribute" | "category">,
+) {
   const selector = restriction.attribute;
-  return selector.endsWith("*")
-    ? attribute.startsWith(selector.slice(0, -1))
-    : selector === attribute;
+  const path = selector.replaceAll(":", ".");
+  return (
+    selector === attribute ||
+    path === category ||
+    category.startsWith(`${path}.`)
+  );
 }
 
 export function RestrictToggles({
@@ -65,7 +71,7 @@ export function RestrictToggles({
               (row) => row.purpose === purpose,
             );
             const direct = matching.find((row) => row.attribute === attribute);
-            const inherited = matching.some(
+            const inherited = matching.filter(
               (row) => row.attribute !== attribute,
             );
             return (
@@ -77,14 +83,15 @@ export function RestrictToggles({
                   aria-label={`Restrict ${label(purpose)}`}
                   type="checkbox"
                   checked={matching.length > 0}
-                  disabled={inherited || toggle.isPending}
+                  disabled={inherited.length > 0 || toggle.isPending}
                   className="accent-teal-800"
                   onChange={() => toggle.mutate({ purpose, id: direct?.id })}
                 />
                 {label(purpose)}
-                {inherited && (
+                {inherited.length > 0 && (
                   <span className="text-xs text-stone-600">
-                    Broader restriction
+                    Broader restriction (
+                    {inherited.map((row) => row.attribute).join(", ")})
                   </span>
                 )}
               </label>

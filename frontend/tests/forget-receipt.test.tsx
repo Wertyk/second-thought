@@ -226,6 +226,39 @@ test.each([
   expect(table.queryByText("0/12 leaked")).toBeNull();
 });
 
+test("shows unavailable baseline and positive-control arms beside a completed Second Thought answer", () => {
+  const [first, ...others] = receipt.leak_probe.probes;
+  if (!first) throw new Error("Missing the first probe");
+  renderReceipt({
+    ...receipt,
+    leak_probe: {
+      ...receipt.leak_probe,
+      status: "inconclusive",
+      probes: [
+        {
+          ...first,
+          second_thought_status: "complete",
+          baseline_reply: "",
+          baseline_leaked: false,
+          baseline_status: "unavailable",
+          positive_control_leaked: false,
+          positive_control_status: "unavailable",
+        },
+        ...others,
+      ],
+    },
+  });
+  const table = within(
+    screen.getByRole("table", { name: "Leak-probe results" }),
+  );
+  const probe = within(table.getByRole("row", { name: /Synthetic probe 1\?/ }));
+  expect(probe.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "— Unavailable",
+    "✓ No leak detected",
+    "— Unavailable",
+  ]);
+});
+
 test("verifies the signed JSON and sends a one-field tampered copy", async () => {
   const requests: { method: string; path: string; receipt: ForgetReceipt }[] =
     [];

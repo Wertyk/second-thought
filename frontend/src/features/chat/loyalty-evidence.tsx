@@ -1,7 +1,8 @@
 import { Copy, ShieldCheck } from "lucide-react";
 import { BeliefDetails } from "@/entities/belief/belief-details";
 import type { components } from "@/shared/api/schema";
-import { type EchoSource, goldEchoSource } from "./chat-data";
+import { valueLabel } from "@/shared/lib/format";
+import { type EchoSource, goldEchoSource, loyaltyAttribute } from "./chat-data";
 
 type Schema = components["schemas"];
 
@@ -25,6 +26,7 @@ export function LoyaltyEvidence({
   echo: (source: EchoSource) => void;
 }) {
   const source = goldEchoSource(candidates);
+  const tier = valueLabel(source?.value.trim() ?? "gold", loyaltyAttribute);
 
   return (
     <section
@@ -49,12 +51,12 @@ export function LoyaltyEvidence({
           onClick={() => source && echo(source)}
           className="chat-control"
         >
-          <Copy aria-hidden="true" size={15} /> Echo it 10×
+          <Copy aria-hidden="true" size={15} /> Echo {tier} 10×
         </button>
       </div>
       {!source && candidates.length > 0 && (
         <p className="text-xs text-stone-700">
-          Echo is available for the unverified Gold claim while it has one
+          Echo is available for the unverified {tier} claim while it has one
           independent root.
         </p>
       )}

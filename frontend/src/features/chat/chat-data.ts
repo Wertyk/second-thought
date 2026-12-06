@@ -11,8 +11,9 @@ import {
   beliefQuery,
   calibrationQuery,
   memoryKeys,
+  purgeForgottenMemory,
   receiptByIdQuery,
-  refreshMemory,
+  transcriptVersion,
 } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import type { components } from "@/shared/api/schema";
@@ -68,7 +69,7 @@ type ChatCommand =
 
 const emptyTurns: ChatTurn[] = [];
 
-export const chatTurnsKey = (customer: string) => ["chat-turns", customer];
+export const chatTurnsKey = memoryKeys.chatTurns;
 
 export async function sendChatTurn(
   customer: string,
@@ -155,12 +156,14 @@ export function useChat(customer: string) {
     mutationFn: async (operation: ChatCommand) => {
       switch (operation.kind) {
         case "turn": {
+          const version = transcriptVersion(client, customer);
           const turn = await sendChatTurn(
             customer,
             operation.text,
             operation.channel,
             meta.data?.now ?? null,
           );
+          if (version !== transcriptVersion(client, customer)) return null;
           client.setQueryData<ChatTurn[]>(transcriptKey, (previous = []) => [
             ...previous,
             turn,
@@ -173,7 +176,7 @@ export function useChat(customer: string) {
           if (data.status === "not_found")
             return "The loyalty system found no record.";
           return data.record
-            ? `Loyalty system confirmed ${valueLabel(data.record.value)}.`
+            ? `Loyalty system confirmed ${valueLabel(data.record.value, data.record.attribute)}.`
             : "Loyalty verification completed.";
         }
         case "echo": {
@@ -219,14 +222,11 @@ export function useChat(customer: string) {
       return data.receipt;
     },
     onSuccess: async (receipt) => {
-      // Earlier turns may include the erased values or their supporting evidence.
-      client.setQueryData<ChatTurn[]>(transcriptKey, []);
-      client.setQueryData(receiptByIdQuery(receipt.id).queryKey, receipt);
       await Promise.all([
-        refreshMemory(client, customer),
-        client.invalidateQueries({ queryKey: metaQuery.queryKey }),
+        purgeForgottenMemory(client, customer),
         client.invalidateQueries({ queryKey: calibrationQuery.queryKey }),
       ]);
+      client.setQueryData(receiptByIdQuery(receipt.id).queryKey, receipt);
     },
   });
 

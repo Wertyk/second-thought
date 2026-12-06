@@ -109,6 +109,7 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Verify signature" }).click();
   await expect(page.getByText("VALID", { exact: true })).toBeVisible();
+  const completedForget = new URL(page.url()).pathname;
   const table = page.getByRole("table", { name: "Leak-probe results" });
   await expect(table.getByRole("row")).toHaveCount(14);
   await expect(
@@ -133,6 +134,23 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   await expect(
     page.getByRole("group", { name: "Purpose restrictions" }),
   ).toBeVisible();
+
+  await page.reload();
+  await step(4);
+  if (real) {
+    const refreshed: components["schemas"]["MetaResponse"] = await (
+      await page.request.get("/api/meta")
+    ).json();
+    expect(refreshed.suggestions?.some(({ id }) => id === "T3")).toBe(false);
+  }
+  await tour.getByRole("button", { name: "Back" }).click();
+  await step(3);
+  expect(new URL(page.url()).pathname).toBe(completedForget);
+  await expect(
+    page.getByRole("heading", { name: "Forget receipt" }),
+  ).toBeVisible();
+  await next.click();
+  await step(4);
 
   await next.click();
   await step(5);
@@ -167,4 +185,46 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   await expect(
     page.getByRole("heading", { name: "Justification graph" }),
   ).toBeVisible();
+});
+
+test("an erased synthetic loyalty tier cannot return from a saved tour URL after reload", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  const meta: components["schemas"]["MetaResponse"] = await response.json();
+  test.skip(meta.engine !== "real", "requires server-side receipt erasure");
+  const refund = meta.suggestions?.find(({ id }) => id === "T2");
+  if (!refund) throw new Error("Missing the refund demo");
+
+  await page.goto("/?tour=2");
+  const tour = page.getByRole("complementary", { name: "Guided tour" });
+  const reliance = page.getByRole("region", { name: "Reliance receipt" });
+  await expect(
+    reliance.getByRole("heading", { name: "Loyalty tier Gold", exact: true }),
+  ).toBeVisible();
+  const url = page.url();
+  const storage = () =>
+    page.evaluate(() => JSON.stringify({ ...sessionStorage }));
+  expect(await storage()).not.toMatch(/\bgold\b/i);
+  expect(await storage()).not.toContain(refund.text);
+
+  await tour.getByRole("button", { name: "Exit" }).click();
+  expect(
+    (
+      await page.request.post(`/api/subjects/${refund.subject}/forget`, {
+        data: { kind: "fact", target: "loyalty_tier" },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.reload();
+  await page.goto(url);
+
+  await expect(tour.getByRole("alert")).toHaveText(
+    "The saved demo turn is unavailable.",
+  );
+  await expect(reliance).toHaveCount(0);
+  await expect(page.getByRole("main")).not.toContainText(/\bgold\b/i);
+  expect(await storage()).not.toMatch(/\bgold\b/i);
 });

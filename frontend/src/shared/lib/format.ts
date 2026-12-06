@@ -36,14 +36,28 @@ export function label(identifier: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function valueLabel(value: components["schemas"]["JsonValue"]): string {
+const loyaltyLabels = new Map([
+  ["bronze", "Bronze"],
+  ["silver", "Silver"],
+  ["gold", "Gold"],
+]);
+
+export function valueLabel(
+  value: components["schemas"]["JsonValue"],
+  attribute?: string,
+): string {
   if (value === null) return "Unknown";
-  if (Array.isArray(value)) return value.map(valueLabel).join(", ");
+  if (Array.isArray(value))
+    return value.map((entry) => valueLabel(entry, attribute)).join(", ");
   if (typeof value === "object") {
     return Object.entries(value)
-      .map(([key, entry]) => `${label(key)}: ${valueLabel(entry)}`)
+      .map(([key, entry]) => `${label(key)}: ${valueLabel(entry, key)}`)
       .join(" · ");
   }
+  if (attribute === "loyalty_tier" && typeof value === "string")
+    return loyaltyLabels.get(value.toLowerCase()) ?? value;
+  if (attribute === "marketing_consent" && typeof value === "boolean")
+    return value ? "True" : "False";
   return String(value);
 }
 

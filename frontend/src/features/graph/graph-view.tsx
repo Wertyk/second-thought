@@ -201,7 +201,7 @@ export function GraphView({
       )}
 
       {data && latest.data && (
-        <div className="grid gap-3 lg:h-[clamp(400px,calc(100svh-216px-var(--tour-reserved-space,0px)),740px)] lg:grid-cols-[minmax(0,1fr)_minmax(17rem,24%)]">
+        <div className="grid gap-3 lg:h-[clamp(400px,calc(100svh-216px-var(--session-notice-height,0px)-var(--tour-reserved-space,0px)),740px)] lg:grid-cols-[minmax(0,1fr)_minmax(17rem,24%)]">
           <section
             aria-label="Justification graph canvas"
             aria-busy={loadingSnapshot}
@@ -413,7 +413,10 @@ export function GraphView({
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-stone-200 pt-2 text-xs">
                         <span className="text-stone-600">Current memory</span>
                         <strong className="wrap-break-word">
-                          {valueLabel(asOf.data.current.value)}
+                          {valueLabel(
+                            asOf.data.current.value,
+                            asOf.data.current.attribute,
+                          )}
                         </strong>
                         <BeliefState state={asOf.data.current.state} />
                       </div>

@@ -17,7 +17,8 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { routeTree } from "@/app/routeTree.gen";
 import { memoryProvenance } from "@/features/memory-export/provenance";
-import { receiptQuery } from "@/shared/api/memory-queries";
+import { receiptByIdQuery, receiptQuery } from "@/shared/api/memory-queries";
+import { metaQuery } from "@/shared/api/meta";
 import type { components } from "@/shared/api/schema";
 
 type Schema = components["schemas"];
@@ -94,8 +95,12 @@ type RequestLog = { path: string; method: string; body: unknown };
 
 function renderInspector({
   forgetPreviewWait,
+  inspectorScenario,
+  postForgetWait,
 }: {
   forgetPreviewWait?: Promise<void>;
+  inspectorScenario?: Partial<Schema["InspectorResponse"]>;
+  postForgetWait?: Promise<void>;
 } = {}) {
   const requests: RequestLog[] = [];
   let forgotten = false;
@@ -113,6 +118,7 @@ function renderInspector({
       case "/api/receipts/T-test":
         return Response.json({ type: "reliance", id: "T-test" });
       case `${path}/inspector`:
+        if (forgotten) await postForgetWait;
         return Response.json({
           customer,
           groups: forgotten
@@ -138,6 +144,7 @@ function renderInspector({
           restrictions: restricted ? [restriction] : [],
           pending_consents: [],
           events: [],
+          ...inspectorScenario,
         });
       case `${path}/forget/preview`: {
         await forgetPreviewWait;
@@ -206,6 +213,145 @@ afterEach(() => {
 
 const withinBelief = async () =>
   within(await screen.findByRole("article", { name: "Preferred name" }));
+
+test("forgetting clears cached transcripts, receipt copies and metadata before the inspector refreshes", async () => {
+  let releaseInspector = () => {};
+  const postForgetWait = new Promise<void>((resolve) => {
+    releaseInspector = resolve;
+  });
+  const { client } = renderInspector({ postForgetWait });
+  const row = await withinBelief();
+  const sentinel = "synthetic-cache-sentinel";
+  const keys = [
+    ["chat-turns", customer.id],
+    receiptByIdQuery("T-cached").queryKey,
+    receiptQuery(customer.id, "T-cached").queryKey,
+  ];
+  for (const key of keys) client.setQueryData(key, { sentinel });
+  client.setQueryData(["meta"], {
+    now,
+    customers: [customer],
+    suggestions: [
+      { id: "T3", subject: customer.id, text: sentinel, channel: "whatsapp" },
+    ],
+  });
+  fireEvent.click(row.getByRole("button", { name: "Forget" }));
+  await screen.findByRole("heading", { name: "Blast radius" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm forgetting" }));
+  try {
+    await waitFor(() => {
+      for (const key of keys) expect(client.getQueryData(key)).toBeUndefined();
+      expect(client.getQueryData(metaQuery.queryKey)).toEqual({
+        now,
+        customers: [customer],
+      });
+    });
+    expect(screen.queryByText("Sample A")).toBeNull();
+  } finally {
+    releaseInspector();
+  }
+  await screen.findByText("Memory forgotten.");
+});
+
+test.each([
+  {
+    category: "orders.authorized_pickup",
+    attribute: "authorized_pickup",
+    value: "synthetic-fresh-pickup",
+    name: "Authorized pickup",
+    section: "Orders",
+  },
+  {
+    category: "health.condition",
+    attribute: "health_condition",
+    value: "synthetic-consented-condition",
+    name: "Health condition",
+    section: "Health & sensitive",
+  },
+])(
+  "shows the current $attribute and its controls alongside the historical receipt",
+  async ({ category, attribute, value, name, section }) => {
+    renderInspector({
+      inspectorScenario: {
+        groups: { [category]: [{ ...belief, category, attribute, value }] },
+        revoked: [
+          {
+            category,
+            attribute,
+            forgotten_at: now,
+            receipt_id: "R-historical",
+          },
+        ],
+      },
+    });
+    const current = within(await screen.findByRole("article", { name }));
+    const region = within(screen.getByRole("region", { name: section }));
+    expect(current.getByText(value)).toBeDefined();
+    expect(current.getByRole("button", { name: "Restrict" })).toBeDefined();
+    expect(current.getByRole("button", { name: "Forget" })).toBeDefined();
+    expect(
+      region.getByRole("link", { name: "View receipt R-historical" }),
+    ).toBeDefined();
+  },
+);
+
+test("an inherited category restriction remains visible after it removes the last allowed purpose", async () => {
+  const category = "location.address";
+  renderInspector({
+    inspectorScenario: {
+      groups: {
+        [category]: [
+          {
+            ...belief,
+            category,
+            attribute: "delivery_address",
+            purposes: [],
+          },
+        ],
+      },
+      restrictions: [
+        { ...restriction, attribute: "location", purpose: "fulfilment" },
+      ],
+    },
+  });
+  const row = within(
+    await screen.findByRole("article", { name: "Delivery address" }),
+  );
+  fireEvent.click(row.getByRole("button", { name: "Restrict (1)" }));
+  const toggle = row.getByRole<HTMLInputElement>("checkbox", {
+    name: "Restrict Fulfilment",
+  });
+  expect(toggle.checked).toBe(true);
+  expect(toggle.disabled).toBe(true);
+  expect(row.getByText("Broader restriction (location)")).toBeDefined();
+});
+
+test("groups identity leaves together and sends the registry root for category forgetting", async () => {
+  const { requests } = renderInspector({
+    inspectorScenario: {
+      groups: {
+        "identity.name": [{ ...belief, category: "identity.name" }],
+        "identity.phone": [
+          {
+            ...belief,
+            id: "B-phone",
+            category: "identity.phone",
+            attribute: "verified_phone",
+          },
+        ],
+      },
+    },
+  });
+  const identity = within(
+    await screen.findByRole("region", { name: /^Identity$/ }),
+  );
+  expect(identity.getAllByRole("article")).toHaveLength(2);
+  fireEvent.click(identity.getByRole("button", { name: "Forget category" }));
+  await screen.findByRole("heading", { name: "Blast radius" });
+  expect(
+    requests.find((call) => call.path.endsWith("/forget/preview"))?.body,
+  ).toEqual({ kind: "category", target: "identity" });
+});
 
 test("shows all preview counts before allowing a belief to be forgotten", async () => {
   let releasePreview: () => void = () => {};

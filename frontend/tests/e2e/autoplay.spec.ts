@@ -67,7 +67,7 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
     name: "Current loyalty evidence",
   });
   const gold = loyalty
-    .getByRole("heading", { name: /^loyalty tier\s*gold$/i })
+    .getByRole("heading", { name: /^Loyalty tier\s*Gold$/ })
     .locator("..");
   await expect(gold).toContainText("UNSURE");
   await expect(loyalty.getByTestId("projected-probability")).toHaveText(
@@ -89,7 +89,7 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
   });
   await expect(
     loyalty
-      .getByRole("heading", { name: /^loyalty tier\s*silver$/i })
+      .getByRole("heading", { name: /^Loyalty tier\s*Silver$/ })
       .locator(".."),
   ).toContainText("KNOWN");
   await expect(gold).toContainText("SUPERSEDED");
@@ -157,4 +157,64 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
   expect(search("autoplay")).toBeNull();
   expect(search("tour")).toBeNull();
   await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+});
+
+test("holds the outcome caption while the forget receipt is delayed", async ({
+  page,
+}) => {
+  const timeline = await page.request.get("/video/timeline.json");
+  expect(timeline.ok()).toBe(true);
+  const original = parseTimeline(await timeline.json());
+  const verdictIndex = original.findLastIndex(({ step }) => step === 3);
+  let start = 0;
+  const segments = original.map((segment, index) => {
+    const duration = index === verdictIndex ? 30_000 : 100;
+    const updated = { ...segment, start_ms: start, duration_ms: duration };
+    start += duration;
+    return updated;
+  });
+  await page.route("**/video/timeline.json", (route) =>
+    route.fulfill({ json: { segments } }),
+  );
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/subjects/*/forget", async (route) => {
+    await wait;
+    await route.continue();
+  });
+  try {
+    const requested = page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith("/forget"),
+    );
+    await page.goto("/?autoplay=1");
+    await requested;
+    const captions = page.getByRole("complementary", {
+      name: "Presenter captions",
+    });
+    const probe = segments[verdictIndex];
+    if (!probe) throw new Error("Missing the probe caption");
+    await expect
+      .poll(() => {
+        const started = Number(
+          new URL(page.url()).searchParams.get("tourStarted"),
+        );
+        return Date.now() >= started + probe.start_ms;
+      })
+      .toBe(true);
+    await expect(captions).toHaveText("Preparing the forget receipt…");
+    await expect(
+      page.getByRole("heading", { name: "Forget receipt" }),
+    ).toHaveCount(0);
+    release();
+    await expect(
+      page.getByRole("heading", { name: "Forget receipt" }),
+    ).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(captions).toHaveText(probe.caption, { timeout: 15_000 });
+  } finally {
+    release();
+  }
 });

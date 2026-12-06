@@ -1,11 +1,14 @@
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, apiError } from "./client";
+import { metaQuery } from "./meta";
 
 export const memoryKeys = {
   inspector: (customer: string) => ["inspector", customer] as const,
   beliefs: (customer: string) => ["belief", customer] as const,
   actions: (customer: string) => ["actions", customer] as const,
   receipts: (customer: string) => ["receipts", customer] as const,
+  receipt: ["receipt"] as const,
+  chatTurns: (customer: string) => ["chat-turns", customer] as const,
   graph: (customer: string) => ["graph", customer] as const,
 };
 
@@ -26,12 +29,21 @@ export const beliefQuery = (customer: string, attribute: string) =>
     },
   });
 
-export const receiptByIdQuery = (id: string) =>
+export const receiptByIdQuery = (id: string, includeTranscript = false) =>
   queryOptions({
-    queryKey: ["receipt", id],
+    queryKey: includeTranscript
+      ? [...memoryKeys.receipt, id, "transcript"]
+      : [...memoryKeys.receipt, id],
+    staleTime: 0,
+    gcTime: includeTranscript ? 0 : undefined,
+    retry: false,
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET("/api/receipts/{id}", {
-        params: { path: { id } },
+        params: {
+          path: { id },
+          query: includeTranscript ? { include_transcript: true } : undefined,
+        },
+        cache: "no-store",
         signal,
       });
       if (!data) throw apiError(error?.detail, "Could not load the receipt.");
@@ -65,4 +77,34 @@ export async function refreshMemory(client: QueryClient, customer: string) {
       refetchType: "all",
     }),
   ]);
+}
+
+const transcriptVersions = new WeakMap<QueryClient, Map<string, number>>();
+
+export function transcriptVersion(client: QueryClient, customer: string) {
+  return transcriptVersions.get(client)?.get(customer) ?? 0;
+}
+
+export async function purgeForgottenMemory(
+  client: QueryClient,
+  customer: string,
+) {
+  const versions = transcriptVersions.get(client) ?? new Map<string, number>();
+  versions.set(customer, transcriptVersion(client, customer) + 1);
+  transcriptVersions.set(client, versions);
+
+  // Chat receipts can carry erased evidence in their initial data.
+  client.removeQueries({ queryKey: memoryKeys.receipts(customer) });
+  client.removeQueries({ queryKey: memoryKeys.receipt });
+
+  await Promise.all(
+    [
+      memoryKeys.chatTurns(customer),
+      memoryKeys.inspector(customer),
+      memoryKeys.beliefs(customer),
+      memoryKeys.actions(customer),
+      memoryKeys.graph(customer),
+      metaQuery.queryKey,
+    ].map((queryKey) => client.resetQueries({ queryKey })),
+  );
 }

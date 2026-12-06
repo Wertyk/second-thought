@@ -46,7 +46,9 @@ function History({
           key={belief.id}
           className="flex flex-wrap items-center gap-2 text-sm text-stone-700"
         >
-          <s className="wrap-anywhere">{valueLabel(belief.value)}</s>
+          <s className="wrap-anywhere">
+            {valueLabel(belief.value, belief.attribute)}
+          </s>
           <BeliefState state={belief.state} />
         </li>
       ))}
@@ -82,9 +84,7 @@ export function BeliefRow({
       row.current?.scrollIntoView({ block: "start" });
   }, [tourRestrict]);
   const feedback = useFeedback(belief.subject);
-  const matching = restrictions.filter((row) =>
-    appliesTo(row, belief.attribute),
-  );
+  const matching = restrictions.filter((row) => appliesTo(row, belief));
   const latest = belief.roots.reduce<string | null>(
     (date, root) =>
       !date || Date.parse(root.observed_at) > Date.parse(date)
@@ -108,11 +108,11 @@ export function BeliefRow({
           <div className="flex flex-wrap items-center gap-2">
             {belief.state === "SUPERSEDED" ? (
               <s className="font-semibold wrap-anywhere">
-                {valueLabel(belief.value)}
+                {valueLabel(belief.value, belief.attribute)}
               </s>
             ) : (
               <p className="font-semibold wrap-anywhere">
-                {valueLabel(belief.value)}
+                {valueLabel(belief.value, belief.attribute)}
               </p>
             )}
             <BeliefState state={belief.state} />

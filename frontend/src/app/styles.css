@@ -21,6 +21,15 @@
 }
 
 @layer components {
+  body:has(> .session-notice) {
+    --session-notice-height: 2.5rem;
+  }
+
+  .session-notice {
+    @apply grid place-items-center bg-amber-100 px-4 py-1 text-center text-base text-amber-950;
+    min-height: var(--session-notice-height);
+  }
+
   .chat-control {
     @apply inline-flex w-fit items-center gap-1.5 rounded-md border border-teal-700 px-2.5 py-1 text-sm font-medium text-teal-950 hover:bg-teal-50 disabled:opacity-50;
   }

@@ -198,8 +198,10 @@ class SQLiteOperations:
                 ((receipt.id, belief) for belief in dict.fromkeys(beliefs)),
             )
 
-    def receipt(self, receipt_id: str, *, filter_purpose: bool = True) -> dto.RelianceReceipt:
-        with self._db.connection() as connection:
+    def receipt(
+        self, receipt_id: str, *, filter_purpose: bool = True, include_transcript: bool = False
+    ) -> dto.RelianceReceipt:
+        with self._db.snapshot() as connection:
             row = connection.execute(
                 """SELECT d.*, e.subject_id, e.capture_purposes FROM decisions d
                 JOIN events e ON e.event_id = d.turn_event_id
@@ -255,6 +257,27 @@ class SQLiteOperations:
                 )
             }
             if not denied and not excluded:
+                if not include_transcript:
+                    return receipt
+                # The transcript is a projection of the surviving ledger events.
+                turn = self._ledger.get(row["turn_event_id"])
+                reply = self._ledger.get(row["reply_event_id"])
+                if (
+                    turn is not None
+                    and turn.status != "shredded"
+                    and turn.request is not None
+                    and turn.request.text is not None
+                    and reply is not None
+                    and reply.status != "shredded"
+                    and reply.request is not None
+                    and reply.request.text is not None
+                ):
+                    receipt.transcript = dto.TurnTranscript(
+                        subject=row["subject_id"],
+                        message=turn.request.text,
+                        reply=reply.request.text,
+                        recorded_at=turn.recorded_at,
+                    )
                 return receipt
             # A decision, premise check or branch can encode the same restricted value.
             return receipt.model_copy(

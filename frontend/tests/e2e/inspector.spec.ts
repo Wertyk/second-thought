@@ -287,7 +287,7 @@ test("confirms and corrects real memory, updates source calibration, applies and
   await expect(email).toHaveText("0");
   await page.goBack();
   await runRefund();
-  await expect(receipt.getByText("gold", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("Gold", { exact: true })).toBeVisible();
 
   await visitInspector();
   const name = page
@@ -312,24 +312,24 @@ test("confirms and corrects real memory, updates source calibration, applies and
   await loyalty.getByRole("button", { name: "Correct" }).click();
   const dialog = page.getByRole("dialog", { name: "Correct Loyalty tier" });
   const newValue = dialog.getByRole("textbox", { name: "New value" });
-  await expect(newValue).toHaveValue("gold");
+  await expect(newValue).toHaveValue("Gold");
   await newValue.fill("Silver");
   await Promise.all([
     written("/beliefs/loyalty_tier/correct"),
     dialog.getByRole("button", { name: "Save correction" }).click(),
   ]);
-  await expect(loyalty.getByText("silver", { exact: true })).toBeVisible();
+  await expect(loyalty.getByText("Silver", { exact: true })).toBeVisible();
   const previous = loyalty.getByRole("list", { name: "Previous values" });
-  await expect(previous.getByText("gold", { exact: true })).toBeVisible();
+  await expect(previous.getByText("Gold", { exact: true })).toBeVisible();
   await expect(previous.getByText("SUPERSEDED")).toBeVisible();
   await calibration.click();
   await expect(email).toHaveText("1");
   await page.goBack();
 
   await chat();
-  await expect(receipt.getByText("gold", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("Gold", { exact: true })).toBeVisible();
   await runRefund();
-  await expect(receipt.getByText("silver", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("Silver", { exact: true })).toBeVisible();
   await visitInspector();
   await loyalty.getByRole("button", { name: "Restrict", exact: true }).click();
   const support = loyalty.getByRole("checkbox", { name: "Restrict Support" });

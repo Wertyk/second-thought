@@ -54,7 +54,7 @@ test("enables Echo for normalized Gold and hands off its original value and unve
     <LoyaltyEvidence {...props} candidates={[gold]} />,
   );
   const button = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Echo it 10×",
+    name: "Echo Gold 10×",
   });
   expect(button.disabled).toBe(false);
   fireEvent.click(button);

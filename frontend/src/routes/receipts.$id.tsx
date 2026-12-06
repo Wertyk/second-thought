@@ -13,7 +13,9 @@ export const Route = createFileRoute("/receipts/$id")({
 function Receipt() {
   const { id } = Route.useParams();
   const tour = useTour();
-  const { data, error, isPending } = useQuery(receiptByIdQuery(id));
+  const receipt = useQuery(receiptByIdQuery(id));
+  const { error, isFetching, isPending } = receipt;
+  const data = error || isFetching ? undefined : receipt.data;
   const { data: meta } = useQuery({
     ...metaQuery,
     enabled: data?.type === "reliance",
@@ -33,10 +35,10 @@ function Receipt() {
   return (
     <div className="space-y-4">
       <h1>Receipt</h1>
-      {isPending && <p role="status">Loading receipt…</p>}
+      {(isPending || isFetching) && <p role="status">Loading receipt…</p>}
       {error && (
         <p role="alert" className="text-red-800">
-          {error.message}
+          Receipt unavailable. {error.message}
         </p>
       )}
       {data && (

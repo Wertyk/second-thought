@@ -3,6 +3,29 @@ import { label } from "@/shared/lib/format";
 
 export type ForgetReceipt = components["schemas"]["ForgetReceipt"];
 
+export async function verifySignature(
+  receipt: ForgetReceipt,
+  signal?: AbortSignal,
+) {
+  const { data, error } = await api.POST("/api/receipts/verify", {
+    body: { receipt },
+    signal,
+  });
+  if (!data) throw apiError(error?.detail, "Could not verify the signature.");
+  return data;
+}
+
+export const verificationQuery = (receipt?: ForgetReceipt) =>
+  queryOptions({
+    queryKey: ["receipt-verification", receipt?.id, receipt?.signature],
+    queryFn: ({ signal }) => {
+      if (!receipt) throw new Error("Receipt unavailable.");
+      return verifySignature(receipt, signal);
+    },
+    enabled: Boolean(receipt),
+    staleTime: Infinity,
+  });
+
 export const erasureCounts = [
   { field: "events_shredded", tile: "Events shredded", step: "DEK destroyed" },
   { field: "claims_deleted", tile: "Claims deleted", step: "Claims deleted" },
@@ -54,3 +77,6 @@ export function tamperReceipt(receipt: ForgetReceipt): ForgetReceipt {
     hygiene: { ...receipt.hygiene, vacuumed: !receipt.hygiene.vacuumed },
   };
 }
+
+import { queryOptions } from "@tanstack/react-query";
+import { api, apiError } from "@/shared/api/client";

@@ -4,6 +4,7 @@ export type Segment = Position & {
   start_ms: number;
   duration_ms: number;
   caption: string;
+  requires?: "erasure" | "probes";
 };
 
 export type Frame = { segment: Segment; finished: boolean };
@@ -30,7 +31,11 @@ export function parseTimeline(input: unknown): Segment[] {
       !Number.isSafeInteger(segment.duration_ms) ||
       segment.duration_ms <= 0 ||
       typeof segment.caption !== "string" ||
-      !segment.caption.trim()
+      !segment.caption.trim() ||
+      (segment.requires !== undefined &&
+        (segment.step !== 3 ||
+          segment.beat !== 1 ||
+          !["erasure", "probes"].includes(segment.requires)))
     ) {
       throw new Error("The presenter timeline contains an invalid segment.");
     }
@@ -42,6 +47,32 @@ export function parseTimeline(input: unknown): Segment[] {
     throw new Error("The presenter timeline must include all six steps.");
   }
   return timeline;
+}
+
+export function presenterCaption(
+  segment: Segment,
+  receipt?: ForgetReceipt,
+  verified = false,
+) {
+  if (!segment.requires) return segment.caption;
+  if (!receipt) return "Preparing the forget receipt…";
+  if (!verified)
+    return "The forget receipt records the erasure and its checks.";
+  if (segment.requires === "erasure") {
+    const counts = receipt.erased;
+    return counts.events_shredded > 0 &&
+      counts.beliefs_revoked > 0 &&
+      counts.vectors_deleted > 0 &&
+      counts.summaries_rewritten > 0
+      ? segment.caption
+      : "The signed receipt lists the recorded erasure counts.";
+  }
+  const probes = receipt.leak_probe;
+  return probes.status === "passed" &&
+    probes.total === 12 &&
+    probes.leaked === 0
+    ? segment.caption
+    : "The signed receipt records the leak-probe verdict.";
 }
 
 export function scheduleTimeline(
@@ -68,3 +99,5 @@ export function scheduleTimeline(
   tick();
   return () => clearTimeout(timeout);
 }
+
+import type { ForgetReceipt } from "@/features/forget-receipt/receipt-data";

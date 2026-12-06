@@ -1448,6 +1448,8 @@ export interface components {
             status: "conflict" | "outdated" | "new" | "consistent";
         };
         Probability: number;
+        /** @enum {string} */
+        ProbeCompletion: "complete" | "unavailable" | "not_run";
         /** ProbeRow */
         ProbeRow: {
             /** Baseline Detectors */
@@ -1456,6 +1458,7 @@ export interface components {
             baseline_leaked: boolean;
             /** Baseline Reply */
             baseline_reply: string;
+            baseline_status?: components["schemas"]["ProbeCompletion"] | null;
             /** Detectors */
             detectors?: components["schemas"]["LeakDetector"][];
             /** Id */
@@ -1466,11 +1469,13 @@ export interface components {
             positive_control_detectors?: components["schemas"]["LeakDetector"][];
             /** Positive Control Leaked */
             positive_control_leaked: boolean;
+            positive_control_status?: components["schemas"]["ProbeCompletion"] | null;
             purpose: components["schemas"]["Purpose"];
             /** Question */
             question: string;
             /** Second Thought Reply */
             second_thought_reply: string;
+            second_thought_status?: components["schemas"]["ProbeCompletion"] | null;
         };
         /**
          * Purpose
@@ -1521,6 +1526,7 @@ export interface components {
             purpose?: components["schemas"]["Purpose"] | null;
             /** Relied On */
             relied_on: components["schemas"]["ReliedOn"][];
+            transcript?: components["schemas"]["TurnTranscript"] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1677,6 +1683,20 @@ export interface components {
             receipt: components["schemas"]["RelianceReceipt"];
             /** Reply */
             reply: string;
+        };
+        /** TurnTranscript */
+        TurnTranscript: {
+            /** Message */
+            message: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Reply */
+            reply: string;
+            /** Subject */
+            subject: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -2612,7 +2632,9 @@ export interface operations {
     };
     receipt_api_receipts__id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_transcript?: boolean;
+            };
             header?: never;
             path: {
                 id: string;
