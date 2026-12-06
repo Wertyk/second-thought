@@ -9,10 +9,10 @@ afterEach(cleanup);
 
 test.each([
   ["ACTIVE", "border-solid"],
-  ["PAUSED", "border-dashed"],
-  ["HELD", "border-dotted"],
-  ["EXECUTED", "border-solid"],
-  ["CANCELLED", "border-double"],
+  ["PAUSED", "bg-doubt"],
+  ["HELD", "border-dashed"],
+  ["EXECUTED", "bg-muted"],
+  ["CANCELLED", "line-through"],
 ] as const)("shows %s with its reason and cause event", (state, border) => {
   const action: components["schemas"]["Action"] = {
     id: "D-1",

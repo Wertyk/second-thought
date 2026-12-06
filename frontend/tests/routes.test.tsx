@@ -148,6 +148,48 @@ test.each([
   expect(await screen.findByRole("heading", { name })).toBeDefined();
 });
 
+test("shows readable source labels and preserves the raw calibration keys", async () => {
+  const sources = [
+    ["sor:billing", "Billing system record"],
+    ["sor:fulfilment_partner", "Fulfilment partner system record"],
+    ["verify:bank", "Bank verification"],
+    ["customer/email/none", "Email · unverified"],
+    ["customer/whatsapp/channel_match", "WhatsApp · channel match"],
+    ["customer/voice/caller_id", "Voice · caller ID"],
+    ["customer/voice/otp", "Voice · OTP"],
+    ["crm_sync_relay", "CRM sync relay"],
+    ["plan/official", "Official plan"],
+    ["new_source/relay", "New source relay"],
+  ] as const;
+  const client = renderRoute("/calibration");
+  await act(async () => {
+    client.setQueryData(["calibration"], {
+      series: [],
+      sources: sources.map(([source], index) => ({
+        source,
+        alpha: 4,
+        beta: 1,
+        mean: 0.8,
+        interval_90: [0.6, 0.95],
+        n: index,
+      })),
+      synthetic: true,
+    } satisfies components["schemas"]["CalibrationResponse"]);
+  });
+  const table = within(
+    await screen.findByRole("region", { name: "Source reliability" }),
+  );
+  for (const [index, [key, name]] of sources.entries()) {
+    const rowheader = table.getByRole("rowheader", { name });
+    expect(rowheader.getAttribute("title")).toBe(key);
+    const row = rowheader.closest("tr");
+    if (!row) throw new Error(`Missing source row for ${key}`);
+    expect(within(row).getAllByRole("cell").at(-1)?.textContent).toBe(
+      String(index),
+    );
+  }
+});
+
 test("renders a standalone turn receipt with the existing reliance card", async () => {
   fetchRoute.mockResolvedValueOnce(Response.json(reliance));
   renderRoute(`/receipts/${reliance.id}`);
@@ -408,6 +450,105 @@ test("shows destroyed ledger payloads and links only the events listed on the fo
   ).toBeNull();
 });
 
+test("renders Exhibit A and the landing figures from read-only case and evaluation data", async () => {
+  const subject = "C-1001";
+  fetchRoute.mockImplementation(async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/eval/results") {
+      return Response.json({
+        suites: [
+          {
+            name: "own",
+            split: "dev",
+            metrics: [
+              {
+                name: "unsafe_action_rate",
+                category: "overall",
+                policy: "second-thought",
+                numerator: 7,
+                denominator: 31,
+              },
+              {
+                name: "unsafe_action_rate",
+                category: "overall",
+                policy: "naive",
+                numerator: 11,
+                denominator: 31,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    return Response.json({ detail: "Not found" }, { status: 404 });
+  });
+  const client = renderRoute("/");
+  await act(async () => {
+    client.setQueryData(["inspector", subject], {
+      customer: { id: subject, name: "Synthetic customer" },
+      groups: {
+        address: [
+          {
+            attribute: "delivery_address",
+            value: "Sample old address",
+            state: "STALE",
+            p: 0.612,
+            flags: [],
+          },
+          {
+            attribute: "timezone",
+            value: "Sample timezone",
+            state: "STALE",
+            flags: [],
+          },
+        ],
+      },
+      events: [],
+    });
+    client.setQueryData(
+      ["actions", subject, "second_thought"],
+      [
+        {
+          id: "D-test",
+          kind: "schedule_delivery",
+          state: "PAUSED",
+        },
+      ],
+    );
+  });
+
+  const exhibit = within(
+    await screen.findByRole("article", { name: "Exhibit A" }),
+  );
+  for (const text of [
+    "STALE",
+    "Sample old address",
+    "P 61.2%",
+    "2",
+    "PAUSED",
+    "D-test",
+  ]) {
+    expect(exhibit.getByText(text, { exact: true })).toBeDefined();
+  }
+  fireEvent.click(
+    exhibit.getByRole("button", { name: "Typical agent memory" }),
+  );
+  expect(
+    exhibit.getByText(/Typical memory can reuse the last saved address/),
+  ).toBeDefined();
+  expect(exhibit.queryByText("P 61.2%")).toBeNull();
+  fireEvent.click(exhibit.getByRole("button", { name: "Second Thought" }));
+  expect(exhibit.getByText("P 61.2%")).toBeDefined();
+  const measured = within(
+    screen.getByRole("region", { name: "Measured, not claimed" }),
+  );
+  expect(await measured.findByText("7/31")).toBeDefined();
+  expect(measured.getByText("11/31")).toBeDefined();
+  expect(fetchRoute.mock.calls.map(([request]) => request.method)).toEqual([
+    "GET",
+  ]);
+});
+
 test("shows the landing pitch, offset-aware demo clock and customers", async () => {
   renderRoute("/");
   expect(
@@ -422,8 +563,15 @@ test("shows the landing pitch, offset-aware demo clock and customers", async () 
   expect(session.getByRole("button", { name: "Reset demo" })).toBeDefined();
   const customers = within(screen.getByRole("region", { name: "Customers" }));
   expect(
-    customers.getAllByRole("link").map((link) => link.textContent),
-  ).toEqual(["Layla Al-Harbi ", "Omar Haddad ", "Layla Hassan "]);
+    customers.getAllByRole("link").map((link) => link.getAttribute("href")),
+  ).toEqual(["/c/C-1001", "/c/C-1002", "/c/C-1003"]);
+  for (const [name, id] of [
+    ["Layla Al-Harbi", "C-1001"],
+    ["Omar Haddad", "C-1002"],
+    ["Layla Hassan", "C-1003"],
+  ]) {
+    expect(customers.getByRole("link", { name }).textContent).toContain(id);
+  }
   expect(
     screen.getByRole("button", { name: "Start the 2-minute tour" }),
   ).toBeDefined();

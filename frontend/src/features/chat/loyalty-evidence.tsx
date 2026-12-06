@@ -13,6 +13,7 @@ export function LoyaltyEvidence({
   loading,
   error,
   guided,
+  presenter = false,
   verify,
   echo,
 }: {
@@ -22,6 +23,7 @@ export function LoyaltyEvidence({
   loading: boolean;
   error?: string;
   guided?: boolean;
+  presenter?: boolean;
   verify: () => void;
   echo: (source: EchoSource) => void;
 }) {
@@ -31,7 +33,8 @@ export function LoyaltyEvidence({
   return (
     <section
       aria-label="Current loyalty evidence"
-      className="space-y-2.5 rounded-lg border border-stone-200 bg-white p-3 sm:p-4"
+      data-presenter-focus={presenter ? "loyalty" : undefined}
+      className="space-y-2.5 border border-rule bg-ground p-3 sm:p-4"
     >
       <h3 className="text-sm font-semibold">Current loyalty evidence</h3>
       <div className="flex flex-wrap gap-2">
@@ -55,24 +58,32 @@ export function LoyaltyEvidence({
         </button>
       </div>
       {!source && candidates.length > 0 && (
-        <p className="text-xs text-stone-700">
+        <p className="text-xs text-body">
           Echo is available for the unverified {tier} claim while it has one
           independent root.
         </p>
       )}
       {loading && (
-        <p role="status" className="text-sm text-stone-700">
+        <p role="status" className="text-sm text-body">
           Loading loyalty evidence…
         </p>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-800">
+        <p role="alert" className="text-sm text-doubt">
           {error}
         </p>
       )}
-      {candidates.map((candidate) => (
-        <BeliefDetails key={candidate.id} belief={candidate} now={now} />
-      ))}
+      <div
+        className={
+          presenter && candidates.length > 1
+            ? "grid items-start gap-3 lg:grid-cols-2"
+            : "space-y-2"
+        }
+      >
+        {candidates.map((candidate) => (
+          <BeliefDetails key={candidate.id} belief={candidate} now={now} />
+        ))}
+      </div>
     </section>
   );
 }

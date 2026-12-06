@@ -1,6 +1,5 @@
 import {
   type QueryClient,
-  queryOptions,
   skipToken,
   useMutation,
   useQuery,
@@ -8,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { api, apiError } from "@/shared/api/client";
 import {
+  actionsQuery,
   beliefQuery,
   calibrationQuery,
   memoryKeys,
@@ -48,19 +48,6 @@ export function goldEchoSource(
     }
   }
 }
-
-const actionsQuery = (customer: string, agent: Schema["Agent"]) =>
-  queryOptions({
-    queryKey: [...memoryKeys.actions(customer), agent],
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET("/api/subjects/{id}/actions", {
-        params: { path: { id: customer }, query: { agent } },
-        signal,
-      });
-      if (!data) throw apiError(error?.detail, "Could not load actions.");
-      return data.actions;
-    },
-  });
 
 type ChatCommand =
   | { kind: "turn"; text: string; channel: string }

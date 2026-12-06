@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { parseTimeline } from "@/features/tour/timeline";
 import type { components } from "@/shared/api/schema";
 import { expect, test } from "./support/test";
@@ -149,6 +150,7 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
   ).toBeVisible();
   await expect(page).toHaveTitle(/Second Thought/);
   await expect(captions).toContainText(last.caption, { timeout: 12_000 });
+  await expect(captions).toBeInViewport({ ratio: 1 });
 
   await expect(captions).toHaveCount(0, {
     timeout: Math.max(1000, started + duration + 5_000 - Date.now()),
@@ -157,6 +159,228 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
   expect(search("autoplay")).toBeNull();
   expect(search("tour")).toBeNull();
   await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+});
+
+test("frames each autoplay beat above the captions at 1280 × 720", async ({
+  page,
+}, { project }) => {
+  const timeline = await page.request.get("/video/timeline.json");
+  expect(timeline.ok()).toBe(true);
+  const published = parseTimeline(await timeline.json());
+  // Keep the published beat order and phase captions while shortening repeated narration.
+  const positions = published.filter((segment, index) => {
+    const previous = published[index - 1];
+    return (
+      segment.step !== previous?.step ||
+      segment.beat !== previous?.beat ||
+      segment.requires !== previous?.requires
+    );
+  });
+  const beatDuration = 5_000;
+  const segments = positions.map((segment, index) => ({
+    ...segment,
+    start_ms: index * beatDuration,
+    duration_ms: beatDuration,
+  }));
+  test.setTimeout(segments.length * beatDuration + 20_000);
+  await page.route("**/video/timeline.json", (route) =>
+    route.fulfill({ json: { segments } }),
+  );
+  await page.goto("/?autoplay=1");
+  const captions = page.getByRole("complementary", {
+    name: "Presenter captions",
+  });
+  const main = page.getByRole("main");
+  const thought = main.getByRole("region", {
+    name: "Second Thought",
+    exact: true,
+  });
+  const receipt = thought.getByRole("region", { name: "Reliance receipt" });
+  const loyalty = thought.getByRole("region", {
+    name: "Current loyalty evidence",
+  });
+  const actions = thought.getByRole("region", { name: "Action log" });
+  const graph = main.getByRole("region", {
+    name: "Justification graph canvas",
+  });
+  const graphTimeline = main.getByRole("region", { name: "Ledger timeline" });
+  const slider = graphTimeline.getByRole("slider");
+  const details = main.getByRole("complementary", {
+    name: "Node details and as-of inspector",
+  });
+  const signature = main.getByRole("region", { name: "Signature" });
+
+  async function at(step: number, beat = 0) {
+    await expect
+      .poll(
+        () => {
+          const search = new URL(page.url()).searchParams;
+          return `${search.get("tour")}:${search.get("beat") ?? 0}`;
+        },
+        { timeout: 12_000 },
+      )
+      .toBe(`${step}:${beat}`);
+  }
+  async function inFrame(...elements: Locator[]) {
+    await expect(captions).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(
+        async () => {
+          const caption = await captions.boundingBox();
+          if (!caption) return false;
+          const boxes = await Promise.all(
+            elements.map((element) => element.boundingBox()),
+          );
+          return boxes.every(
+            (box) =>
+              box &&
+              box.x >= 0 &&
+              box.x + box.width <= 1280 &&
+              box.y >= 0 &&
+              box.y + box.height <= caption.y &&
+              box.width > 0 &&
+              box.height > 0,
+          );
+        },
+        { timeout: 3_500 },
+      )
+      .toBe(true);
+    for (const element of elements) {
+      await expect(element).toBeInViewport({ ratio: 1 });
+    }
+    const caption = await captions.boundingBox();
+    const reserved = await page
+      .locator('[data-tour-mode="presenter"]')
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).paddingBottom),
+      );
+    expect(Math.abs(reserved - (caption?.height ?? 0))).toBeLessThan(1.01);
+  }
+
+  await at(1);
+  const chips = page
+    .getByRole("list", { name: "Suggested messages" })
+    .getByRole("button");
+  const chipTops = await chips.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().top),
+  );
+  expect(chipTops).toHaveLength(3);
+  expect(new Set(chipTops).size).toBe(1);
+  const doubt = thought.getByText("I might be wrong", { exact: true });
+  if (project.metadata.engine === "real") {
+    await expect(doubt.locator("..")).toContainText(
+      "Delivery address is STALE since Voice E11 · Nov 21",
+    );
+  }
+  const delivery = actions.getByRole("listitem").filter({ hasText: "D-1042" });
+  await expect(delivery.getByText("PAUSED", { exact: true })).toBeVisible();
+  await inFrame(
+    doubt,
+    receipt.getByText("STALE", { exact: true }).first(),
+    delivery,
+  );
+  await at(1, 1);
+  await inFrame(
+    graph,
+    graphTimeline,
+    details,
+    details.getByText("4 STALE beliefs"),
+  );
+
+  await at(2);
+  await inFrame(
+    loyalty.getByText("5 mentions · 1 independent root"),
+    loyalty.getByTestId("projected-probability"),
+    receipt.getByTestId("gate-decision-line"),
+    actions.getByText("HELD", { exact: true }),
+  );
+  await at(2, 1);
+  const silver = loyalty
+    .getByRole("heading", { name: /^Loyalty tier\s*Silver$/ })
+    .locator("..");
+  const gold = loyalty
+    .getByRole("heading", { name: /^Loyalty tier\s*Gold$/ })
+    .locator("..");
+  await expect(silver.getByText("KNOWN", { exact: true })).toBeVisible();
+  await expect(gold.getByText("SUPERSEDED", { exact: true })).toBeVisible();
+  await inFrame(silver, gold);
+
+  await at(3);
+  await inFrame(thought.getByRole("heading", { name: "Blast radius" }));
+  await at(3, 1);
+  await inFrame(
+    signature.getByText("VALID", { exact: true }),
+    main.getByRole("heading", { name: "Erasure counts" }),
+  );
+  const probeCaption = segments.find(({ requires }) => requires === "probes");
+  if (!probeCaption) throw new Error("Missing probe phase");
+  await expect(captions).toHaveText(probeCaption.caption);
+  const probes = main.getByRole("table", { name: "Leak-probe results" });
+  await expect(probes.getByRole("row")).toHaveCount(14);
+  await inFrame(
+    probes.locator(".."),
+    probes,
+    probes.getByRole("columnheader", { name: /Second Thought.*0\/12 leaked/ }),
+    probes.getByRole("row", { name: /Storage byte scan/ }),
+  );
+  expect(
+    await probes
+      .getByRole("cell")
+      .evaluateAll((cells) =>
+        cells.every(
+          (cell) =>
+            getComputedStyle(cell).whiteSpace === "nowrap" &&
+            cell.scrollWidth <= cell.clientWidth,
+        ),
+      ),
+  ).toBe(true);
+
+  await at(4);
+  const legend = main
+    .getByRole("heading", { name: "Reading the states" })
+    .locator("..");
+  await inFrame(
+    main.getByRole("heading", { name: "What do you remember about me?" }),
+    main.getByRole("heading", { name: "Identity", exact: true }),
+    main.getByRole("heading", { name: "Address & delivery", exact: true }),
+    main
+      .getByRole("heading", { name: "How we may use your data" })
+      .locator(".."),
+    legend,
+  );
+  for (const state of ["KNOWN", "LIKELY", "UNSURE", "CONTESTED", "STALE"]) {
+    await expect(legend.getByText(state, { exact: true })).toBeVisible();
+  }
+  await at(5);
+  await expect(slider).toHaveAttribute("aria-valuetext", /Nov 20/);
+  await inFrame(
+    graph,
+    graphTimeline,
+    details,
+    details.getByText("0 STALE beliefs"),
+  );
+  await at(5, 1);
+  await expect(slider).toHaveAttribute("aria-valuetext", /Nov 22/);
+  await inFrame(
+    graph,
+    graphTimeline,
+    details,
+    details.getByText("4 STALE beliefs"),
+  );
+
+  await at(6);
+  const evaluationHeading = main.getByRole("heading", { name: "Evaluation" });
+  await inFrame(
+    evaluationHeading,
+    main.getByRole("tablist", { name: "Evaluation suites" }),
+  );
+  const siteHeader = await page.getByRole("banner").boundingBox();
+  const headingBox = await evaluationHeading.boundingBox();
+  if (!siteHeader || !headingBox)
+    throw new Error("Missing Evaluation header bounds");
+  expect(
+    headingBox.y - (siteHeader.y + siteHeader.height),
+  ).toBeGreaterThanOrEqual(20);
 });
 
 test("holds the outcome caption while the forget receipt is delayed", async ({

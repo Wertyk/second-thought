@@ -12,6 +12,7 @@ import { verificationQuery } from "@/features/forget-receipt/receipt-data";
 import { memoryKeys, receiptByIdQuery } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import { resetDemo } from "@/shared/api/session";
+import { usePresenterFraming } from "./presenter-framing";
 import {
   type Frame,
   parseTimeline,
@@ -65,6 +66,8 @@ export function DemoTour({
     retry: () => void;
   }>();
   const [frame, setFrame] = useState<Frame>();
+  const content = useRef<HTMLDivElement>(null);
+  const captions = useRef<HTMLElement>(null);
   const running = useRef(false);
   const resumed = useRef<string>(undefined);
   const timeline = useQuery({
@@ -318,22 +321,33 @@ export function DemoTour({
       : presenterCaption(frame.segment, forgetReceipt, verification.data?.valid)
     : "Preparing the presenter tour…";
 
+  usePresenterFraming(
+    content,
+    captions,
+    Boolean(autoplay),
+    step ? { step, beat } : undefined,
+    frame?.segment.requires,
+    pathname,
+  );
+
   return (
     <TourContext.Provider
       value={{ search, busy, error, subject, forgetPreview, reset, start, act }}
     >
       <div
         data-tour-mode={autoplay ? "presenter" : active ? "guided" : undefined}
-        className={showBar ? "tour-content" : undefined}
+        ref={content}
+        className={showBar ? "app-shell tour-content" : "app-shell"}
       >
         {children}
       </div>
       {showBar && (
         <aside
+          ref={captions}
           aria-label={autoplay ? "Presenter captions" : "Guided tour"}
-          className="tour-bar fixed inset-x-0 bottom-0 z-30 border-t border-teal-900 bg-teal-950 text-white"
+          className="tour-bar fixed inset-x-0 bottom-0 z-30 max-h-dvh overflow-y-auto border-t border-ink bg-ink text-ground"
         >
-          <div className="mx-auto max-w-[90rem] px-5 py-3 sm:px-6">
+          <div className="case-shell py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {error ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p role="alert">{error}</p>
@@ -349,14 +363,14 @@ export function DemoTour({
                 </button>
               </div>
             ) : autoplay ? (
-              <p className="text-center text-xl leading-snug font-semibold sm:text-2xl">
+              <p className="text-center text-base leading-snug font-semibold sm:text-2xl">
                 {narration}
               </p>
             ) : (
               step && (
                 <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
                   <div className="min-w-0 flex-1 basis-64" aria-live="polite">
-                    <p className="text-sm font-semibold text-teal-200">
+                    <p className="eyebrow text-ground">
                       Step {step} of 6 <span aria-hidden="true">·</span>{" "}
                       {tourCopy[step][0]}
                     </p>
@@ -385,7 +399,7 @@ export function DemoTour({
                     )}
                     <button
                       type="button"
-                      className="tour-control bg-white text-teal-950 hover:bg-teal-100"
+                      className="tour-control bg-ground text-ink hover:bg-offset"
                       disabled={busy || !active || Boolean(action)}
                       onClick={() => (next ? move({ step: next }) : exit())}
                     >

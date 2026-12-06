@@ -1,28 +1,7 @@
-import {
-  queryOptions,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiError } from "@/shared/api/client";
-import {
-  calibrationQuery,
-  memoryKeys,
-  refreshMemory,
-} from "@/shared/api/memory-queries";
+import { calibrationQuery, refreshMemory } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
-
-export const inspectorQuery = (customer: string) =>
-  queryOptions({
-    queryKey: memoryKeys.inspector(customer),
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET("/api/subjects/{id}/inspector", {
-        params: { path: { id: customer } },
-        signal,
-      });
-      if (!data) throw apiError(error?.detail, "Could not load memory.");
-      return data;
-    },
-  });
 
 export function useFeedback(customer: string) {
   const client = useQueryClient();

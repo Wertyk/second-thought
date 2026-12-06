@@ -1,88 +1,74 @@
 import type { Css, StylesheetJson } from "cytoscape";
 import type { components } from "@/shared/api/schema";
+import type { CanvasColor, CanvasPalette } from "@/shared/lib/canvas-theme";
 import { nodeTypes } from "./graph-model";
 
 type Schema = components["schemas"];
 
 export const nodeShapes = {
-  event: "round-rectangle",
-  claim: "ellipse",
-  belief: "round-hexagon",
-  action: "round-diamond",
+  event: "rectangle",
+  claim: "cut-rectangle",
+  belief: "hexagon",
+  action: "diamond",
 } as const;
 
-export const beliefStyles = {
-  KNOWN: { line: "solid", border: "#10b981", fill: "#ecfdf5", text: "#064e3b" },
-  LIKELY: {
-    line: "double",
-    border: "#14b8a6",
-    fill: "#f0fdfa",
-    text: "#134e4a",
-  },
-  UNSURE: {
-    line: "dotted",
-    border: "#78716c",
-    fill: "#fafaf9",
-    text: "#292524",
-  },
-  CONTESTED: {
-    line: "dashed",
-    border: "#f97316",
-    fill: "#fff7ed",
-    text: "#7c2d12",
-  },
-  STALE: {
-    line: "dashed",
-    border: "#d97706",
-    fill: "#fffbeb",
-    text: "#78350f",
-  },
-  SUPERSEDED: {
-    line: "double",
-    border: "#78716c",
-    fill: "#f5f5f4",
-    text: "#292524",
-  },
-  REVOKED: {
+const beliefStyles = {
+  KNOWN: {
     line: "solid",
-    border: "#1c1917",
-    fill: "#1c1917",
-    text: "#ffffff",
+    border: "verified",
+    fill: "verified",
+    text: "ground",
   },
+  LIKELY: {
+    line: "solid",
+    border: "verified",
+    fill: "ground",
+    text: "verified",
+  },
+  UNSURE: { line: "dashed", border: "doubt", fill: "ground", text: "doubt" },
+  CONTESTED: { line: "solid", border: "doubt", fill: "doubt", text: "ground" },
+  STALE: { line: "dashed", border: "muted", fill: "panel", text: "muted" },
+  SUPERSEDED: { line: "solid", border: "muted", fill: "offset", text: "muted" },
+  REVOKED: { line: "solid", border: "ink", fill: "ink", text: "ground" },
 } as const satisfies Record<
   Schema["BeliefState"],
-  { line: Css.Node["border-style"]; border: string; fill: string; text: string }
+  {
+    line: Css.Node["border-style"];
+    border: CanvasColor;
+    fill: CanvasColor;
+    text: CanvasColor;
+  }
 >;
 
 export const edgeStyles = {
   supports: {
     line: "solid",
     arrow: "triangle",
-    color: "#57534e",
+    color: "muted",
     label: "Supports",
   },
   derived_from: {
     line: "dotted",
     arrow: "diamond",
-    color: "#0f766e",
+    color: "ink",
     label: "Derived from",
   },
   depends_on: {
     line: "dashed",
     arrow: "triangle",
-    color: "#1d4ed8",
+    color: "verified",
     label: "Depends on",
   },
   contradicts: {
     line: "dashed",
     arrow: "tee",
-    color: "#b91c1c",
-    label: "Contradicts",
+    color: "doubt",
+    label: "Contradicts / invalidates",
   },
   used_by: {
     line: "solid",
     arrow: "chevron",
-    color: "#7e22ce",
+    color: "muted",
     label: "Used by",
   },
 } as const satisfies Record<
@@ -90,95 +76,129 @@ export const edgeStyles = {
   {
     line: Css.Edge["line-style"];
     arrow: Css.Edge["target-arrow-shape"];
-    color: string;
+    color: CanvasColor;
     label: string;
   }
 >;
 
-export const graphStyles: StylesheetJson = [
-  {
-    selector: "node",
-    style: {
-      label: "data(label)",
-      "font-family": "system-ui, sans-serif",
-      "font-size": 13,
-      "font-weight": 600,
-      "line-height": 1.15,
-      "text-valign": "center",
-      "text-halign": "center",
-      "text-wrap": "wrap",
-      "background-color": "#ffffff",
-      "border-color": "#a8a29e",
-      "border-width": 1.5,
-      color: "#292524",
-      height: 45,
+export function graphStyles(palette: CanvasPalette): StylesheetJson {
+  return [
+    {
+      selector: "node",
+      style: {
+        label: "data(label)",
+        "font-family": palette.mono,
+        "font-size": 12,
+        "font-weight": 600,
+        "line-height": 1.15,
+        "text-valign": "center",
+        "text-halign": "center",
+        "text-wrap": "wrap",
+        "background-color": palette.ground,
+        "border-color": palette.hatch,
+        "border-width": 1.5,
+        color: palette.ink,
+        height: 45,
+      },
     },
-  },
-  ...nodeTypes.map((type, index) => ({
-    selector: `node.${type}`,
-    style: {
-      shape: nodeShapes[type],
-      width: [99, 164, 210, 146][index],
+    ...nodeTypes.map((type, index) => ({
+      selector: `node.${type}`,
+      style: { shape: nodeShapes[type], width: [99, 164, 210, 146][index] },
+    })),
+    {
+      selector: "node.claim",
+      style: { "background-color": palette.panel, "font-size": 11 },
     },
-  })),
-  { selector: "node.claim", style: { "font-size": 12 } },
-  {
-    selector: "node.action",
-    style: {
-      height: 58,
-      "background-color": "#faf5ff",
-      "border-color": "#a855f7",
+    {
+      selector: "node.action",
+      style: {
+        height: 58,
+        "border-color": palette.verified,
+        color: palette.verified,
+      },
     },
-  },
-  {
-    selector: "node.action.state-PAUSED",
-    style: {
-      "background-color": "#fffbeb",
-      "border-color": "#d97706",
-      "border-style": "dashed",
+    {
+      selector: "node.action.state-HELD",
+      style: {
+        "border-style": "dashed",
+        "border-color": palette.doubt,
+        color: palette.doubt,
+      },
     },
-  },
-  ...Object.entries(beliefStyles).map(([state, style]) => ({
-    selector: `node.belief.state-${state}`,
-    style: {
-      "background-color": style.fill,
-      "border-style": style.line,
-      "border-width": style.line === "double" ? 4 : 2,
-      "border-color": style.border,
-      color: style.text,
+    {
+      selector: "node.action.state-PAUSED",
+      style: {
+        "background-color": palette.doubt,
+        "border-color": palette.doubt,
+        color: palette.ground,
+      },
     },
-  })),
-  {
-    selector: "edge",
-    style: { "curve-style": "bezier", width: 1.5, opacity: 0.6 },
-  },
-  ...Object.entries(edgeStyles).map(([type, style]) => ({
-    selector: `edge.${type}`,
-    style: {
-      "line-style": style.line,
-      "line-color": style.color,
-      "target-arrow-shape": style.arrow,
-      "target-arrow-color": style.color,
+    {
+      selector: "node.action.state-EXECUTED",
+      style: {
+        "background-color": palette.muted,
+        "border-color": palette.muted,
+        color: palette.ground,
+      },
     },
-  })),
-  {
-    selector: "node.highlighted",
-    style: {
-      "outline-color": "#115e59",
-      "outline-offset": 2,
-      "outline-width": 2,
-      "z-index": 1,
+    {
+      selector: "node.action.state-CANCELLED",
+      style: {
+        "background-color": palette.offset,
+        "border-color": palette.muted,
+        color: palette.muted,
+      },
     },
-  },
-  {
-    selector: "node.focused",
-    style: {
-      "outline-color": "#134e4a",
-      "outline-offset": 3,
-      "outline-width": 3,
-      "z-index": 2,
+    {
+      selector: "node.event.state-shredded",
+      style: {
+        "background-color": palette.ink,
+        "border-color": palette.ink,
+        color: palette.ground,
+      },
     },
-  },
-  { selector: "edge.highlighted", style: { opacity: 1, width: 2.5 } },
-  { selector: ".dimmed", style: { opacity: 0.16 } },
-];
+    ...Object.entries(beliefStyles).map(([state, style]) => ({
+      selector: `node.belief.state-${state}`,
+      style: {
+        "background-color": palette[style.fill],
+        "border-style": style.line,
+        "border-width": 2,
+        "border-color": palette[style.border],
+        color: palette[style.text],
+      },
+    })),
+    {
+      selector: "edge",
+      style: { "curve-style": "bezier", width: 1.5, opacity: 0.75 },
+    },
+    ...Object.entries(edgeStyles).map(([type, style]) => ({
+      selector: `edge.${type}`,
+      style: {
+        "line-style": style.line,
+        "line-color": palette[style.color],
+        "target-arrow-shape": style.arrow,
+        "target-arrow-color": palette[style.color],
+      },
+    })),
+    {
+      selector: "node.highlighted",
+      style: {
+        "outline-color": palette.doubt,
+        "outline-offset": 2,
+        "outline-width": 2,
+        "z-index": 1,
+      },
+    },
+    {
+      selector: "node.focused",
+      style: {
+        "outline-color": palette.ink,
+        "outline-offset": 3,
+        "outline-width": 3,
+        "z-index": 2,
+      },
+    },
+    { selector: "edge.highlighted", style: { opacity: 1, width: 2.5 } },
+    { selector: "edge.dimmed", style: { opacity: 0.35 } },
+  ];
+}

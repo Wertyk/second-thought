@@ -1,6 +1,7 @@
 import { Tabs } from "radix-ui";
 import { useId } from "react";
 import type { components } from "@/shared/api/schema";
+import { evalMetricPair, isSecondThought } from "@/shared/lib/eval-metrics";
 import { label, percent } from "@/shared/lib/format";
 import { Disclosure } from "@/shared/ui/disclosure";
 
@@ -41,8 +42,7 @@ function metricOrder(metric: Metric) {
 
 function policyTitle(policy: string) {
   if (policy === "baseline" || policy === "naive") return "Naive";
-  if (policy === "second_thought" || policy === "second-thought")
-    return "Second Thought";
+  if (isSecondThought(policy)) return "Second Thought";
   return label(policy.replaceAll("-", " "));
 }
 
@@ -63,9 +63,9 @@ function MetricValue({ metric }: { metric: Metric }) {
 
   return (
     <>
-      <span className="block font-medium">{format(value)}</span>
+      <span className="block font-mono font-semibold">{format(value)}</span>
       {denominator > 0 && (
-        <span className="block text-xs text-stone-700">
+        <span className="block font-mono text-xs text-muted">
           {numerator == null
             ? `${denominator} samples`
             : `${numerator} / ${denominator}`}
@@ -86,24 +86,28 @@ function MetricTable({ metrics, name }: { metrics: Metric[]; name: string }) {
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="case-table-box">
       <table
         aria-label={name}
-        className="w-full border-collapse text-sm tabular-nums"
+        className="case-table w-full min-w-[34rem] border-collapse text-sm tabular-nums"
       >
-        <thead className="border-b border-stone-300 bg-stone-100 text-right align-bottom">
+        <thead className="border-b border-rule-strong bg-panel text-right align-bottom">
           <tr>
             <th scope="col" className="px-2 py-1.5 text-left">
               Metric
             </th>
             {policies.map((policy) => (
-              <th key={policy} scope="col" className="px-2 py-1.5">
+              <th
+                key={policy}
+                scope="col"
+                className={`px-3 py-2 ${isSecondThought(policy) ? "bg-verified-tint text-verified" : ""}`}
+              >
                 {policyTitle(policy)}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-stone-200">
+        <tbody className="divide-y divide-rule">
           {[...rows].map(([key, entries]) => {
             const first = entries[0];
             if (!first) return null;
@@ -112,7 +116,7 @@ function MetricTable({ metrics, name }: { metrics: Metric[]; name: string }) {
                 <th scope="row" className="px-2 py-1.5 text-left font-medium">
                   {first.name === "ece" ? "ECE" : label(first.name)}
                   {first.category !== "overall" && (
-                    <span className="block text-xs font-normal text-stone-700">
+                    <span className="block text-xs font-normal text-body">
                       {label(first.category)}
                     </span>
                   )}
@@ -124,7 +128,7 @@ function MetricTable({ metrics, name }: { metrics: Metric[]; name: string }) {
                   return (
                     <td
                       key={policy}
-                      className="whitespace-nowrap px-2 py-1.5 text-right"
+                      className={`whitespace-nowrap px-3 py-2 text-right ${isSecondThought(policy) ? "bg-panel text-verified" : ""}`}
                     >
                       {metric ? <MetricValue metric={metric} /> : "—"}
                     </td>
@@ -136,6 +140,54 @@ function MetricTable({ metrics, name }: { metrics: Metric[]; name: string }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+const memeCategories = [
+  ["Cas", "Cascade"],
+  ["Abs", "Absence"],
+  ["Del", "Deletion"],
+  ["ER", "Entity resolution"],
+] as const;
+
+function BenchmarkHighlights({ suite }: { suite: Suite }) {
+  const forgeteval = suite.name.toLowerCase() === "forgeteval";
+  if (!forgeteval && suite.name.toLowerCase() !== "meme") return null;
+  const metric = forgeteval ? "forgeteval_pass_rate" : "real_pass_rate";
+  const categories = forgeteval
+    ? [["overall", "ForgetEval checks passed"]]
+    : memeCategories;
+  const rows = categories.flatMap(([category, title]) => {
+    const { thought, baseline } = evalMetricPair(
+      suite.metrics,
+      metric,
+      category,
+    );
+    return thought?.denominator && baseline?.denominator
+      ? [{ title, thought, baseline }]
+      : [];
+  });
+  if (!rows.length) return null;
+  return (
+    <dl
+      className={`grid gap-3 ${forgeteval ? "sm:max-w-sm" : "sm:grid-cols-2 lg:grid-cols-4"}`}
+    >
+      {rows.map(({ title, thought, baseline }) => (
+        <div key={title} className="case-panel space-y-1 p-4">
+          <dt className="text-sm font-semibold text-ink">{title}</dt>
+          <dd className="font-display text-4xl leading-none text-verified">
+            {thought.numerator}/{thought.denominator}
+            <span className="sr-only"> Second Thought</span>
+          </dd>
+          <dd className="text-sm">
+            <span className="font-mono">
+              {baseline.numerator}/{baseline.denominator}
+            </span>{" "}
+            {policyTitle(baseline.policy)}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -156,22 +208,20 @@ function SplitResults({
   const categories = metrics.filter((metric) => metric.category !== "overall");
 
   return (
-    <section
-      aria-label={title}
-      className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
-    >
+    <section aria-label={title} className="space-y-4 border-t border-ink pt-4">
       <h2>{title}</h2>
-      {config && <RunConfig config={config} synthetic={synthetic} />}
+      <BenchmarkHighlights suite={suite} />
       {metrics.length > 0 ? (
         <MetricTable
           name={`${title} metrics`}
           metrics={overall.length ? overall : categories}
         />
       ) : (
-        <p className="text-sm text-stone-700">
+        <p className="text-sm text-body">
           No metrics reported for this split yet.
         </p>
       )}
+      {config && <RunConfig config={config} synthetic={synthetic} />}
       {overall.length > 0 && categories.length > 0 && (
         <Disclosure label="Metrics by category">
           <MetricTable
@@ -221,20 +271,17 @@ function RunConfig({
   ] as const;
 
   return (
-    <section
-      aria-labelledby={headingId}
-      className="space-y-2 rounded-md bg-stone-50 p-2.5"
-    >
+    <section aria-labelledby={headingId} className="case-panel space-y-2 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 id={headingId} className="font-semibold">
           Run configuration
         </h3>
-        {synthetic && <p className="text-xs text-stone-700">Synthetic data</p>}
+        {synthetic && <p className="text-xs text-body">Synthetic data</p>}
       </div>
       <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
         {fields.map(([name, value]) => (
           <div key={name}>
-            <dt className="text-xs font-medium text-stone-700">{name}</dt>
+            <dt className="eyebrow">{name}</dt>
             <dd className="break-all font-mono">{value}</dd>
           </div>
         ))}
@@ -250,16 +297,16 @@ function WhereItBreaks({ suites }: { suites: Suite[] }) {
   return (
     <section
       aria-label="Where it breaks"
-      className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
+      className="space-y-4 border-t border-ink pt-4"
     >
       <h2>Where it breaks</h2>
       {reported.length === 0 && (
-        <p className="text-sm text-stone-700">Results are preliminary.</p>
+        <p className="text-sm text-body">Results are preliminary.</p>
       )}
       {reported.map((suite) => (
         <div key={suite.split} className="space-y-1 text-sm">
           <h3 className="font-medium">{splitTitle(suite.split)} run notes</h3>
-          <ul className="list-disc space-y-0.5 pl-5 text-stone-700">
+          <ol className="list-decimal space-y-1 pl-5 text-body marker:font-mono">
             {suite.limitations.map((item) => (
               <li key={item}>{item}</li>
             ))}
@@ -271,7 +318,7 @@ function WhereItBreaks({ suites }: { suites: Suite[] }) {
                 </span>
               </li>
             )}
-          </ul>
+          </ol>
         </div>
       ))}
     </section>
@@ -296,17 +343,18 @@ export function EvaluationResults({
   return (
     <Tabs.Root
       defaultValue={[...groups.keys()][0] ?? "own"}
-      className="space-y-3"
+      className="space-y-6"
     >
       <Tabs.List
         aria-label="Evaluation suites"
-        className="flex flex-wrap gap-2"
+        data-presenter-focus="evaluation-tabs"
+        className="flex flex-wrap gap-2 border-b border-ink pb-2"
       >
         {[...tabs].map(([id, name]) => (
           <Tabs.Trigger
             key={id}
             value={id}
-            className="chat-control data-[state=active]:border-teal-900 data-[state=active]:bg-teal-900 data-[state=active]:text-white"
+            className="chat-control data-[state=active]:bg-ink data-[state=active]:text-ground"
           >
             {name}
           </Tabs.Trigger>
@@ -321,8 +369,7 @@ export function EvaluationResults({
           (suite) => !suite.split.toLowerCase().startsWith("held"),
         );
         return (
-          <Tabs.Content key={id} value={id} className="space-y-3">
-            <WhereItBreaks suites={suites} />
+          <Tabs.Content key={id} value={id} className="space-y-6">
             {other.map((suite) => (
               <SplitResults
                 key={suite.split}
@@ -337,7 +384,7 @@ export function EvaluationResults({
               />
             ))}
             {other.length === 0 && (
-              <p className="text-sm text-stone-700">
+              <p className="text-sm text-body">
                 No development results published yet.
               </p>
             )}
@@ -350,10 +397,11 @@ export function EvaluationResults({
               />
             ))}
             {id === "own" && heldOut.length === 0 && (
-              <p className="text-sm text-stone-700">
+              <p className="text-sm text-body">
                 Held-out evaluation not run yet.
               </p>
             )}
+            <WhereItBreaks suites={suites} />
           </Tabs.Content>
         );
       })}

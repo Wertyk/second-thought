@@ -12,8 +12,8 @@ function Fields({ entries }: { entries: [string, ReactNode][] }) {
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
       {entries.map(([key, value]) => (
         <div key={key} className="contents">
-          <dt className="text-stone-600">{key}</dt>
-          <dd className="wrap-break-word text-stone-900">{value ?? "—"}</dd>
+          <dt className="text-muted">{key}</dt>
+          <dd className="wrap-break-word text-ink">{value ?? "—"}</dd>
         </div>
       ))}
     </dl>
@@ -45,7 +45,7 @@ export function BeliefOpinion({ belief }: { belief: Schema["Belief"] }) {
         <BeliefState state={belief.state} />
       </div>
       <OpinionBar {...belief} />
-      <p className="text-xs font-medium text-stone-700">
+      <p className="text-xs font-medium text-body">
         {belief.mentions} {belief.mentions === 1 ? "mention" : "mentions"} ·{" "}
         {belief.independent_roots} independent{" "}
         {belief.independent_roots === 1 ? "root" : "roots"}
@@ -90,7 +90,7 @@ export function NodeDetail({
   return (
     <section aria-labelledby={headingId} className="space-y-2.5">
       <div>
-        <p className="text-xs font-medium text-stone-600">
+        <p className="text-xs font-medium text-muted">
           {label(node.type)}
           {(event && node.type === "event") || action ? ` · ${node.id}` : ""}
         </p>
@@ -104,13 +104,13 @@ export function NodeDetail({
           {belief.flags.map(({ code, event_id, reason }) => (
             <p
               key={`${code}/${event_id}/${reason}`}
-              className="text-xs text-stone-700"
+              className="text-xs text-body"
             >
               {reason}{" "}
               {event_id && nodes.some(({ id }) => id === event_id) && (
                 <button
                   type="button"
-                  className="font-semibold text-teal-900 underline"
+                  className="font-semibold text-verified underline"
                   onClick={() => onSelect(event_id)}
                 >
                   {event_id}
@@ -127,12 +127,12 @@ export function NodeDetail({
                 return (
                   <li
                     key={root.id}
-                    className="space-y-1 border-t border-stone-200 pt-2"
+                    className="space-y-1 border-t border-rule pt-2"
                   >
                     {origin && (
                       <button
                         type="button"
-                        className="text-xs font-semibold text-teal-900 underline"
+                        className="text-xs font-semibold text-verified underline"
                         onClick={() => onSelect(origin.id)}
                       >
                         Event {origin.id}
@@ -223,7 +223,7 @@ export function NodeDetail({
           {sourceId && event && (
             <button
               type="button"
-              className="text-xs font-semibold text-teal-900 underline"
+              className="text-xs font-semibold text-verified underline"
               onClick={() => onSelect(sourceId)}
             >
               Event {sourceId}

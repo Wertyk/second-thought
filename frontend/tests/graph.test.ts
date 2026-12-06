@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import cytoscape from "cytoscape";
 import { expect, test } from "vitest";
 import {
@@ -10,14 +11,15 @@ import {
   graphNodes,
   receiptCauseEvents,
 } from "@/features/graph/graph-model";
-import { beliefStyles, graphStyles } from "@/features/graph/graph-styles";
+import { graphStyles } from "@/features/graph/graph-styles";
 import type { components } from "@/shared/api/schema";
+import type { CanvasPalette } from "@/shared/lib/canvas-theme";
 import { beliefAppearance } from "@/shared/lib/state-styles";
 
 type Schema = components["schemas"];
 type EdgeType = Schema["GraphEdgeType"];
 const now = "2026-12-06T09:00:00+03:00";
-const states = Object.keys(beliefStyles) as Schema["BeliefState"][];
+const states = Object.keys(beliefAppearance) as Schema["BeliefState"][];
 const longValue = "Riyadh, King Fahd Road, Synthetic Building 42";
 const beliefNodes: GraphNode[] = states.map((state) => ({
   id: state,
@@ -113,11 +115,24 @@ test("renders deterministic layers, readable belief states, and distinct relatio
     ),
   ).toEqual(elements);
 
+  const stylesheet = readFileSync(
+    new URL("../src/app/styles.css", import.meta.url),
+    "utf8",
+  );
+  const colors = Object.fromEntries(
+    [...stylesheet.matchAll(/--color-([a-z-]+): (#[a-f0-9]+);/g)].map(
+      ([, token, value]) => [token, value],
+    ),
+  );
+  const palette = {
+    ...colors,
+    mono: /--font-mono: ([^;]+);/.exec(stylesheet)?.[1],
+  } as CanvasPalette;
   const cy = cytoscape({
     headless: true,
     styleEnabled: true,
     elements,
-    style: graphStyles,
+    style: graphStyles(palette),
     layout: { name: "preset" },
   });
   try {
@@ -125,10 +140,10 @@ test("renders deterministic layers, readable belief states, and distinct relatio
       cy.getElementById(id),
     );
     expect(examples.map((node) => node.style("shape"))).toEqual([
-      "round-rectangle",
-      "ellipse",
-      "round-hexagon",
-      "round-diamond",
+      "rectangle",
+      "cut-rectangle",
+      "hexagon",
+      "diamond",
     ]);
     const columns = examples.map((node) => node.position("x"));
     expect(columns).toEqual([...columns].sort((a, b) => a - b));
@@ -147,7 +162,9 @@ test("renders deterministic layers, readable belief states, and distinct relatio
     expect(
       new Set(
         states.map((state) =>
-          cy.getElementById(state).style("background-color"),
+          ["background-color", "border-color", "border-style", "color"]
+            .map((property) => cy.getElementById(state).style(property))
+            .join("/"),
         ),
       ).size,
     ).toBe(states.length);

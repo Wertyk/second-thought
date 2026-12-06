@@ -67,7 +67,7 @@ test("refreshes calibration after Confirm and Correct, then reviews forgetting a
 
   await page.goto(`/c/${subject}`);
   await openCalibration();
-  const whatsappBefore = Number(await observations("Whatsapp").textContent());
+  const whatsappBefore = Number(await observations("WhatsApp").textContent());
   const emailBefore = Number(await observations("Email").textContent());
   await page.goBack();
 
@@ -103,7 +103,7 @@ test("refreshes calibration after Confirm and Correct, then reviews forgetting a
   ]);
   await expect(name.getByText("Confirmed.")).toBeVisible();
   await openCalibration();
-  await expect(observations("Whatsapp")).toHaveText(String(whatsappBefore + 1));
+  await expect(observations("WhatsApp")).toHaveText(String(whatsappBefore + 1));
   await expect(
     page.getByRole("img", { name: /Reliability diagram/ }),
   ).toBeVisible();
@@ -270,8 +270,8 @@ test("confirms and corrects real memory, updates source calibration, applies and
       .locator("..")
       .getByRole("cell")
       .last();
-  const whatsapp = count("Customer/whatsapp/channel match");
-  const email = count("Customer/email/none");
+  const whatsapp = count("WhatsApp · channel match");
+  const email = count("Email · unverified");
   const visitInspector = () =>
     page.getByRole("link", { name: "Memory inspector" }).click();
   const chat = () => page.getByRole("link", { name: "Back to chat" }).click();

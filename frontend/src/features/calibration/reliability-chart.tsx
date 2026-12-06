@@ -7,6 +7,7 @@ import {
   Tooltip,
 } from "chart.js";
 import { useEffect, useRef } from "react";
+import { canvasPalette } from "@/shared/lib/canvas-theme";
 import { percent } from "@/shared/lib/format";
 import type { CalibrationSeries } from "./calibration-data";
 
@@ -29,11 +30,20 @@ export default function ReliabilityChart({
 
   useEffect(() => {
     if (!canvas.current) return;
+    const palette = canvasPalette(canvas.current);
+    const maxCount = Math.max(
+      1,
+      ...series.flatMap((row) => row.points.map(({ n }) => n)),
+    );
     const axis = {
       type: "linear" as const,
       min: 0,
       max: 1,
+      grid: { color: palette.rule },
+      border: { color: palette.ink },
       ticks: {
+        color: palette.muted,
+        font: { family: palette.mono },
         stepSize: 0.25,
         callback: (value: string | number) => percent(Number(value)),
       },
@@ -51,7 +61,7 @@ export default function ReliabilityChart({
                 { x: 1, y: 1 },
               ],
               showLine: true,
-              borderColor: "#78716c",
+              borderColor: palette.ink,
               borderDash: [4, 4],
               borderWidth: 1,
               pointRadius: 0,
@@ -62,11 +72,14 @@ export default function ReliabilityChart({
               label: row.title,
               data: row.points,
               pointStyle: row.pointStyle,
-              pointRadius: row.published ? 8 : 5,
-              pointBackgroundColor: row.published ? "transparent" : row.color,
-              pointBorderColor: row.color,
+              pointRadius: row.points.map(
+                ({ n }) => 3 + 9 * Math.sqrt(n / maxCount),
+              ),
+              pointBackgroundColor:
+                row.pointStyle === "rect" ? palette.verified : palette.ground,
+              pointBorderColor: palette[row.tone],
               pointBorderWidth: 2,
-              clip: 10,
+              clip: 15,
               order: row.published ? 0 : 1,
             })),
           ],
@@ -75,7 +88,14 @@ export default function ReliabilityChart({
           animation: false,
           maintainAspectRatio: false,
           scales: {
-            x: { ...axis, title: { display: true, text: "Mean confidence" } },
+            x: {
+              ...axis,
+              title: {
+                display: true,
+                text: "Mean confidence",
+                color: palette.ink,
+              },
+            },
             y: {
               ...axis,
               title: { display: true, text: "Observed frequency" },
@@ -103,7 +123,7 @@ export default function ReliabilityChart({
   }, [series]);
 
   return (
-    <div className="relative h-64 min-w-0">
+    <div className="relative h-[min(85vw,30rem)] min-w-0">
       <canvas
         role="img"
         aria-label="Reliability diagram of mean confidence against observed frequency. Data in Bin details."

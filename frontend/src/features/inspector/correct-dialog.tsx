@@ -57,7 +57,7 @@ export function CorrectDialog({
           New value
           <textarea
             required
-            className="block min-h-20 w-full rounded-md border border-stone-300 px-3 py-2 font-normal"
+            className="block min-h-20 w-full border border-rule-strong px-3 py-2 font-normal"
             value={input}
             aria-invalid={invalid}
             readOnly={feedback.isPending}
@@ -68,17 +68,15 @@ export function CorrectDialog({
           />
         </label>
         {!isText && (
-          <p className="text-sm text-stone-700">
-            Enter the replacement as JSON.
-          </p>
+          <p className="text-sm text-body">Enter the replacement as JSON.</p>
         )}
         {invalid && (
-          <p role="alert" className="text-sm text-red-800">
+          <p role="alert" className="text-sm text-doubt">
             Enter a valid JSON value.
           </p>
         )}
         {feedback.error && (
-          <p role="alert" className="text-sm text-red-800">
+          <p role="alert" className="text-sm text-doubt">
             {feedback.error.message}
           </p>
         )}

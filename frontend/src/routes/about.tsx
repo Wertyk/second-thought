@@ -1,115 +1,135 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
 
-export const Route = createFileRoute("/about")({
-  component: About,
-});
+export const Route = createFileRoute("/about")({ component: About });
 
-const diagrams = [
+const paths = [
   {
+    id: "writing",
     title: "Writing evidence",
     description:
       "An incoming event is stored in the encrypted event ledger. The system extracts claims, traces their roots, and projects beliefs from independent roots. It marks dependents stale and pauses unsafe actions when evidence changes.",
-    source: `flowchart TB
-      Event["Incoming event"] --> Ledger["Encrypted event ledger"]
-      Ledger --> Claims["Extract claims and trace their roots"]
-      Claims --> Beliefs["Project beliefs from independent roots"]
-      Beliefs --> Cascade["Mark dependents stale and pause unsafe actions"]`,
+    steps: [
+      ["An event arrives", "Record the channel, speaker and verification."],
+      [
+        "Encrypted event ledger",
+        "Seal the payload and keep observation and record time apart.",
+      ],
+      ["Extract claims", "Validate the claims against the event."],
+      ["Trace the roots", "Copies inherit the source they repeat."],
+      [
+        "Project beliefs",
+        "Use independent evidence, mark dependents stale and pause unsafe actions.",
+      ],
+    ],
   },
   {
+    id: "retrieving",
     title: "Retrieving memory",
     description:
       "The message and its purpose guide retrieval of candidate beliefs. The system excludes forgotten and restricted evidence, evaluates the action against the remaining evidence, then acts, asks, verifies, or refuses. It records a reliance receipt.",
-    source: `flowchart TB
-      Turn["Message and purpose"] --> Retrieve["Retrieve candidate beliefs"]
-      Retrieve --> Filter["Exclude forgotten and restricted evidence"]
-      Filter --> Gate["Evaluate the action against the evidence"]
-      Gate --> Act["Act, ask, verify, or refuse"]
-      Gate --> Receipt["Record a reliance receipt"]`,
+    steps: [
+      ["Understand the turn", "Identify the intended action and its purpose."],
+      [
+        "Exclude forgotten and restricted evidence",
+        "Keep only in-scope, eligible evidence.",
+      ],
+      [
+        "Retrieve candidate beliefs",
+        "Combine full-text search and local vector search.",
+      ],
+      [
+        "Check the premises and stakes",
+        "Decide whether to act, ask, verify, escalate or refuse.",
+      ],
+      [
+        "Record a reliance receipt",
+        "Show the evidence used and what could change the decision.",
+      ],
+    ],
   },
   {
+    id: "forgetting",
     title: "Forgetting memory",
     description:
       "A forgetting request starts with a preview of the affected records and actions. After confirmation, the system destroys keys, removes derived data, rebuilds search, and recomputes beliefs. It runs leak probes and issues a signed forget receipt.",
-    source: `flowchart TB
-      Request["Forgetting request"] --> Preview["Preview affected records and actions"]
-      Preview --> Confirm["Visitor confirms"]
-      Confirm --> Erase["Destroy keys and remove derived data"]
-      Erase --> Repair["Rebuild search and recompute beliefs"]
-      Repair --> Probe["Run leak probes"]
-      Probe --> Signed["Issue a signed forget receipt"]`,
+    steps: [
+      [
+        "Preview and confirm",
+        "Show affected records and actions before erasure.",
+      ],
+      [
+        "Capture a positive control",
+        "Check whether applicable probes can find the fact before erasure.",
+      ],
+      [
+        "Shred and cascade",
+        "Destroy keys, remove derived records and rebuild search.",
+      ],
+      ["Probe again", "Check for leaks through the agent and scan storage."],
+      [
+        "Issue a signed forget receipt",
+        "Record what was erased and use a tombstone to guard against re-import.",
+      ],
+    ],
   },
-];
-
-function ArchitectureDiagram({
-  title,
-  description,
-  source,
-}: (typeof diagrams)[number]) {
-  const id = useId();
-  const [svg, setSvg] = useState<string>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    async function renderDiagram() {
-      const { default: mermaid } = await import("mermaid");
-      if (!active) return;
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        htmlLabels: false,
-        suppressErrorRendering: true,
-        theme: "neutral",
-      });
-      const output = await mermaid.render(
-        `architecture-${id.replaceAll(/[^a-zA-Z0-9_-]/g, "")}`,
-        source,
-      );
-      if (active) setSvg(output.svg);
-    }
-    void renderDiagram().catch(() => {
-      if (active) setFailed(true);
-    });
-    return () => {
-      active = false;
-    };
-  }, [id, source]);
-
-  return (
-    <figure
-      aria-labelledby={id}
-      aria-describedby={`${id}-description`}
-      className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
-    >
-      <figcaption className="space-y-1">
-        <h2 id={id}>{title}</h2>
-        <p id={`${id}-description`} className="text-sm text-stone-700">
-          {description}
-        </p>
-      </figcaption>
-      {svg ? (
-        <div
-          aria-hidden="true"
-          className="flex justify-center overflow-x-auto"
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
-      ) : (
-        <p role="status" className="text-sm text-stone-600">
-          {failed ? "Diagram unavailable." : "Loading diagram…"}
-        </p>
-      )}
-    </figure>
-  );
-}
+] as const;
 
 function About() {
   return (
-    <div className="space-y-4">
-      <h1>About</h1>
-      {diagrams.map((diagram) => (
-        <ArchitectureDiagram key={diagram.title} {...diagram} />
+    <div className="space-y-7">
+      <header className="space-y-3">
+        <h1>About</h1>
+        <p className="max-w-3xl font-display text-3xl text-ink">
+          Memory is a ledger of evidence.
+        </p>
+        <p className="max-w-3xl">
+          The language model proposes structure and writes the words. The engine
+          estimates confidence from evidence and decides when to act.
+        </p>
+      </header>
+
+      {paths.map(({ id, title, description, steps }) => (
+        <section
+          key={id}
+          aria-labelledby={id}
+          aria-describedby={`${id}-description`}
+          className="space-y-3 border-t border-ink pt-4"
+        >
+          <h2 id={id}>{title}</h2>
+          <p id={`${id}-description`} className="sr-only">
+            {description}
+          </p>
+          <ol className="grid gap-px border border-rule-strong bg-rule-strong md:grid-cols-5">
+            {steps.map(([step, detail]) => (
+              <li key={step} className="min-w-0 space-y-2 bg-panel p-4">
+                <h3 className="font-sans text-sm font-semibold">{step}</h3>
+                <p className="text-sm">{detail}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
       ))}
+
+      <section
+        aria-label="Project credits"
+        className="grid gap-3 border-t border-ink pt-4 md:grid-cols-2"
+      >
+        <div className="case-panel space-y-2 p-4">
+          <h2 className="text-2xl">Built with</h2>
+          <p className="text-sm">
+            Python, FastAPI, SQLite, React, Vite and TanStack. DeepSeek through
+            Ollama Cloud proposes language and structure. Local embeddings power
+            vector search.
+          </p>
+        </div>
+        <div className="case-panel space-y-2 p-4">
+          <h2 className="text-2xl">Credits</h2>
+          <p className="text-sm">
+            MEME benchmark data (CC BY 4.0), ForgetEval from Lethe (MIT), and
+            Newsreader, Inter and JetBrains Mono (SIL Open Font License 1.1).
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

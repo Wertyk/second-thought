@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { BeliefState } from "@/entities/belief/belief-state";
 import { OpinionBar } from "@/entities/belief/opinion-bar";
 import {
@@ -33,18 +33,18 @@ function History({
     );
   if (history.error)
     return (
-      <p role="alert" className="text-sm text-red-800">
+      <p role="alert" className="text-sm text-doubt">
         {history.error.message}
       </p>
     );
   if (!previous?.length)
-    return <p className="text-sm text-stone-700">No previous values.</p>;
+    return <p className="text-sm text-body">No previous values.</p>;
   return (
     <ul className="space-y-2" aria-label="Previous values">
       {previous.map((belief) => (
         <li
           key={belief.id}
-          className="flex flex-wrap items-center gap-2 text-sm text-stone-700"
+          className="flex flex-wrap items-center gap-2 text-sm text-body"
         >
           <s className="wrap-anywhere">
             {valueLabel(belief.value, belief.attribute)}
@@ -78,11 +78,6 @@ export function BeliefRow({
   const togglesId = useId();
   const headingId = useId();
   const [restrict, setRestrict] = useState(tourRestrict === "presenter");
-  const row = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (tourRestrict === "presenter")
-      row.current?.scrollIntoView({ block: "start" });
-  }, [tourRestrict]);
   const feedback = useFeedback(belief.subject);
   const matching = restrictions.filter((row) => appliesTo(row, belief));
   const latest = belief.roots.reduce<string | null>(
@@ -96,28 +91,27 @@ export function BeliefRow({
 
   return (
     <article
-      ref={row}
       aria-labelledby={headingId}
       className="space-y-3 px-4 py-3.5 sm:px-5"
     >
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:gap-6">
         <div className="min-w-0 space-y-1.5">
-          <h3 id={headingId} className="text-sm font-medium text-stone-700">
+          <h3 id={headingId} className="eyebrow">
             {label(belief.attribute)}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             {belief.state === "SUPERSEDED" ? (
-              <s className="font-semibold wrap-anywhere">
+              <s className="font-display text-2xl text-ink wrap-anywhere">
                 {valueLabel(belief.value, belief.attribute)}
               </s>
             ) : (
-              <p className="font-semibold wrap-anywhere">
+              <p className="font-display text-2xl text-ink wrap-anywhere">
                 {valueLabel(belief.value, belief.attribute)}
               </p>
             )}
             <BeliefState state={belief.state} />
           </div>
-          <p className="text-xs text-stone-700">
+          <p className="text-xs text-body">
             from {belief.mentions}{" "}
             {belief.mentions === 1 ? "source" : "sources"} (
             {belief.independent_roots} independent)
@@ -138,14 +132,14 @@ export function BeliefRow({
               {belief.purposes.map((purpose) => (
                 <li
                   key={purpose}
-                  className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-xs text-stone-800"
+                  className="border border-rule bg-panel px-1.5 py-0.5 text-xs text-body"
                 >
                   {label(purpose)}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-stone-700">No allowed purposes</p>
+            <p className="text-xs text-body">No allowed purposes</p>
           )}
         </div>
       </div>
@@ -192,7 +186,7 @@ export function BeliefRow({
           </button>
           <button
             type="button"
-            className="px-1 text-sm text-teal-900 underline underline-offset-2"
+            className="case-link px-1"
             aria-expanded={history}
             onClick={onHistory}
           >
@@ -201,12 +195,12 @@ export function BeliefRow({
         </div>
       )}
       {feedback.isSuccess && (
-        <p role="status" className="text-sm text-teal-900">
+        <p role="status" className="text-sm text-verified">
           Confirmed.
         </p>
       )}
       {feedback.error && (
-        <p role="alert" className="text-sm text-red-800">
+        <p role="alert" className="text-sm text-doubt">
           {feedback.error.message}
         </p>
       )}

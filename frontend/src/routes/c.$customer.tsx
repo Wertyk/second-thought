@@ -28,11 +28,13 @@ function TurnReceipt({
   customer,
   now,
   guided,
+  presenter,
 }: {
   answer: TurnResult;
   customer: string;
   now: string | null;
   guided?: boolean;
+  presenter?: boolean;
 }) {
   const receipt = useQuery({
     ...receiptQuery(customer, answer.receipt.id),
@@ -41,7 +43,7 @@ function TurnReceipt({
   });
   if (receipt.error)
     return (
-      <p role="alert" className="text-sm text-red-800">
+      <p role="alert" className="text-sm text-doubt">
         {receipt.error.message}
       </p>
     );
@@ -51,6 +53,7 @@ function TurnReceipt({
     <ReceiptCard
       receipt={receipt.data}
       now={now}
+      presenter={presenter}
       why={
         <Link
           to="/graph/$customer"
@@ -70,8 +73,8 @@ function Chat({ customer }: { customer: string }) {
   const tour = useTour();
   const step = tour?.subject === customer ? tour?.search.tour : undefined;
   const verifyStep = step === 2 && !tour?.search.beat;
-  const showVerifiedFirst =
-    step === 2 && Boolean(tour?.search.autoplay && tour.search.beat);
+  const presenter = Boolean(tour?.search.autoplay && step);
+  const showLoyaltyFirst = presenter && step === 2;
   const {
     meta,
     knownCustomer,
@@ -94,6 +97,13 @@ function Chat({ customer }: { customer: string }) {
   const thought = latest?.answers.second_thought;
   const preview = step !== 3 ? thought?.forget_preview : undefined;
   const pending = command.isPending || forget.isPending || Boolean(tour?.busy);
+  const pausedDelivery =
+    presenter && step === 1
+      ? secondThoughtActions.data?.find(
+          ({ state, uses }) =>
+            state === "PAUSED" && uses.includes("delivery_address"),
+        )
+      : undefined;
   const loyaltyEvidence = usedLoyalty && (
     <LoyaltyEvidence
       candidates={loyalty.data ?? []}
@@ -102,6 +112,7 @@ function Chat({ customer }: { customer: string }) {
       loading={loyalty.isPending}
       error={loyalty.error?.message}
       guided={verifyStep && !tour?.search.autoplay}
+      presenter={presenter}
       verify={
         verifyStep && tour ? tour.act : () => command.mutate({ kind: "verify" })
       }
@@ -110,11 +121,11 @@ function Chat({ customer }: { customer: string }) {
   );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {!knownCustomer && <h1>{customer}</h1>}
       {meta.isPending && <p role="status">Loading demo metadata…</p>}
       {meta.error && (
-        <p role="alert" className="text-red-800">
+        <p role="alert" className="text-doubt">
           {meta.error.message}
         </p>
       )}
@@ -124,12 +135,16 @@ function Chat({ customer }: { customer: string }) {
       {knownCustomer && (
         <Composer
           customerName={name ?? customer}
+          customerId={customer}
           customerNavigation={
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
+            <nav
+              aria-label="Customer file"
+              className="flex flex-wrap gap-x-4 gap-y-1"
+            >
               <Link
                 to="/me/$customer"
                 params={{ customer }}
-                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+                className="case-link"
               >
                 Memory inspector
               </Link>
@@ -137,18 +152,18 @@ function Chat({ customer }: { customer: string }) {
                 to="/graph/$customer"
                 params={{ customer }}
                 search={{ beliefs: [], receipt: undefined }}
-                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+                className="case-link"
               >
                 Justification graph
               </Link>
               <Link
                 to="/log/$customer"
                 params={{ customer }}
-                className="text-sm font-medium text-teal-900 underline underline-offset-2"
+                className="case-link"
               >
                 Event ledger
               </Link>
-            </div>
+            </nav>
           }
           suggestions={suggestions}
           pending={pending}
@@ -159,7 +174,7 @@ function Chat({ customer }: { customer: string }) {
       )}
       <div aria-live="polite" className="space-y-2 empty:hidden">
         {command.data && (
-          <p role="status" className="text-sm text-teal-900">
+          <p role="status" className="text-sm text-verified">
             {command.data}
           </p>
         )}
@@ -167,52 +182,48 @@ function Chat({ customer }: { customer: string }) {
       {command.error && (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900"
+          className="border border-doubt bg-highlighter px-3 py-2 text-sm text-ink"
         >
           {command.error.message}
         </p>
       )}
       {forget.data && !forget.isPending && (
-        <p role="status" className="text-sm text-teal-900">
+        <p role="status" className="text-sm text-verified">
           The request was completed.{" "}
           <Link
             to="/receipts/$id"
             params={{ id: forget.data.id }}
-            className="font-medium underline underline-offset-2"
+            className="case-link"
           >
             View signed forget receipt
           </Link>
         </p>
       )}
       {latest && (
-        <div className="flex items-start gap-3 border-y border-stone-200 py-1.5 text-sm">
-          <span className="shrink-0 font-semibold text-stone-600">You</span>
+        <div className="case-panel flex items-start gap-3 px-3 py-2 text-sm">
+          <span className="eyebrow shrink-0">You</span>
           <p className="wrap-break-word whitespace-pre-wrap">
             {latest.message}
           </p>
         </div>
       )}
       {knownCustomer && (
-        <div className="grid items-start gap-4 md:grid-cols-2 lg:gap-6 xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
+        <div className="grid items-start gap-4 md:grid-cols-2 lg:grid-cols-[minmax(0,0.68fr)_minmax(0,1fr)] lg:gap-6">
           <section
             aria-labelledby="typical-agent-title"
-            className="min-w-0 space-y-2"
+            className="case-panel space-y-3 p-3 sm:p-4"
           >
             <h2
               id="typical-agent-title"
-              className="flex items-center gap-2 border-b border-stone-300 pb-1.5"
+              className="flex items-center gap-2 border-b border-rule-strong pb-2 font-sans text-sm font-semibold text-muted"
             >
-              <Layers2
-                aria-hidden="true"
-                size={18}
-                className="text-stone-600"
-              />{" "}
+              <Layers2 aria-hidden="true" size={18} className="text-muted" />{" "}
               Typical agent memory
             </h2>
             {latest ? (
-              <AgentReply answer={baseline} baseline />
+              <AgentReply answer={baseline} baseline customer={customer} />
             ) : (
-              <p className="text-sm text-stone-700">
+              <p className="text-sm text-body">
                 Send a message to compare answers.
               </p>
             )}
@@ -225,29 +236,40 @@ function Chat({ customer }: { customer: string }) {
           </section>
           <section
             aria-labelledby="second-thought-title"
-            className="min-w-0 space-y-2"
+            className="exhibit space-y-3 p-3 sm:p-4"
           >
             <h2
               id="second-thought-title"
-              className="flex items-center gap-2 border-b border-teal-700 pb-1.5 text-teal-950"
+              className="flex items-center gap-2 border-b border-ink pb-2 font-sans text-sm font-semibold"
             >
               <ScanLine
                 aria-hidden="true"
                 size={18}
-                className="text-teal-800"
+                className="text-verified"
               />{" "}
               Second Thought
             </h2>
-            {latest && <AgentReply answer={thought} />}
+            {latest && (
+              <div data-presenter-focus="chat-reply">
+                <AgentReply
+                  answer={thought}
+                  customer={customer}
+                  now={latest.now}
+                />
+              </div>
+            )}
             {step === 3 && tour?.forgetPreview && (
-              <div className="rounded-lg border border-stone-200 bg-white p-3">
+              <div
+                className="border border-rule bg-ground p-3"
+                data-presenter-focus="forget-preview"
+              >
                 <BlastRadius preview={tour.forgetPreview} />
               </div>
             )}
             {preview && (
               <section
                 aria-label="Review forget request"
-                className="space-y-3 rounded-lg border border-stone-200 bg-white p-3"
+                className="case-panel space-y-3 p-3"
               >
                 <p className="text-sm font-medium">
                   {preview.request.target
@@ -288,7 +310,7 @@ function Chat({ customer }: { customer: string }) {
                 </div>
               </section>
             )}
-            {showVerifiedFirst && loyaltyEvidence}
+            {showLoyaltyFirst && loyaltyEvidence}
             <div
               className={
                 latest && thought
@@ -301,6 +323,7 @@ function Chat({ customer }: { customer: string }) {
                   answer={thought}
                   customer={customer}
                   now={latest.now}
+                  presenter={presenter}
                   guided={
                     step === 1 && !tour?.search.beat && !tour?.search.autoplay
                   }
@@ -309,18 +332,20 @@ function Chat({ customer }: { customer: string }) {
               <ActionsPanel
                 actions={secondThoughtActions.data ?? []}
                 focusKind={thought?.decision.action}
+                focusId={pausedDelivery?.id}
+                presenterFocus={presenter}
                 pending={secondThoughtActions.isPending}
                 error={secondThoughtActions.error?.message}
               />
             </div>
-            {!showVerifiedFirst && loyaltyEvidence}
+            {!showLoyaltyFirst && loyaltyEvidence}
           </section>
         </div>
       )}
       {olderTurns.length > 0 && (
         <section
           aria-label="Earlier turns"
-          className="space-y-2 border-t border-stone-200 pt-4"
+          className="space-y-2 border-t border-rule pt-4"
         >
           <h2>Earlier turns</h2>
           {olderTurns.map((turn, index) => (
@@ -331,11 +356,19 @@ function Chat({ customer }: { customer: string }) {
               <div className="grid items-start gap-4 md:grid-cols-2">
                 <div className="min-w-0 space-y-2">
                   <h3 className="font-semibold">Typical agent memory</h3>
-                  <AgentReply baseline answer={turn.answers.baseline} />
+                  <AgentReply
+                    baseline
+                    answer={turn.answers.baseline}
+                    customer={customer}
+                  />
                 </div>
                 <div className="min-w-0 space-y-2">
                   <h3 className="font-semibold">Second Thought</h3>
-                  <AgentReply answer={turn.answers.second_thought} />
+                  <AgentReply
+                    answer={turn.answers.second_thought}
+                    customer={customer}
+                    now={turn.now}
+                  />
                   {turn.answers.second_thought && (
                     <TurnReceipt
                       answer={turn.answers.second_thought}

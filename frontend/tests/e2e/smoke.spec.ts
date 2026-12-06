@@ -43,9 +43,13 @@ test("the built SPA renders demo metadata and supports a direct route", async ({
       ).toBeVisible();
     }
   }
-  await expect(
-    page.getByRole("region", { name: "Customers" }).getByRole("listitem"),
-  ).toHaveText(meta.customers.map((customer) => customer.name));
+  const files = page
+    .getByRole("region", { name: "Customers" })
+    .getByRole("link");
+  await expect(files).toHaveCount(meta.customers.length);
+  for (const [index, customer] of meta.customers.entries()) {
+    await expect(files.nth(index)).toHaveAccessibleName(customer.name);
+  }
 
   await page.goto("/about");
   await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
@@ -75,4 +79,71 @@ test("resets the demo from the landing page and refetches session metadata", asy
   const meta: components["schemas"]["MetaResponse"] = await metaResponse.json();
   expect(meta.now).toBe(result.now);
   await expect(page.locator("time")).toHaveText(demoClock(result.now));
+});
+
+test("case files and wide tables fit a 390 px viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const response = await page.request.get("/api/meta");
+  const meta: components["schemas"]["MetaResponse"] = await response.json();
+  const customer = meta.customers[0];
+  if (!customer) throw new Error("Missing demo customer");
+  for (const [path, title] of [
+    ["/", "Memory that knows it might be wrong"],
+    [`/c/${customer.id}`, customer.name],
+    [`/me/${customer.id}`, "What do you remember about me?"],
+    [`/graph/${customer.id}`, "Justification graph"],
+    [`/log/${customer.id}`, "Ledger"],
+    ["/calibration", "Calibration"],
+    ["/eval", "Evaluation"],
+    ["/about", "About"],
+  ] as const) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    if (path === "/eval" || path.startsWith("/log/")) {
+      const table = page.getByRole("table", {
+        name: path === "/eval" ? "Development metrics" : "Ledger events",
+        exact: true,
+      });
+      await expect(table).toBeVisible();
+      expect(
+        await table.evaluate((element) => {
+          const box = element.parentElement;
+          return Boolean(
+            box &&
+              box.scrollWidth > box.clientWidth &&
+              getComputedStyle(box).overflowX === "auto",
+          );
+        }),
+      ).toBe(true);
+    }
+    if (path === "/") {
+      await expect(
+        page.getByRole("article", { name: "Exhibit A" }),
+      ).toBeVisible();
+    } else if (path.startsWith("/graph/")) {
+      await expect(
+        page.getByRole("region", { name: "Justification graph canvas" }),
+      ).toBeVisible();
+    } else if (path.startsWith("/me/")) {
+      await expect(
+        page.getByRole("heading", { name: "How we may use your data" }),
+      ).toBeVisible();
+    } else if (path === "/calibration") {
+      await expect(
+        page.getByRole("heading", { name: "Source reliability" }),
+      ).toBeVisible();
+    }
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+  }
+  expect(
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "About" })
+      .evaluate((element) => element.getBoundingClientRect().height),
+  ).toBeGreaterThanOrEqual(44);
 });

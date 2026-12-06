@@ -4,7 +4,6 @@ import {
   Link,
   Outlet,
   retainSearchParams,
-  useMatchRoute,
 } from "@tanstack/react-router";
 import { DemoTour } from "@/features/tour/demo-tour";
 import { readTourSearch, tourKeys } from "@/features/tour/tour-state";
@@ -20,36 +19,41 @@ export const Route = createRootRoute({
 function Layout() {
   const search = Route.useSearch();
   const { data: meta } = useQuery(metaQuery);
-  const matchRoute = useMatchRoute();
-  const wide =
-    matchRoute({ to: "/c/$customer" }) ||
-    matchRoute({ to: "/graph/$customer" }) ||
-    (search.autoplay && matchRoute({ to: "/receipts/$id" }));
-  const medium = matchRoute({ to: "/me/$customer" }) || matchRoute({ to: "/" });
-  const width = wide ? "max-w-[90rem]" : medium ? "max-w-5xl" : "max-w-3xl";
 
   return (
     <DemoTour search={search}>
-      <header className="border-b border-stone-200 bg-white">
-        <div
-          className={`mx-auto flex ${width} flex-wrap items-baseline justify-between gap-4 px-5 sm:px-6 ${wide ? "py-2.5" : "py-3.5"}`}
-        >
-          <Link className="text-lg font-semibold" to="/">
+      <header className="border-b border-ink bg-ground">
+        <div className="case-shell flex flex-wrap items-center justify-between gap-x-8 gap-y-1 py-2">
+          <Link
+            className="inline-flex min-h-11 items-center gap-2 font-display text-2xl font-medium text-ink"
+            to="/"
+          >
+            <span aria-hidden="true" className="size-2.5 bg-verified" />
             Second Thought
           </Link>
-          <nav aria-label="Main" className="flex flex-wrap gap-4 text-sm">
-            <Link to="/calibration">Calibration</Link>
-            <Link to="/eval">Evaluation</Link>
-            <Link to="/about">About</Link>
+          <nav aria-label="Main" className="flex flex-wrap gap-x-5 gap-y-1">
+            {(
+              [
+                ["/calibration", "Calibration"],
+                ["/eval", "Evaluation"],
+                ["/about", "About"],
+              ] as const
+            ).map(([to, label]) => (
+              <Link
+                key={to}
+                to={to}
+                className="inline-flex min-h-11 items-center border-b-2 border-transparent text-sm font-medium text-muted hover:text-ink aria-[current=page]:border-verified aria-[current=page]:text-ink"
+              >
+                {label}
+              </Link>
+            ))}
           </nav>
         </div>
       </header>
-      <main
-        className={`mx-auto ${width} px-5 sm:px-6 ${wide ? "py-3" : medium ? "py-5" : "py-10"}`}
-      >
+      <main className="case-shell py-6 sm:py-9">
         {meta?.live_model_paused && (
           <p
-            className="mb-3 rounded bg-amber-50 px-3 py-2 text-sm text-amber-950"
+            className="mb-4 border border-rule-strong bg-highlighter px-3 py-2 text-sm text-ink"
             role="status"
           >
             Live model paused — showing recorded responses

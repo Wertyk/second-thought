@@ -10,11 +10,14 @@ export const Route = createFileRoute("/calibration")({
 function Calibration() {
   const { data, error, isPending } = useQuery(calibrationQuery);
   return (
-    <div className="space-y-4">
-      <h1>Calibration</h1>
+    <div className="space-y-6">
+      <header className="space-y-2">
+        <h1>Calibration</h1>
+        <p>How often does the evidence justify the confidence we report?</p>
+      </header>
       {isPending && <p role="status">Loading calibration…</p>}
       {error && (
-        <p role="alert" className="text-red-800">
+        <p role="alert" className="text-doubt">
           {error.message}
         </p>
       )}

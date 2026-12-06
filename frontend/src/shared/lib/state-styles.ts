@@ -17,58 +17,55 @@ import type { StatusAppearance } from "@/shared/ui/status-pill";
 type State = components["schemas"]["BeliefState"];
 type ActionState = components["schemas"]["ActionState"];
 
+const verified = "border-solid border-verified bg-verified text-ground";
+const doubt = "border-solid border-doubt bg-doubt text-ground";
+
 export const beliefAppearance = {
-  KNOWN: {
-    icon: ShieldCheck,
-    styles: "border-solid border-emerald-500 bg-emerald-50 text-emerald-900",
-  },
+  KNOWN: { icon: ShieldCheck, styles: verified },
   LIKELY: {
     icon: CircleCheck,
-    styles: "border-double border-3 border-teal-500 bg-teal-50 text-teal-900",
+    styles: "border-solid border-verified bg-ground text-verified",
   },
   UNSURE: {
     icon: CircleHelp,
-    styles: "border-dotted border-stone-500 bg-stone-50 text-stone-800",
+    styles: "border-dashed border-doubt bg-ground text-doubt",
   },
-  CONTESTED: {
-    icon: TriangleAlert,
-    styles: "border-dashed border-orange-500 bg-orange-50 text-orange-900",
-  },
+  CONTESTED: { icon: TriangleAlert, styles: doubt },
   STALE: {
     icon: Clock3,
-    styles: "border-dashed border-amber-500 bg-amber-50 text-amber-900",
+    styles: "border-dashed border-muted bg-panel text-muted",
   },
   SUPERSEDED: {
     icon: GitCompareArrows,
-    styles:
-      "border-double border-3 border-stone-500 bg-stone-100 text-stone-800",
+    styles: "border-solid border-muted bg-offset text-muted line-through",
   },
   REVOKED: {
     icon: ShieldX,
-    styles: "border-solid border-stone-900 bg-stone-900 text-white",
+    styles: "border-solid border-ink bg-ink text-ground",
   },
 } satisfies Record<State, StatusAppearance>;
 
 export const actionAppearance = {
   ACTIVE: {
     icon: CirclePlay,
-    styles: "border-solid border-stone-500 bg-stone-50 text-stone-800",
+    styles: "border-solid border-verified bg-ground text-verified",
   },
   HELD: {
     icon: LockKeyhole,
-    styles: "border-dotted border-orange-500 bg-orange-50 text-orange-900",
+    styles: "border-dashed border-doubt bg-ground text-doubt",
   },
-  PAUSED: {
-    icon: CirclePause,
-    styles: "border-dashed border-amber-500 bg-amber-50 text-amber-900",
-  },
+  PAUSED: { icon: CirclePause, styles: doubt },
   EXECUTED: {
     icon: CircleCheck,
-    styles: "border-solid border-emerald-500 bg-emerald-50 text-emerald-900",
+    styles: "border-solid border-muted bg-muted text-ground",
   },
   CANCELLED: {
     icon: CircleX,
-    styles:
-      "border-double border-3 border-stone-500 bg-stone-100 text-stone-800",
+    styles: "border-solid border-muted bg-offset text-muted line-through",
   },
 } satisfies Record<ActionState, StatusAppearance>;
+
+export const signatureAppearance = {
+  valid: { icon: ShieldCheck, styles: verified },
+  invalid: { icon: ShieldX, styles: doubt },
+} satisfies Record<string, StatusAppearance>;

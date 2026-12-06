@@ -83,6 +83,16 @@ export function demoDateTime(value: string, clock: string) {
   return demoTimeFormat.format(localDemoTime(value, clock));
 }
 
+const demoDayFormat = new Intl.DateTimeFormat("en", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+});
+
+export function demoDay(value: string, clock: string) {
+  return demoDayFormat.format(localDemoTime(value, clock));
+}
+
 export function demoDate(value: string, clock: string) {
   return localDemoTime(value, clock).toISOString().slice(0, 10);
 }

@@ -56,11 +56,11 @@ export function RestrictToggles({
   });
 
   return (
-    <fieldset className="space-y-2 rounded-md border border-stone-200 bg-stone-50 px-3 pb-3">
+    <fieldset className="space-y-2 border border-rule-strong bg-panel px-3 pb-3">
       <legend className="px-1 text-sm font-semibold">
         Purpose restrictions
       </legend>
-      <p className="text-sm text-stone-700">
+      <p className="text-sm text-body">
         Restrict keeps this memory and stops the agent using it for the selected
         purpose.
       </p>
@@ -77,19 +77,19 @@ export function RestrictToggles({
             return (
               <label
                 key={purpose}
-                className="inline-flex items-center gap-2 rounded-md border border-stone-300 bg-white px-2.5 py-1.5 text-sm has-disabled:opacity-65"
+                className="inline-flex min-h-11 flex-wrap items-center gap-2 border border-rule-strong bg-ground px-2.5 py-1.5 text-sm has-disabled:opacity-65"
               >
                 <input
                   aria-label={`Restrict ${label(purpose)}`}
                   type="checkbox"
                   checked={matching.length > 0}
                   disabled={inherited.length > 0 || toggle.isPending}
-                  className="accent-teal-800"
+                  className="accent-verified"
                   onChange={() => toggle.mutate({ purpose, id: direct?.id })}
                 />
                 {label(purpose)}
                 {inherited.length > 0 && (
-                  <span className="text-xs text-stone-600">
+                  <span className="text-xs text-muted">
                     Broader restriction (
                     {inherited.map((row) => row.attribute).join(", ")})
                   </span>
@@ -99,7 +99,7 @@ export function RestrictToggles({
           })}
         </div>
       ) : (
-        <p className="text-sm text-stone-700">
+        <p className="text-sm text-body">
           This memory has no available purposes.
         </p>
       )}
@@ -109,7 +109,7 @@ export function RestrictToggles({
         </p>
       )}
       {toggle.error && (
-        <p role="alert" className="text-sm text-red-800">
+        <p role="alert" className="text-sm text-doubt">
           {toggle.error.message}
         </p>
       )}

@@ -19,12 +19,12 @@ function LoggedAction({ action }: { action: Action }) {
       }
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18 }}
-      className="rounded-md border border-stone-200 bg-white px-3 py-2"
+      className="border-t border-dashed border-rule-strong py-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold">
           {label(action.kind)}{" "}
-          <span className="ml-1 text-xs font-normal text-stone-600">
+          <span className="ml-1 font-mono text-xs font-normal text-muted">
             {action.id}
           </span>
         </p>
@@ -32,11 +32,13 @@ function LoggedAction({ action }: { action: Action }) {
           {action.state}
         </StatusPill>
       </div>
-      <p className="mt-1 text-xs text-stone-700">{action.reason}</p>
+      <p className="mt-1 text-xs text-body">{action.reason}</p>
       {action.cause_event_id && (
-        <p className="mt-0.5 text-xs text-stone-700">
+        <p className="mt-0.5 text-xs text-body">
           Cause event{" "}
-          <strong className="font-medium">{action.cause_event_id}</strong>
+          <strong className="font-mono font-medium">
+            {action.cause_event_id}
+          </strong>
         </p>
       )}
     </motion.li>
@@ -46,6 +48,8 @@ function LoggedAction({ action }: { action: Action }) {
 type ActionsPanelProps = {
   actions: Action[];
   focusKind?: string | null;
+  focusId?: string;
+  presenterFocus?: boolean;
   pending?: boolean;
   error?: string;
 };
@@ -53,24 +57,32 @@ type ActionsPanelProps = {
 export function ActionsPanel({
   actions,
   focusKind,
+  focusId,
+  presenterFocus,
   pending,
   error,
 }: ActionsPanelProps) {
-  const relevant = actions.findLast(({ kind }) => kind === focusKind);
+  const relevant =
+    actions.find(({ id }) => id === focusId) ??
+    actions.findLast(({ kind }) => kind === focusKind);
 
   return (
-    <section aria-label="Action log" className="space-y-2">
-      <h3 className="inline-flex items-center gap-2 text-sm font-semibold">
-        <ListChecks aria-hidden="true" size={15} className="text-stone-600" />{" "}
+    <section
+      aria-label="Action log"
+      data-presenter-focus={presenterFocus ? "chat-action" : undefined}
+      className="case-panel space-y-2 p-3"
+    >
+      <h3 className="eyebrow inline-flex items-center gap-2">
+        <ListChecks aria-hidden="true" size={15} className="text-muted" />{" "}
         Action log
       </h3>
       {pending && (
-        <p role="status" className="text-sm text-stone-700">
+        <p role="status" className="text-sm text-body">
           Loading actions…
         </p>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-800">
+        <p role="alert" className="text-sm text-doubt">
           {error}
         </p>
       )}
@@ -87,7 +99,7 @@ export function ActionsPanel({
         <ActionList actions={actions} />
       ) : (
         !pending &&
-        !error && <p className="text-sm text-stone-700">No actions recorded.</p>
+        !error && <p className="text-sm text-body">No actions recorded.</p>
       )}
     </section>
   );

@@ -59,6 +59,25 @@ test("scrubs the Nov 20 and Nov 22 cascade with provenance at 1280 × 720", asyn
     1280,
   );
 
+  const heading = page.getByRole("heading", { name: "Justification graph" });
+  const back = page.getByRole("link", { name: "Back to chat" });
+  const timelineBand = await timeline.boundingBox();
+  if (!timelineBand) throw new Error("Missing timeline band");
+  for (const element of [heading, back]) {
+    const bounds = await element.boundingBox();
+    if (!bounds) throw new Error("Missing graph header content");
+    expect(bounds.y).toBeGreaterThanOrEqual(timelineBand.y);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+      timelineBand.y + timelineBand.height,
+    );
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight),
+  ).toBeLessThanOrEqual(720);
+  expect(
+    await details.evaluate((element) => getComputedStyle(element).overflowY),
+  ).toBe("auto");
+
   const originalHeight = Number(await nodeLayer.getAttribute("height"));
   await graph.getByRole("button", { name: "Fit graph" }).click();
   await page.setViewportSize({ width: 1280, height: 800 });

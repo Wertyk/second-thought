@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { AgentReply } from "@/features/chat/agent-reply";
 import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
 import type { components } from "@/shared/api/schema";
 
@@ -66,4 +68,120 @@ test("enables Echo for normalized Gold and hands off its original value and unve
     />,
   );
   expect(button.disabled).toBe(true);
+});
+
+const clarification = "Should I send your order to the address on file?";
+const event: Schema["Event"] = {
+  id: "E-test-move",
+  subject: gold.subject,
+  channel: "voice",
+  who: "synthetic",
+  observed_at: "2026-11-21T16:40:00+03:00",
+  recorded_at: "2026-11-22T13:00:00+03:00",
+  status: "recorded",
+  verified: true,
+  purposes: ["fulfilment"],
+};
+const turn: Schema["TurnResult"] = {
+  decision: {
+    kind: "ASK",
+    action: "ship_order",
+    reason_code: "needs_confirmation",
+  },
+  reply: clarification,
+  graph_delta: {},
+  receipt: {
+    id: "turn-synthetic",
+    type: "reliance",
+    decision: {
+      kind: "ASK",
+      action: "ship_order",
+      reason_code: "needs_confirmation",
+    },
+    relied_on: [
+      {
+        ...gold,
+        attribute: "delivery_address",
+        state: "STALE",
+        flags: [
+          {
+            code: "invalidation",
+            event_id: event.id,
+            reason: "Announced move",
+          },
+        ],
+      },
+    ],
+    premise_checks: [],
+    branches: [],
+    verification: { chosen: null, cost: null, rejected: [] },
+    outcome_invariant: false,
+    excluded: { revoked: 0, restricted: 0 },
+    llm: [],
+  },
+};
+
+function renderReply(answer: Schema["TurnResult"], baseline = false) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  client.setQueryData(["inspector", gold.subject], { events: [event] });
+  return render(
+    <QueryClientProvider client={client}>
+      <AgentReply
+        answer={answer}
+        baseline={baseline}
+        customer={gold.subject}
+        now="2026-12-06T09:00:00+03:00"
+      />
+    </QueryClientProvider>,
+  );
+}
+
+test.each(["STALE", "UNSURE", "CONTESTED"] as const)(
+  "shows receipt evidence for %s without rewriting the clarification",
+  (state) => {
+    renderReply({
+      ...turn,
+      receipt: {
+        ...turn.receipt,
+        relied_on: [{ ...gold, ...turn.receipt.relied_on[0], state }],
+      },
+    });
+    const banner = screen
+      .getByText("I might be wrong", { selector: "mark" })
+      .closest("p");
+    expect(banner?.textContent).toBe(
+      `I might be wrong Delivery address is ${state} since Voice E-test-move · Nov 21`,
+    );
+    expect(screen.getByText(clarification, { exact: true }).textContent).toBe(
+      turn.reply,
+    );
+  },
+);
+
+test("shows at most one doubt phrase and skips banners for ACT, known evidence and the baseline", () => {
+  const explicit = "I might be wrong. Should I check?";
+  const { unmount } = renderReply({ ...turn, reply: explicit });
+  const marks = screen.getAllByText("I might be wrong", { selector: "mark" });
+  expect(marks).toHaveLength(1);
+  expect(marks[0]?.closest("p")?.textContent).toBe(explicit);
+  unmount();
+  const cases: [Schema["TurnResult"], boolean][] = [
+    [{ ...turn, decision: { ...turn.decision, kind: "ACT" } }, false],
+    [
+      {
+        ...turn,
+        receipt: { ...turn.receipt, relied_on: [{ ...gold, state: "KNOWN" }] },
+      },
+      false,
+    ],
+    [turn, true],
+  ];
+  for (const [answer, baseline] of cases) {
+    const { unmount: remove } = renderReply(answer, baseline);
+    expect(screen.queryByText("I might be wrong")).toBeNull();
+    expect(screen.getByText(clarification, { exact: true })).toBeDefined();
+    remove();
+  }
 });

@@ -27,8 +27,18 @@ function truncate(value: string, limit: number) {
 
 function canvasLabel(node: GraphNode) {
   const title = truncate(label(node.label), 23);
-  if (node.belief)
-    return `${title}\n${node.state} · ${truncate(valueLabel(node.belief.value, node.belief.attribute), 16)}`;
+  if (node.belief) {
+    const value = truncate(
+      valueLabel(node.belief.value, node.belief.attribute),
+      16,
+    );
+    const display =
+      node.state === "SUPERSEDED"
+        ? [...value].map((character) => `${character}\u0336`).join("")
+        : value;
+    return `${title}\n${node.state} · ${display}`;
+  }
+  if (node.state === "shredded") return `${truncate(node.id, 13)}\nERASED`;
   if (node.claim)
     return `${title}\n${truncate(valueLabel(node.claim.value, node.claim.attribute), 20)}`;
   if (node.action) return `${truncate(node.id, 13)}\n${node.state}`;

@@ -14,9 +14,11 @@ const rootLabels: Record<string, string> = {
 export function BeliefDetails({
   belief,
   now,
+  presenterFocus = false,
 }: {
   belief: Belief;
   now: string | null;
+  presenterFocus?: boolean;
 }) {
   const verified = belief.roots.some((root) => root.verified);
   const VerificationIcon = verified ? ShieldCheck : ShieldQuestionMark;
@@ -35,19 +37,22 @@ export function BeliefDetails({
   );
 
   return (
-    <div className="space-y-1.5 rounded-md border border-stone-200 bg-white p-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <div className="space-y-2 border-b border-dashed border-rule-strong pb-2">
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
+        data-presenter-focus={presenterFocus ? "receipt-state" : undefined}
+      >
         <h4 className="min-w-0 text-sm wrap-break-word">
-          <span className="text-stone-600">{label(belief.attribute)} </span>
+          <span className="text-muted">{label(belief.attribute)} </span>
           <strong className="font-semibold">
             {valueLabel(belief.value, belief.attribute)}
           </strong>
         </h4>
         <BeliefState state={belief.state} />
       </div>
-      <OpinionBar {...belief} />
+      <OpinionBar {...belief} prominent />
       {(blockedState || (requiredRoots && requiredRoots.length > 0)) && (
-        <p className="text-xs text-stone-700">
+        <p className="text-xs text-body">
           {blockedState && `${belief.state} blocks this action.`}{" "}
           {requiredRoots &&
             requiredRoots.length > 0 &&
@@ -60,12 +65,12 @@ export function BeliefDetails({
           {belief.independent_roots} independent{" "}
           {belief.independent_roots === 1 ? "root" : "roots"}
         </span>
-        <span className="inline-flex items-center gap-1 font-normal text-stone-700">
+        <span className="inline-flex items-center gap-1 font-normal text-body">
           <VerificationIcon aria-hidden="true" size={14} />
           {verified ? "Verified source" : "Unverified"}
         </span>
       </p>
-      <p className="text-xs text-stone-700">
+      <p className="text-xs text-body">
         Last evidence{" "}
         {relativeAge && newest ? (
           <time dateTime={newest} title={newest}>
@@ -82,7 +87,7 @@ export function BeliefDetails({
           {belief.roots.map((root) => (
             <li
               key={root.id}
-              className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-xs text-stone-800"
+              className="border border-rule bg-panel px-1.5 py-0.5 font-mono text-xs text-body"
             >
               {label(root.channel)} · {root.event_id} ·{" "}
               {root.verified ? "verified" : "unverified"}
@@ -91,10 +96,8 @@ export function BeliefDetails({
         </ul>
       )}
       {belief.would_change_my_mind.length > 0 && (
-        <div className="text-xs text-stone-700">
-          <p className="font-semibold text-stone-900">
-            What would change my mind
-          </p>
+        <div className="text-xs text-body">
+          <p className="font-semibold text-ink">What would change my mind</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {belief.would_change_my_mind.map((reason) => (
               <li key={reason}>{reason}</li>

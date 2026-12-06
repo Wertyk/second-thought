@@ -98,13 +98,13 @@ export function Timeline({
   return (
     <section
       aria-label="Ledger timeline"
-      className="rounded-lg border border-stone-200 bg-white px-3 py-2 sm:px-4"
+      className="case-panel px-3 py-2 sm:px-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <label htmlFor={`${listId}-slider`} className="text-sm font-semibold">
+        <label htmlFor={`${listId}-slider`} className="eyebrow">
           Ledger timeline
         </label>
-        <p className="text-sm font-semibold text-teal-950">
+        <p className="font-mono text-sm font-semibold text-ink">
           <time
             dateTime={activeTime}
             title={`Valid at ${activeTime}\nRecorded by ${snapshot?.tx_at ?? latest.tx_at}`}
@@ -134,7 +134,7 @@ export function Timeline({
           <input
             id={`${listId}-slider`}
             aria-valuetext={activeLabel}
-            className="block h-6 w-full cursor-pointer accent-teal-800 disabled:cursor-default"
+            className="block h-6 w-full cursor-pointer accent-verified disabled:cursor-default"
             type="range"
             min={0}
             max={end}
@@ -153,16 +153,16 @@ export function Timeline({
               />
             ))}
           </datalist>
-          <div className="flex justify-between px-1 text-[11px] leading-3 text-stone-600">
+          <div className="flex justify-between px-1 text-[11px] leading-3 text-muted">
             <time dateTime={first}>{demoDateTime(first, clock)}</time>
             <span>Latest</span>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm text-stone-700">
+        <label className="flex items-center gap-2 text-sm text-body">
           As-of date
           <input
             aria-label="As-of date"
-            className="rounded-md border border-stone-300 px-1.5 py-0.5 text-sm text-stone-900"
+            className="border border-rule-strong px-1.5 py-0.5 text-sm text-ink"
             type="date"
             min={demoDate(first, clock)}
             max={demoDate(clock, clock)}

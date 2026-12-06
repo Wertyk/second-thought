@@ -1,5 +1,6 @@
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { canvasPalette } from "@/shared/lib/canvas-theme";
 import { layoutWidth } from "./graph-model";
 import { graphStyles } from "./graph-styles";
 
@@ -79,7 +80,7 @@ export function GraphCanvas({
         cy = cytoscape({
           container: host,
           elements,
-          style: graphStyles,
+          style: graphStyles(canvasPalette(host)),
           layout: { name: "preset", fit: false },
           autoungrabify: true,
           autounselectify: true,
@@ -121,7 +122,7 @@ export function GraphCanvas({
   }, [dim, fit, highlight, selected]);
 
   return (
-    <div className="relative grid min-h-72 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-stone-50">
+    <div className="case-graph-drawing relative grid min-h-72 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-panel">
       {/* Cytoscape adds position: relative to the mount, so keep it in the grid row. */}
       <div
         ref={container}
@@ -131,7 +132,7 @@ export function GraphCanvas({
       {tooltip && elements.some(({ data }) => data.id === tooltip.id) && (
         <div
           role="tooltip"
-          className="pointer-events-none absolute inset-x-3 bottom-3 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md bg-stone-900 px-2.5 py-1.5 text-sm wrap-break-word text-white"
+          className="pointer-events-none absolute inset-x-3 bottom-3 z-10 w-fit max-w-[calc(100%-1.5rem)] bg-ink px-2.5 py-1.5 text-sm wrap-break-word text-ground"
         >
           {tooltip.label}
         </div>

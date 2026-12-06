@@ -121,7 +121,10 @@ test("Back cannot restore earlier turns, an erased suggestion, or a cached recei
   });
   await expect(reliance).toContainText(sentinel);
   await page.getByRole("link", { name: "Second Thought", exact: true }).click();
-  await page.locator(`a[href="/c/${subject}"]`).click();
+  await page
+    .getByRole("region", { name: "Customers" })
+    .locator(`a[href="/c/${subject}"]`)
+    .click();
 
   const send = page.getByRole("textbox", { name: "Message both agents" });
   await send.fill(text);

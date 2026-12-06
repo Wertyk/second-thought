@@ -37,7 +37,7 @@ export function MemoryExport({ customer }: { customer: string }) {
         {download.isPending ? "Preparing export…" : "Export my memory (JSON)"}
       </button>
       {download.error && (
-        <p role="alert" className="mt-1 text-sm text-red-800">
+        <p role="alert" className="mt-1 text-sm text-doubt">
           {download.error.message}
         </p>
       )}

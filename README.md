@@ -10,6 +10,8 @@ When evidence changes, the agent can pause a delivery, verify a refund, or expla
 - Video — TBD (filled at submission)
 - GIF — TBD (filled at submission)
 
+The SPA opens on a synthetic customer case file. Exhibit A shows the current delivery belief, the evidence that changed it, and any paused delivery. The landing page also shows published evaluation counts. Chat compares the two agents side by side, with a reliance receipt for Second Thought and an action log for each agent. The inspector groups beliefs with their sources and purpose controls. The ledger shows observation and recording time, and the graph slider replays how evidence and actions changed. Shredded records link to signed receipts with leak-probe results. Calibration compares reliability on matched data, and About shows the write, retrieval and forget paths as ordered steps.
+
 ## The three moments
 
 ### “I might be wrong”

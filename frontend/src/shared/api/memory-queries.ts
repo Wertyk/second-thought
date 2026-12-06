@@ -1,6 +1,7 @@
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, apiError } from "./client";
 import { metaQuery } from "./meta";
+import type { components } from "./schema";
 
 export const memoryKeys = {
   inspector: (customer: string) => ["inspector", customer] as const,
@@ -11,6 +12,35 @@ export const memoryKeys = {
   chatTurns: (customer: string) => ["chat-turns", customer] as const,
   graph: (customer: string) => ["graph", customer] as const,
 };
+
+export const actionsQuery = (
+  customer: string,
+  agent: components["schemas"]["Agent"],
+) =>
+  queryOptions({
+    queryKey: [...memoryKeys.actions(customer), agent],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET("/api/subjects/{id}/actions", {
+        params: { path: { id: customer }, query: { agent } },
+        signal,
+      });
+      if (!data) throw apiError(error?.detail, "Could not load actions.");
+      return data.actions;
+    },
+  });
+
+export const inspectorQuery = (customer: string) =>
+  queryOptions({
+    queryKey: memoryKeys.inspector(customer),
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET("/api/subjects/{id}/inspector", {
+        params: { path: { id: customer } },
+        signal,
+      });
+      if (!data) throw apiError(error?.detail, "Could not load memory.");
+      return data;
+    },
+  });
 
 export const beliefQuery = (customer: string, attribute: string) =>
   queryOptions({

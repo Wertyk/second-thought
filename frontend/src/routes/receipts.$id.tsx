@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { ForgetReceiptView } from "@/features/forget-receipt/forget-receipt";
 import { ReceiptCard } from "@/features/receipt-card/receipt-card";
 import { useTour } from "@/features/tour/tour-context";
@@ -28,6 +28,15 @@ function Receipt() {
         receipt={data}
         presenter={Boolean(tour?.search.autoplay && tour.search.tour === 3)}
         guided={tour?.search.tour === 3 && !tour.search.autoplay}
+        remaining={
+          <Link
+            to="/me/$customer"
+            params={{ customer: data.subject }}
+            className="case-link"
+          >
+            See what remains
+          </Link>
+        }
       />
     );
   }
@@ -37,15 +46,13 @@ function Receipt() {
       <h1>Receipt</h1>
       {(isPending || isFetching) && <p role="status">Loading receipt…</p>}
       {error && (
-        <p role="alert" className="text-red-800">
+        <p role="alert" className="text-doubt">
           Receipt unavailable. {error.message}
         </p>
       )}
       {data && (
         <>
-          <p className="break-all font-mono text-sm text-stone-700">
-            {data.id}
-          </p>
+          <p className="break-all font-mono text-sm text-body">{data.id}</p>
           <ReceiptCard receipt={data} now={meta?.now ?? null} />
         </>
       )}

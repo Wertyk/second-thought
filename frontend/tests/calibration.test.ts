@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { calibrationSeries } from "@/features/calibration/calibration-data";
+import {
+  calibrationComparison,
+  calibrationSeries,
+  calibrationVerdict,
+} from "@/features/calibration/calibration-data";
 import type { components } from "@/shared/api/schema";
 
 const series: components["schemas"]["CalibrationSeries"] = {
@@ -43,4 +47,22 @@ test("labels policy, session and published run distinctly", () => {
   });
   expect(session.title).toBe("Second Thought · Session");
   expect(session.key).not.toBe(calibrationSeries(series).key);
+});
+
+test("compares matching published runs and reports each metric independently", () => {
+  const unrelated = calibrationSeries({ ...series, run_id: "other-run" });
+  const baseline = calibrationSeries(series);
+  const thought = calibrationSeries({
+    ...series,
+    agent: "second_thought",
+    brier: 0.18,
+    ece: 0.32,
+  });
+  const comparison = calibrationComparison([unrelated, thought, baseline]);
+  expect(comparison).toEqual({ thought, baseline });
+  expect(baseline.pointStyle).toBe("circle");
+  expect(thought.pointStyle).toBe("rect");
+  expect(calibrationVerdict(thought.brier, baseline.brier)).toBe("We win");
+  expect(calibrationVerdict(thought.ece, baseline.ece)).toBe("We lose");
+  expect(calibrationComparison([unrelated, thought])).toBeUndefined();
 });

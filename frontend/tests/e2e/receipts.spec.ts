@@ -63,4 +63,48 @@ test("verifies the forget receipt signature and rejects a tampered copy", async 
     },
   });
   await expect(page.getByText("INVALID", { exact: true })).toBeVisible();
+
+  const counts = page.locator('dl[aria-label="Erasure counts"]');
+  await expect(counts.locator("dt")).toHaveCount(8);
+  for (const [width, columns] of [
+    [1280, 4],
+    [1440, 4],
+    [390, 2],
+  ] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    const rowSizes = await counts.evaluate((grid) => {
+      const rows = new Map<number, number>();
+      for (const tile of grid.children) {
+        const { top } = tile.getBoundingClientRect();
+        rows.set(top, (rows.get(top) ?? 0) + 1);
+      }
+      return [...rows.values()];
+    });
+    expect(rowSizes, `erasure tiles at ${width} px`).toEqual(
+      Array(8 / columns).fill(columns),
+    );
+  }
+
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
+  const signature = page.getByRole("region", { name: "Signature" });
+  await signature.getByText("Signed JSON", { exact: true }).click();
+  await expect(signature.locator("pre")).toBeVisible();
+  expect(
+    await signature.evaluate((panel) => panel.scrollWidth <= panel.clientWidth),
+  ).toBe(true);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
+  expect(
+    await table.evaluate((element) => {
+      const box = element.parentElement;
+      return Boolean(
+        box &&
+          box.scrollWidth > box.clientWidth &&
+          getComputedStyle(box).overflowX === "auto",
+      );
+    }),
+  ).toBe(true);
 });

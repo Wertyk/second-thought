@@ -149,13 +149,13 @@ test("shows reliance, decision thresholds, freshness, alternatives and turn usag
 });
 
 test.each([
-  ["KNOWN", "border-solid"],
-  ["LIKELY", "border-double"],
-  ["UNSURE", "border-dotted"],
-  ["CONTESTED", "border-dashed"],
+  ["KNOWN", "bg-verified"],
+  ["LIKELY", "border-verified"],
+  ["UNSURE", "border-dashed"],
+  ["CONTESTED", "bg-doubt"],
   ["STALE", "border-dashed"],
-  ["SUPERSEDED", "border-double"],
-  ["REVOKED", "border-solid"],
+  ["SUPERSEDED", "line-through"],
+  ["REVOKED", "bg-ink"],
 ] as const)(
   "identifies the %s belief with a label, %s and an icon",
   (state, border) => {
