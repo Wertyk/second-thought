@@ -1,0 +1,119 @@
+"""Extract registry facts from structured payloads and the demo's recurring phrases."""
+
+import re
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import datetime
+from typing import override
+
+from second_thought.application.dto import EventRequest
+from second_thought.application.ports.storage import ClaimCandidate, ClaimExtractor
+from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.provenance import Basis, Hedge
+
+# Match statements, not loose keyword mentions (e.g. a sugar-free product in a shopping list).
+_PATTERNS = (
+    ("loyalty_tier", r"\bVIP (bronze|silver|gold)\b|\b(bronze|silver|gold) member\b"),
+    (
+        "health_condition",
+        r"(?:\b(?:i['\u2019]m|i am|customer is)\s+|:\s+)"
+        r"(diabetic|diabetes mellitus|type 2 diabetes|diabetes|T2D)\b",
+    ),
+    ("preferred_name", r"\b(?:it['\u2019]s|my name is) ([\w\u2019'-]+)(?=[.,!]|$)"),
+    ("delivery_address", r"\bdeliver to (?:my flat in )?([^.!?]+)"),
+)
+_DIET = re.compile(
+    r"\bnothing in my orders has added sugar\b"
+    r"|\b(?:prefers?|wants?) sugar-free (?:products|items)\b"
+    r"|\bno (?:added sugar|sugar added)\b",
+    re.IGNORECASE,
+)
+_OPERATOR_RELAY = re.compile(r"\b(?:customer|client|they|he|she) (?:said|says|reported)\b", re.I)
+
+
+def _aware_timestamp(value: object) -> datetime | None:
+    if isinstance(value, str):
+        result = datetime.fromisoformat(value)
+        if result.utcoffset() is not None:
+            return result
+    return None
+
+
+class OfflineRules(ClaimExtractor):
+    def __init__(self, registry: Registry) -> None:
+        self._registry = registry
+
+    @property
+    @override
+    def name(self) -> str:
+        return "offline-rules-v1"
+
+    @override
+    def extract(self, request: EventRequest) -> tuple[ClaimCandidate, ...]:
+        text = request.text or ""
+        basis: Basis = (
+            "hearsay"
+            if request.channel == "operator_note" and _OPERATOR_RELAY.search(text)
+            else "stated"
+        )
+        hedge = self._hedge(text)
+        structured = {
+            attribute: ClaimCandidate(attribute, value, basis=basis, hedge=hedge)
+            for attribute, value in request.fields.items()
+            if attribute in self._registry.attributes
+        }
+        announced = request.meta.get("announced_change")
+        if isinstance(announced, dict):
+            attribute, value = announced.get("attribute"), announced.get("value")
+            if isinstance(attribute, str) and attribute in self._registry.attributes:
+                structured[attribute] = ClaimCandidate(
+                    attribute,
+                    value,
+                    basis="intent",
+                    valid_from=_aware_timestamp(announced.get("valid_from")),
+                    valid_from_hi=_aware_timestamp(announced.get("valid_from_hi")),
+                )
+        order = request.meta.get("order")
+        if isinstance(order, dict) and isinstance(items := order.get("items"), list):
+            structured.setdefault("usual_order", ClaimCandidate("usual_order", {"items": items}))
+
+        if request.channel == "orders" and isinstance(order, dict) and "city" in order:
+            structured.setdefault("home_city", ClaimCandidate("home_city", order["city"]))
+        extracted = [
+            draft
+            for draft in self._text_claims(text, basis, hedge)
+            if draft.attribute not in structured
+        ]
+        if request.channel == "agent_inference":
+            # "VIP Gold → eligible ..." repeats the input tier in a refund inference.
+            # Keep that mention linked to an existing tier claim.
+            antecedent = re.match(r"(.*?)\s*(?:→|->)", text)
+            if antecedent is not None:
+                extracted = [
+                    replace(draft, premise_mention=True)
+                    if draft.attribute == "loyalty_tier"
+                    and draft.quote is not None
+                    and draft.quote in antecedent[1]
+                    else draft
+                    for draft in extracted
+                ]
+        return (*structured.values(), *extracted)
+
+    def _hedge(self, text: str) -> Hedge:
+        for hedge in ("tentative", "probable"):
+            if any(
+                re.search(rf"\b{re.escape(marker)}\b", text, re.I)
+                for marker in self._registry.lexicons.hedges.get(hedge, ())
+            ):
+                return hedge
+        return "certain"
+
+    def _text_claims(self, text: str, basis: Basis, hedge: Hedge) -> Iterator[ClaimCandidate]:
+        for attribute, pattern in _PATTERNS:
+            match = re.search(pattern, text, re.I)
+            if match:
+                value = next(group for group in match.groups() if group is not None)
+                yield ClaimCandidate(attribute, value, match[0], basis, hedge)
+        dietary = _DIET.search(text)
+        if dietary:
+            yield ClaimCandidate("dietary_restriction", "no added sugar", dietary[0], basis, hedge)

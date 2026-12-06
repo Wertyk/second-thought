@@ -1,28 +1,104 @@
 """Storage ports used by the use-case layer."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import JsonValue
 
 from second_thought.application import dto
+from second_thought.domain.services.provenance import (
+    Basis,
+    ClaimOrigin,
+    ClaimSlot,
+    Hedge,
+    Source,
+    describe_source,
+)
+
+type ExtractionStatus = Literal["pending_extraction", "extracted", "extraction_failed", "shredded"]
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerEvent:
+    id: str
+    subject: str | None
+    observed_at: datetime
+    recorded_at: datetime
+    status: ExtractionStatus
+    request: dto.EventRequest | None = field(repr=False)
+
+    @property
+    def source(self) -> Source:
+        request = self.payload()
+        verification = request.verification or ("channel_match" if request.verified else "none")
+        return describe_source(request.channel, request.who, verification)
+
+    def payload(self) -> dto.EventRequest:
+        if self.request is None:
+            raise ValueError("The event payload is unavailable")
+        return self.request
+
+    @property
+    def parents(self) -> tuple[str, ...]:
+        if self.request is None:
+            return ()
+        return tuple(
+            dict.fromkeys(
+                self.request.derived_from
+                + ([self.request.source_ref] if self.request.source_ref is not None else [])
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimCandidate:
+    attribute: str
+    value: JsonValue = field(repr=False)
+    quote: str | None = field(default=None, repr=False)
+    basis: Basis = "stated"
+    hedge: Hedge = "certain"
+    polarity: Literal[-1, 1] = 1
+    valid_from: datetime | None = None
+    valid_from_hi: datetime | None = None
+    premise_mention: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerClaim:
+    event_id: str
+    subject: str
+    origin: ClaimOrigin
+    recorded_at: datetime
+    value: JsonValue = field(repr=False)
+    quote: str | None = field(repr=False)
+    extractor: str
+    premises: tuple[str, ...] = ()
+
+
+class ClaimExtractor(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    def extract(self, request: dto.EventRequest) -> Sequence[ClaimCandidate]: ...
 
 
 class EventStore(Protocol):
-    """Append-only provenance ledger with independently erasable payloads."""
+    """Append-only ledger with an extraction lifecycle and sealed claim values."""
 
-    def append(
-        self, event: dto.Event, *, payload_ref: str, idempotency_key: str | None
-    ) -> None: ...
-    def get(self, event_id: str) -> dto.Event | None: ...
-    def by_idempotency_key(self, subject: str | None, key: str) -> dto.Event | None: ...
-    def list(self, subject: str, *, tx_at: datetime | None = None) -> Sequence[dto.Event]: ...
-    def append_claims(self, claims: Sequence[dto.Claim]) -> None: ...
-    def claims(self, subject: str, *, tx_at: datetime | None = None) -> Sequence[dto.Claim]: ...
-    def delete_claims(self, claim_ids: Sequence[str]) -> None: ...
-    def clear_payload(self, event_id: str, receipt_id: str) -> None: ...
+    def append(self, event: LedgerEvent) -> None: ...
+    def get(self, event_id: str) -> LedgerEvent | None: ...
+    def by_idempotency_key(self, key: str) -> LedgerEvent | None: ...
+    def finish_extraction(self, event_id: str, *, succeeded: bool) -> None: ...
+    def append_claims(self, claims: Sequence[LedgerClaim]) -> None: ...
+    def claims_for(self, event_id: str) -> Sequence[dto.Claim]: ...
+    def parent_claims(self, event: LedgerEvent) -> Sequence[ClaimOrigin]: ...
+    def writeback_claims(
+        self, event: LedgerEvent, slot: ClaimSlot, action_id: str | None
+    ) -> Sequence[ClaimOrigin]: ...
+    def clear_payload(self, event_id: str, *, receipt_id: str, shredded_at: datetime) -> None: ...
 
 
 class BeliefStore(Protocol):
@@ -70,12 +146,31 @@ class SystemOfRecord(Protocol):
     def upsert(self, record: dto.SoRRecord) -> None: ...
 
 
-class KeyVault(Protocol):
-    """A reference identifies one sealed record and its independently shreddable key."""
+@dataclass(frozen=True, slots=True)
+class SealedRecord:
+    dek_id: str
+    ciphertexts: Mapping[str, bytes] = field(repr=False)
 
-    def seal(self, subject: str, record_id: str, plaintext: bytes, *, aad: bytes) -> str: ...
-    def open(self, subject: str, ref: str, *, aad: bytes) -> bytes: ...
+
+class KeyVault(Protocol):
+    """Seal one or more columns under one independently shreddable record key."""
+
+    def seal(
+        self, subject: str, record_id: str, plaintexts: Mapping[str, bytes], *, table: str
+    ) -> SealedRecord: ...
+
+    def open(
+        self,
+        subject: str,
+        ref: str,
+        ciphertexts: Mapping[str, bytes],
+        *,
+        table: str,
+        record_id: str,
+    ) -> dict[str, bytes]: ...
+
     def shred(self, subject: str, ref: str) -> None: ...
+    def value_key(self, subject: str, attribute: str, normalized_value: bytes) -> bytes: ...
 
 
 class Signer(Protocol):

@@ -1,0 +1,299 @@
+"""Persist immutable event metadata and separately sealed evidence."""
+
+import json
+from collections.abc import Sequence
+from datetime import datetime
+from sqlite3 import Row
+from typing import override
+
+from pydantic import JsonValue, TypeAdapter
+
+from second_thought.application import dto
+from second_thought.application.ports.storage import EventStore, LedgerClaim, LedgerEvent
+from second_thought.domain.services.provenance import ClaimOrigin, ClaimSlot, Provenance
+from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
+from second_thought.infrastructure.sqlite.database import SQLiteDatabase, from_millis, to_millis
+
+_JSON_VALUE = TypeAdapter(JsonValue)
+
+
+def _optional_millis(when: datetime | None) -> int | None:
+    return to_millis(when) if when is not None else None
+
+
+def _optional_datetime(when: int | None) -> datetime | None:
+    return from_millis(when) if when is not None else None
+
+
+def _origin(row: Row) -> ClaimOrigin:
+    return ClaimOrigin(
+        row["claim_id"],
+        ClaimSlot(row["attribute"], row["value_key"], row["scope_kind"], row["polarity"]),
+        Provenance(
+            row["root_id"],
+            row["root_kind"],
+            row["basis"],
+            row["source_type"],
+            from_millis(row["observed_at"]),
+            tuple(json.loads(row["relay_chain"])),
+            row["parent_claim_id"],
+        ),
+        row["hedge"],
+        _optional_datetime(row["valid_from"]),
+        _optional_datetime(row["valid_from_hi"]),
+        _optional_datetime(row["valid_to"]),
+    )
+
+
+class SQLiteLedger(EventStore):
+    def __init__(self, database: SQLiteDatabase, vault: SQLiteKeyVault) -> None:
+        self._database = database
+        self._vault = vault
+
+    @override
+    def append(self, event: LedgerEvent) -> None:
+        request = event.request
+        if request is None:
+            raise ValueError("A new event must have a payload")
+        source = event.source
+        key = request.idempotency_key
+        with self._database.transaction(), self._database.connection() as connection:
+            sealed = self._vault.seal(
+                event.subject or "",
+                event.id,
+                {"payload_ct": request.model_dump_json().encode()},
+                table="events",
+            )
+            connection.execute(
+                """INSERT INTO events (
+                    event_id, subject_id, channel, speaker_role, speaker_ref, verification,
+                    observed_at, recorded_at, capture_purposes, payload_ct, payload_dek,
+                    status, idempotency_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    event.id,
+                    event.subject,
+                    source.channel,
+                    source.role,
+                    self._vault.reference_token("speaker", request.who),
+                    source.verification,
+                    to_millis(event.observed_at),
+                    to_millis(event.recorded_at),
+                    json.dumps(request.purposes),
+                    sealed.ciphertexts["payload_ct"],
+                    sealed.dek_id,
+                    event.status,
+                    self._vault.reference_token("idempotency", key) if key is not None else None,
+                ),
+            )
+            connection.executemany(
+                "INSERT INTO event_links(child_event_id, parent_event_id, rel) VALUES (?, ?, ?)",
+                ((event.id, parent, source.relation) for parent in event.parents),
+            )
+
+    @override
+    def get(self, event_id: str) -> LedgerEvent | None:
+        with self._database.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM events WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            return self._event(row) if row is not None else None
+
+    @override
+    def by_idempotency_key(self, key: str) -> LedgerEvent | None:
+        with self._database.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM events WHERE idempotency_key = ?",
+                (self._vault.reference_token("idempotency", key),),
+            ).fetchone()
+            return self._event(row) if row is not None else None
+
+    def _event(self, row: Row) -> LedgerEvent:
+        request = None
+        status = row["status"]
+        if row["payload_ct"] is not None:
+            try:
+                payload = self._vault.open(
+                    row["subject_id"] or "",
+                    row["payload_dek"],
+                    {"payload_ct": row["payload_ct"]},
+                    table="events",
+                    record_id=row["event_id"],
+                )
+            except KeyError:
+                status = "shredded"
+            else:
+                request = dto.EventRequest.model_validate_json(payload["payload_ct"])
+        return LedgerEvent(
+            row["event_id"],
+            row["subject_id"],
+            from_millis(row["observed_at"]),
+            from_millis(row["recorded_at"]),
+            status,
+            request,
+        )
+
+    @override
+    def finish_extraction(self, event_id: str, *, succeeded: bool) -> None:
+        with self._database.connection() as connection:
+            connection.execute(
+                """UPDATE events SET status = ?
+                WHERE event_id = ? AND status = 'pending_extraction'""",
+                ("extracted" if succeeded else "extraction_failed", event_id),
+            )
+
+    @override
+    def append_claims(self, claims: Sequence[LedgerClaim]) -> None:
+        with self._database.transaction(), self._database.connection() as connection:
+            for claim in claims:
+                origin = claim.origin
+                slot = origin.slot
+                provenance = origin.provenance
+                plaintexts = {"value_ct": _JSON_VALUE.dump_json(claim.value)}
+                if claim.quote is not None:
+                    plaintexts["quote_ct"] = claim.quote.encode()
+                sealed = self._vault.seal(
+                    claim.subject, origin.claim_id, plaintexts, table="claims"
+                )
+                connection.execute(
+                    """INSERT INTO claims (
+                        claim_id, event_id, subject_id, scope_kind, attribute, value_key,
+                        value_ct, quote_ct, dek_id, polarity, basis, hedge, attributed_to,
+                        source_type, relay_chain, root_id, root_kind, parent_claim_id,
+                        valid_from, valid_from_hi, valid_to, future_dated, observed_at,
+                        recorded_at, status, extractor
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, 'active', ?)""",
+                    (
+                        origin.claim_id,
+                        claim.event_id,
+                        claim.subject,
+                        slot.scope_kind,
+                        slot.attribute,
+                        slot.value_key,
+                        sealed.ciphertexts["value_ct"],
+                        sealed.ciphertexts.get("quote_ct"),
+                        sealed.dek_id,
+                        slot.polarity,
+                        provenance.basis,
+                        origin.hedge,
+                        claim.subject if provenance.root_kind == "self" else None,
+                        provenance.source_type,
+                        json.dumps(provenance.relay_chain),
+                        provenance.root_id,
+                        provenance.root_kind,
+                        provenance.parent_claim_id,
+                        _optional_millis(origin.valid_from),
+                        _optional_millis(origin.valid_from_hi),
+                        _optional_millis(origin.valid_to),
+                        int(
+                            origin.valid_from is not None
+                            and origin.valid_from > provenance.observed_at
+                        ),
+                        to_millis(provenance.observed_at),
+                        to_millis(claim.recorded_at),
+                        claim.extractor,
+                    ),
+                )
+                connection.executemany(
+                    "INSERT INTO claim_premises(claim_id, premise_claim_id) VALUES (?, ?)",
+                    ((origin.claim_id, premise_id) for premise_id in claim.premises),
+                )
+                if provenance.relay_chain[-1:] == ("crm_sync_relay",):
+                    connection.execute(
+                        """INSERT INTO event_links(child_event_id, parent_event_id, rel)
+                        SELECT ?, event_id, 'writeback_of' FROM claims WHERE claim_id = ?
+                        ON CONFLICT(child_event_id, parent_event_id, rel) DO NOTHING""",
+                        (claim.event_id, provenance.parent_claim_id),
+                    )
+
+    @override
+    def claims_for(self, event_id: str) -> list[dto.Claim]:
+        result = []
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT c.* FROM claims c JOIN deks d ON c.dek_id = d.dek_id
+                WHERE c.event_id = ? ORDER BY c.attribute, c.claim_id""",
+                (event_id,),
+            )
+            for row in rows:
+                payload = self._vault.open(
+                    row["subject_id"],
+                    row["dek_id"],
+                    {"value_ct": row["value_ct"]},
+                    table="claims",
+                    record_id=row["claim_id"],
+                )
+                result.append(
+                    dto.Claim(
+                        id=row["claim_id"],
+                        event_id=event_id,
+                        subject=row["subject_id"],
+                        attribute=row["attribute"],
+                        value=_JSON_VALUE.validate_json(payload["value_ct"]),
+                        basis=row["basis"],
+                        root_id=row["root_id"],
+                        observed_at=from_millis(row["observed_at"]),
+                        recorded_at=from_millis(row["recorded_at"]),
+                    )
+                )
+        return result
+
+    @override
+    def parent_claims(self, event: LedgerEvent) -> list[ClaimOrigin]:
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT DISTINCT c.* FROM event_links l
+                JOIN claims c ON c.event_id = l.parent_event_id
+                JOIN deks d ON c.dek_id = d.dek_id
+                WHERE l.child_event_id = ? AND c.subject_id = ? AND c.status = 'active'""",
+                (event.id, event.subject),
+            )
+            return [_origin(row) for row in rows]
+
+    @override
+    def writeback_claims(
+        self, event: LedgerEvent, slot: ClaimSlot, action_id: str | None
+    ) -> list[ClaimOrigin]:
+        observed_at = to_millis(event.observed_at)
+        with self._database.connection() as connection:
+            rows = connection.execute(
+                """SELECT DISTINCT c.* FROM actions a
+                JOIN action_uses u ON u.action_id = a.action_id
+                JOIN claims c ON c.claim_id = u.claim_id AND c.subject_id = a.subject_id
+                JOIN deks d ON c.dek_id = d.dek_id
+                WHERE a.subject_id = ? AND a.type = 'crm_writeback' AND a.status = 'executed'
+                    AND ((? IS NULL AND a.executed_at = ?) OR
+                         (a.action_id = ? AND a.executed_at <= ?))
+                    AND u.value_key = ? AND c.value_key = u.value_key
+                    AND c.attribute = ? AND c.scope_kind = ? AND c.polarity = ?
+                    AND c.status = 'active'""",
+                (
+                    event.subject,
+                    action_id,
+                    observed_at,
+                    action_id,
+                    observed_at,
+                    slot.value_key,
+                    slot.attribute,
+                    slot.scope_kind,
+                    slot.polarity,
+                ),
+            )
+            return [_origin(row) for row in rows]
+
+    @override
+    def clear_payload(self, event_id: str, *, receipt_id: str, shredded_at: datetime) -> None:
+        with self._database.transaction(), self._database.connection() as connection:
+            row = connection.execute(
+                """SELECT subject_id, payload_dek FROM events
+                WHERE event_id = ? AND status <> 'shredded'""",
+                (event_id,),
+            ).fetchone()
+            if row is not None:
+                self._vault.shred(row["subject_id"] or "", row["payload_dek"])
+                connection.execute(
+                    """UPDATE events SET payload_ct = NULL, status = 'shredded', shredded_at = ?,
+                        shred_receipt_id = ? WHERE event_id = ?""",
+                    (to_millis(shredded_at), receipt_id, event_id),
+                )
