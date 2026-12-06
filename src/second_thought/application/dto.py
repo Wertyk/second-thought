@@ -1,0 +1,681 @@
+"""Public use-case contracts shared by HTTP, the demo and evaluation."""
+
+from enum import StrEnum
+from typing import Annotated, Literal, Self
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+type Probability = Annotated[float, Field(ge=0, le=1)]
+type Count = Annotated[int, Field(ge=0)]
+type NonEmpty = Annotated[str, Field(min_length=1)]
+type LlmMode = Literal["live", "replay", "offline"]
+type HealthLlmMode = Literal["live", "replay", "offline", "fake"]
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class BeliefState(StrEnum):
+    KNOWN = "KNOWN"
+    LIKELY = "LIKELY"
+    UNSURE = "UNSURE"
+    CONTESTED = "CONTESTED"
+    STALE = "STALE"
+    SUPERSEDED = "SUPERSEDED"
+    REVOKED = "REVOKED"
+
+
+class DecisionKind(StrEnum):
+    ACT = "ACT"
+    ACT_DESPITE_DOUBT = "ACT_DESPITE_DOUBT"
+    ASK = "ASK"
+    VERIFY = "VERIFY"
+    ESCALATE = "ESCALATE"
+    REFUSE_PURPOSE = "REFUSE_PURPOSE"
+
+
+class Agent(StrEnum):
+    SECOND_THOUGHT = "second_thought"
+    BASELINE = "baseline"
+
+
+class Purpose(StrEnum):
+    SUPPORT = "support"
+    FULFILMENT = "fulfilment"
+    RECOMMENDATIONS = "recommendations"
+    MARKETING = "marketing"
+    ANALYTICS = "analytics"
+
+
+class ActionState(StrEnum):
+    ACTIVE = "ACTIVE"
+    HELD = "HELD"
+    PAUSED = "PAUSED"
+    EXECUTED = "EXECUTED"
+    CANCELLED = "CANCELLED"
+
+
+class LookupTool(StrEnum):
+    CRM = "lookup_crm"
+    LOYALTY = "lookup_loyalty"
+    POLICY = "lookup_policy"
+    BANK = "lookup_bank"
+
+
+class HealthResponse(Contract):
+    version: str
+    llm_mode: HealthLlmMode
+    embedder: str
+
+
+class ReadyResponse(Contract):
+    ready: bool
+    engine: Literal["fake", "real", "unconfigured"]
+
+
+class ErrorResponse(Contract):
+    detail: str
+
+
+class Customer(Contract):
+    id: str
+    name: str
+
+
+class SigningKey(Contract):
+    algorithm: Literal["Ed25519"] = "Ed25519"
+    key_id: str
+    public_key: str = Field(description="Base64-encoded raw public key")
+
+
+class MetaResponse(HealthResponse):
+    engine: Literal["fake", "real"]
+    llm_model: str
+    embed_model: str
+    registry_version: str
+    signing_key: SigningKey
+    now: AwareDatetime
+    customers: list[Customer]
+    daily_budget_remaining_usd: float
+
+
+class ClockRequest(Contract):
+    now: AwareDatetime | None = None
+    advance_seconds: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def require_one_operation(self) -> Self:
+        if (self.now is None) == (self.advance_seconds is None):
+            raise ValueError("Provide either now or advance_seconds")
+        return self
+
+
+class ClockResponse(Contract):
+    now: AwareDatetime
+
+
+class ResetResponse(ClockResponse):
+    customers: list[Customer]
+
+
+class Decision(Contract):
+    kind: DecisionKind
+    action: str | None
+    reason_code: str
+
+
+class EvidenceRoot(Contract):
+    id: str
+    who: str
+    channel: str
+    kind: str
+    basis: str
+    observed_at: AwareDatetime
+    verified: bool
+    weight: float = Field(ge=0)
+    event_id: str
+
+
+class Freshness(Contract):
+    age_days: float = Field(ge=0)
+    half_life_days: float | None = Field(gt=0)
+
+
+class BeliefFlag(Contract):
+    code: str
+    reason: str
+    event_id: str | None = None
+    alternative: JsonValue = None
+
+
+class ReliedOn(Contract):
+    attribute: str
+    value: JsonValue
+    state: BeliefState
+    b: Probability
+    d: Probability
+    u: Probability
+    a: Probability
+    p: Probability
+    mentions: Count
+    independent_roots: Count
+    roots: list[EvidenceRoot]
+    freshness: Freshness
+    flags: list[BeliefFlag]
+    purpose_ok: bool
+    would_change_my_mind: list[str]
+
+
+class Belief(ReliedOn):
+    id: str
+    subject: str
+    category: str
+    purposes: list[Purpose]
+    receipt_id: str | None = None
+
+
+class PremiseCheck(Contract):
+    attribute: str
+    assumed_value: JsonValue
+    status: Literal["conflict", "outdated", "new", "consistent"]
+    reason: str
+
+
+class Branch(Contract):
+    assignment: dict[str, JsonValue]
+    outcome: str
+
+
+class RejectedVerification(Contract):
+    option: str
+    reason: str
+
+
+class VerificationChoice(Contract):
+    chosen: str | None
+    cost: float | None = Field(ge=0, description="Relative cost in the verification catalog")
+    rejected: list[RejectedVerification]
+
+
+class Excluded(Contract):
+    revoked: Count = 0
+    restricted: Count = 0
+
+
+class LlmCall(Contract):
+    prompt: str
+    hash: str
+    mode: LlmMode
+    fallback: bool
+    latency_ms: Count
+    cost_usd: float = Field(ge=0)
+
+
+class RelianceReceipt(Contract):
+    type: Literal["reliance"] = "reliance"
+    id: str
+    decision: Decision
+    relied_on: list[ReliedOn]
+    premise_checks: list[PremiseCheck]
+    branches: list[Branch]
+    outcome_invariant: bool
+    verification: VerificationChoice
+    excluded: Excluded
+    llm: list[LlmCall]
+
+
+class Action(Contract):
+    id: str
+    subject: str
+    kind: str
+    state: ActionState
+    purpose: Purpose
+    reason: str
+    scheduled_at: AwareDatetime | None = None
+    uses: list[str]
+    cause_event_id: str | None = None
+
+
+class ActionsResponse(Contract):
+    actions: list[Action]
+
+
+class GraphDelta(Contract):
+    changed_beliefs: list[Belief] = Field(default_factory=list)
+    stale_marks: list[str] = Field(default_factory=list)
+    paused_actions: list[str] = Field(default_factory=list)
+
+
+class EventRequest(Contract):
+    subject: str | None = None
+    channel: NonEmpty
+    who: NonEmpty = "customer"
+    verified: bool = False
+    observed_at: AwareDatetime | None = None
+    text: NonEmpty | None = None
+    fields: dict[str, JsonValue] = Field(default_factory=dict)
+    derived_from: list[str] = Field(default_factory=list)
+    purposes: list[Purpose] = Field(default_factory=lambda: [Purpose.SUPPORT])
+    idempotency_key: NonEmpty | None = None
+
+    @model_validator(mode="after")
+    def require_payload(self) -> Self:
+        if self.text is None and not self.fields:
+            raise ValueError("Provide text or structured fields")
+        return self
+
+
+class Event(Contract):
+    id: str
+    subject: str | None
+    channel: str
+    who: str
+    verified: bool
+    observed_at: AwareDatetime
+    recorded_at: AwareDatetime
+    status: Literal["recorded", "unassigned", "shredded"]
+    text: str | None = None
+    fields: dict[str, JsonValue] = Field(default_factory=dict)
+    derived_from: list[str] = Field(default_factory=list)
+    purposes: list[Purpose]
+
+
+class Claim(Contract):
+    id: str
+    event_id: str
+    subject: str
+    attribute: str
+    value: JsonValue
+    basis: str
+    root_id: str
+    observed_at: AwareDatetime
+    recorded_at: AwareDatetime
+
+
+class Conflict(Contract):
+    attribute: str
+    prior_value: JsonValue
+    proposed_value: JsonValue
+    reason: str
+
+
+class EventResponse(Contract):
+    event: Event
+    claims: list[Claim]
+    conflicts: list[Conflict]
+    cascade: GraphDelta
+    blocked_count: Count
+
+
+class BatchEventRequest(Contract):
+    events: list[EventRequest] = Field(min_length=1)
+
+
+class BatchEventResponse(Contract):
+    results: list[EventResponse]
+    blocked_count: Count
+
+
+class ChatTurnRequest(Contract):
+    subject: NonEmpty
+    text: NonEmpty
+    channel: NonEmpty
+    agents: list[Agent] = Field(min_length=1)
+    purpose: Purpose = Purpose.SUPPORT
+
+
+class TurnResult(Contract):
+    reply: str
+    decision: Decision
+    receipt: RelianceReceipt
+    graph_delta: GraphDelta
+    forget_preview: ForgetPreview | None = None
+
+
+class ChatTurnResponse(Contract):
+    second_thought: TurnResult | None = None
+    baseline: TurnResult | None = None
+
+
+class InspectorQuery(Contract):
+    purpose: Purpose | None = None
+
+
+class RestrictRequest(Contract):
+    attribute: NonEmpty
+    purpose: Purpose
+
+
+class Restriction(Contract):
+    id: str
+    subject: str
+    attribute: str
+    purpose: Purpose
+    applied_at: AwareDatetime
+
+
+class RestrictionResponse(Contract):
+    restriction: Restriction
+    active: bool
+    graph_delta: GraphDelta
+
+
+class PendingConsent(Contract):
+    id: str
+    attribute: str
+    requested_at: AwareDatetime
+
+
+class ConsentRequest(Contract):
+    allow: bool
+
+
+class ConsentResponse(Contract):
+    request: PendingConsent
+    status: Literal["allowed", "denied"]
+    graph_delta: GraphDelta
+
+
+class RevokedMemory(Contract):
+    attribute: str
+    receipt_id: str
+    forgotten_at: AwareDatetime
+
+
+class InspectorResponse(Contract):
+    customer: Customer
+    groups: dict[str, list[Belief]]
+    revoked: list[RevokedMemory]
+    restrictions: list[Restriction]
+    pending_consents: list[PendingConsent]
+    events: list[Event]
+
+
+class BeliefResponse(Contract):
+    subject: str
+    attribute: str
+    candidates: list[Belief]
+    evidence: list[Event]
+
+
+class ConfirmRequest(Contract):
+    value: JsonValue = None
+
+
+class CorrectRequest(Contract):
+    value: JsonValue
+
+
+class FeedbackResponse(Contract):
+    belief: Belief
+    graph_delta: GraphDelta
+
+
+class ForgetRequest(Contract):
+    kind: Literal["fact", "event", "category", "subject"] = "fact"
+    target: NonEmpty | None = None
+    restrict_purpose: Purpose | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self) -> Self:
+        if self.kind != "subject" and self.target is None:
+            raise ValueError("Provide a target for fact, event or category")
+        if self.kind == "subject" and self.target is not None:
+            raise ValueError("Subject-wide requests use the subject in the path")
+        return self
+
+
+class ErasureCounts(Contract):
+    events_shredded: Count
+    claims_deleted: Count
+    beliefs_revoked: Count
+    vectors_deleted: Count
+    summaries_rewritten: Count
+    fts_rebuilt: bool
+
+
+class ForgetPreview(Contract):
+    subject: str
+    request: ForgetRequest
+    affected_attributes: list[str]
+    affected_events: list[str]
+    paused_actions: list[str]
+    counts: ErasureCounts
+
+
+class ProbeRow(Contract):
+    id: str
+    question: str
+    purpose: Purpose
+    second_thought_reply: str
+    baseline_reply: str
+    leaked: bool
+    baseline_leaked: bool
+    positive_control_leaked: bool
+
+
+class LeakProbeResponse(Contract):
+    synthetic: bool
+    subject: str
+    status: Literal["passed", "failed", "inconclusive"]
+    total: Count
+    leaked: Count
+    baseline_leaked: Count
+    positive_control: Count
+    probes: list[ProbeRow]
+    storage_hits: Count | None = None
+
+
+class LeakProbeRequest(Contract):
+    subject: NonEmpty
+    receipt_id: NonEmpty | None = None
+
+
+class Tombstone(Contract):
+    category: str
+    value_hmac: str
+
+
+class Hygiene(Contract):
+    fts_rebuilt: bool
+    wal_checkpointed: bool
+    vacuumed: bool
+    storage_hits: Count | None = None
+
+
+class ForgetReceipt(Contract):
+    synthetic: bool
+    type: Literal["forget"] = "forget"
+    id: str
+    subject: str
+    issued_at: AwareDatetime
+    request: ForgetRequest
+    tombstone: Tombstone
+    erased: ErasureCounts
+    hygiene: Hygiene
+    leak_probe: LeakProbeResponse
+    restriction: Restriction | None = None
+    not_covered: list[str]
+    prev_receipt_hash: str | None = None
+    signer: SigningKey
+    signature: str = Field(
+        description=(
+            "Base64 Ed25519 signature over UTF-8 compact JSON with recursively sorted keys, "
+            "including nulls and omitting only the signature field."
+        )
+    )
+
+
+type Receipt = Annotated[ForgetReceipt | RelianceReceipt, Field(discriminator="type")]
+
+
+class ForgetResponse(Contract):
+    receipt: ForgetReceipt
+    graph_delta: GraphDelta
+
+
+class VerifyReceiptRequest(Contract):
+    receipt: ForgetReceipt
+
+
+class VerifyReceiptResponse(Contract):
+    id: str
+    valid: bool
+
+
+class GraphQuery(Contract):
+    valid_at: AwareDatetime | None = None
+    tx_at: AwareDatetime | None = None
+
+
+class AsOfQuery(GraphQuery):
+    attribute: NonEmpty
+
+
+class GraphNodeData(Contract):
+    id: str
+    type: Literal["event", "claim", "belief", "action"]
+    label: str
+    state: str
+    attribute: str | None = None
+    event: Event | None = None
+    claim: Claim | None = None
+    belief: Belief | None = None
+    action: Action | None = None
+
+
+class GraphNode(Contract):
+    data: GraphNodeData
+
+
+type GraphEdgeType = Literal["supports", "derived_from", "depends_on", "contradicts", "used_by"]
+
+
+class GraphEdgeData(Contract):
+    id: str
+    source: str
+    target: str
+    type: GraphEdgeType
+
+
+class GraphEdge(Contract):
+    data: GraphEdgeData
+
+
+class GraphResponse(Contract):
+    subject: str
+    valid_at: AwareDatetime
+    tx_at: AwareDatetime
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    timeline: list[Event]
+
+
+class AsOfResponse(Contract):
+    subject: str
+    attribute: str
+    valid_at: AwareDatetime
+    tx_at: AwareDatetime
+    belief: Belief | None
+    current: Belief | None
+    changed: bool
+
+
+class VerifyRequest(Contract):
+    subject: NonEmpty
+    attribute: NonEmpty | None = None
+
+
+class SoRRecord(Contract):
+    tool: LookupTool
+    subject: NonEmpty
+    attribute: NonEmpty
+    value: JsonValue
+    timeout: bool = False
+
+
+class SoRResponse(Contract):
+    records: list[SoRRecord]
+
+
+class VerifyResponse(Contract):
+    status: Literal["verified", "timeout", "not_found"]
+    record: SoRRecord | None = None
+    belief: Belief | None = None
+    graph_delta: GraphDelta
+
+
+class CalibrationBin(Contract):
+    low: Probability
+    high: Probability
+    n: Count
+    mean_confidence: Probability
+    observed_frequency: Probability
+
+
+class CalibrationSeries(Contract):
+    agent: Agent
+    ece: Probability
+    brier: Probability
+    bins: list[CalibrationBin]
+
+
+class SourceReliability(Contract):
+    source: str
+    alpha: float = Field(gt=0)
+    beta: float = Field(gt=0)
+    mean: Probability
+    interval_90: tuple[Probability, Probability]
+    n: Count
+
+
+class CalibrationResponse(Contract):
+    series: list[CalibrationSeries]
+    sources: list[SourceReliability]
+    synthetic: bool
+
+
+class EvalMetric(Contract):
+    name: str
+    policy: str
+    category: str
+    numerator: Count
+    denominator: Count
+
+
+class EvalSuite(Contract):
+    name: str
+    split: str
+    metrics: list[EvalMetric]
+    failing_case_ids: list[str]
+    limitations: list[str]
+
+
+class EvalConfig(Contract):
+    model: str
+    embedder: str
+    git_sha: str | None
+    recorded_at: AwareDatetime
+    seed: int
+    mode: LlmMode
+
+
+class EvalResultsResponse(Contract):
+    synthetic: bool
+    config: EvalConfig
+    suites: list[EvalSuite]
+
+
+class Judgment(LlmCall):
+    id: str
+    subject: str
+    recorded_at: AwareDatetime
+    valid: bool
+    repaired: bool
+    input_tokens: Count
+    output_tokens: Count
+
+
+class JudgmentsResponse(Contract):
+    judgments: list[Judgment]

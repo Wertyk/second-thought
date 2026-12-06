@@ -1,9 +1,12 @@
 """Second Thought command-line entry point."""
 
+import json
 import sys
 from argparse import ArgumentParser
+from pathlib import Path
 
 from second_thought.bootstrap import check_sqlite
+from second_thought.interfaces.http.app import create_app
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -11,7 +14,16 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     selfcheck = commands.add_parser("selfcheck", help="check SQLite runtime capabilities")
     selfcheck.add_argument("--build", action="store_true", help="fail if required checks fail")
+    commands.add_parser("export-openapi", help="write openapi.json from the project root")
     args = parser.parse_args(argv)
+
+    if args.command == "export-openapi":
+        schema = create_app(engine_mode="fake").openapi()
+        Path("openapi.json").write_text(
+            json.dumps(schema, sort_keys=True, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return 0
 
     result = check_sqlite()
     print(f"SQLite {result.version}")

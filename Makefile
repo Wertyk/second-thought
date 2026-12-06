@@ -1,6 +1,6 @@
 UV_RUN = uv run --locked
 
-.PHONY: check check-fast fmt test run hooks
+.PHONY: check check-fast fmt test run dev-fake openapi hooks
 
 check: check-fast test
 
@@ -18,6 +18,12 @@ test:
 
 run:
 	$(UV_RUN) uvicorn second_thought.interfaces.http.app:create_app --factory
+
+dev-fake:
+	ENGINE=fake $(UV_RUN) uvicorn second_thought.interfaces.http.app:create_app --factory
+
+openapi:
+	$(UV_RUN) second-thought export-openapi
 
 hooks:
 	@set -eu; \
