@@ -1,5 +1,7 @@
 import {
+  type QueryClient,
   queryOptions,
+  skipToken,
   useMutation,
   useQuery,
   useQueryClient,
@@ -11,7 +13,7 @@ import type { components } from "@/shared/api/schema";
 import { valueLabel } from "@/shared/lib/format";
 
 type Schema = components["schemas"];
-type Turn = {
+export type ChatTurn = {
   message: string;
   now: string | null;
   answers: Schema["ChatTurnResponse"];
@@ -37,18 +39,71 @@ type ChatCommand =
   | { kind: "verify" }
   | { kind: "echo"; root: Schema["EvidenceRoot"] };
 
-const emptyTurns: Turn[] = [];
+const emptyTurns: ChatTurn[] = [];
+
+export const chatTurnsKey = (customer: string) => ["chat-turns", customer];
+
+export async function sendChatTurn(
+  customer: string,
+  text: string,
+  channel: string,
+  now: string | null,
+): Promise<ChatTurn> {
+  const { data, error } = await api.POST("/api/chat/turn", {
+    body: {
+      subject: customer,
+      text,
+      channel,
+      agents: ["baseline", "second_thought"],
+    },
+  });
+  if (!data) throw apiError(error?.detail, "Could not send this message.");
+  return { message: text, answers: data, now };
+}
+
+export async function verifyLoyalty(customer: string) {
+  const { data, error } = await api.POST("/api/verify/{tool}", {
+    params: { path: { tool: "lookup_loyalty" } },
+    body: { subject: customer, attribute: loyaltyAttribute },
+  });
+  if (!data) throw apiError(error?.detail, "Could not verify loyalty.");
+  return data;
+}
+
+export function whySearch(answer: Schema["TurnResult"]) {
+  return {
+    beliefs: [
+      ...new Set([
+        ...answer.receipt.relied_on.map(({ attribute }) => attribute),
+        ...(answer.graph_delta.stale_marks ?? []),
+        ...(answer.graph_delta.changed_beliefs ?? []).map(
+          ({ attribute }) => attribute,
+        ),
+      ]),
+    ],
+    receipt: answer.receipt.id,
+  };
+}
+
+export async function refreshChat(client: QueryClient, customer: string) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: memoryKeys.actions(customer) }),
+    client.invalidateQueries({ queryKey: memoryKeys.beliefs(customer) }),
+    client.invalidateQueries({ queryKey: memoryKeys.inspector(customer) }),
+    client.invalidateQueries({ queryKey: metaQuery.queryKey }),
+  ]);
+}
 
 export function useChat(customer: string) {
   const client = useQueryClient();
   const meta = useQuery(metaQuery);
   const knownCustomer =
     meta.data?.customers.some(({ id }) => id === customer) ?? false;
-  const transcriptKey = ["chat-turns", customer];
+  const transcriptKey = chatTurnsKey(customer);
   // Retain the transcript when following a Why? link and returning to the chat.
-  const { data: turns } = useQuery({
+  const { data: turns = emptyTurns } = useQuery({
     queryKey: transcriptKey,
-    enabled: false,
+    queryFn: skipToken,
     initialData: emptyTurns,
   });
   const latest = turns.at(-1);
@@ -73,32 +128,20 @@ export function useChat(customer: string) {
     mutationFn: async (operation: ChatCommand) => {
       switch (operation.kind) {
         case "turn": {
-          const { data, error } = await api.POST("/api/chat/turn", {
-            body: {
-              subject: customer,
-              text: operation.text,
-              channel: operation.channel,
-              agents: ["baseline", "second_thought"],
-            },
-          });
-          if (!data)
-            throw apiError(error?.detail, "Could not send this message.");
-          client.setQueryData<Turn[]>(transcriptKey, (previous = []) => [
+          const turn = await sendChatTurn(
+            customer,
+            operation.text,
+            operation.channel,
+            meta.data?.now ?? null,
+          );
+          client.setQueryData<ChatTurn[]>(transcriptKey, (previous = []) => [
             ...previous,
-            {
-              message: operation.text,
-              answers: data,
-              now: meta.data?.now ?? null,
-            },
+            turn,
           ]);
           return null;
         }
         case "verify": {
-          const { data, error } = await api.POST("/api/verify/{tool}", {
-            params: { path: { tool: "lookup_loyalty" } },
-            body: { subject: customer, attribute: loyaltyAttribute },
-          });
-          if (!data) throw apiError(error?.detail, "Could not verify loyalty.");
+          const data = await verifyLoyalty(customer);
           if (data.status === "timeout") return "The loyalty system timed out.";
           if (data.status === "not_found")
             return "The loyalty system found no record.";
@@ -136,14 +179,7 @@ export function useChat(customer: string) {
         }
       }
     },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: memoryKeys.actions(customer) }),
-        client.invalidateQueries({ queryKey: memoryKeys.beliefs(customer) }),
-        client.invalidateQueries({ queryKey: memoryKeys.inspector(customer) }),
-        client.invalidateQueries({ queryKey: metaQuery.queryKey }),
-      ]);
-    },
+    onSettled: () => refreshChat(client, customer),
   });
 
   return {

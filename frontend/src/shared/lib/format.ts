@@ -72,3 +72,15 @@ export function demoDateTime(value: string, clock: string) {
 export function demoDate(value: string, clock: string) {
   return localDemoTime(value, clock).toISOString().slice(0, 10);
 }
+
+const demoCalendarFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+export function demoClock(clock: string) {
+  const local = localDemoTime(clock, clock);
+  return `${demoCalendarFormat.format(local)} ${local.toISOString().slice(11, 16)}`;
+}

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { BeliefState } from "@/entities/belief/belief-state";
 import { OpinionBar } from "@/entities/belief/opinion-bar";
 import {
@@ -58,6 +58,7 @@ export function BeliefRow({
   belief,
   now,
   restrictions,
+  tourRestrict,
   history,
   onHistory,
   onCorrect,
@@ -66,6 +67,7 @@ export function BeliefRow({
   belief: Belief;
   now?: string;
   restrictions: Schema["Restriction"][];
+  tourRestrict?: "guided" | "presenter";
   history: boolean;
   onHistory: () => void;
   onCorrect: () => void;
@@ -73,7 +75,12 @@ export function BeliefRow({
 }) {
   const togglesId = useId();
   const headingId = useId();
-  const [restrict, setRestrict] = useState(false);
+  const [restrict, setRestrict] = useState(tourRestrict === "presenter");
+  const row = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (tourRestrict === "presenter")
+      row.current?.scrollIntoView({ block: "start" });
+  }, [tourRestrict]);
   const feedback = useFeedback(belief.subject);
   const matching = restrictions.filter((row) =>
     appliesTo(row, belief.attribute),
@@ -89,6 +96,7 @@ export function BeliefRow({
 
   return (
     <article
+      ref={row}
       aria-labelledby={headingId}
       className="space-y-3 px-4 py-3.5 sm:px-5"
     >
@@ -170,6 +178,7 @@ export function BeliefRow({
             className="chat-control"
             aria-expanded={restrict}
             aria-controls={restrict ? togglesId : undefined}
+            data-tour-highlight={tourRestrict === "guided"}
             onClick={() => setRestrict(!restrict)}
           >
             Restrict{matching.length > 0 && ` (${matching.length})`}

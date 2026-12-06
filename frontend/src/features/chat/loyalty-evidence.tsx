@@ -10,6 +10,7 @@ export function LoyaltyEvidence({
   pending,
   loading,
   error,
+  guided,
   verify,
   echo,
 }: {
@@ -18,6 +19,7 @@ export function LoyaltyEvidence({
   pending: boolean;
   loading: boolean;
   error?: string;
+  guided?: boolean;
   verify: () => void;
   echo: (root: Schema["EvidenceRoot"]) => void;
 }) {
@@ -42,6 +44,7 @@ export function LoyaltyEvidence({
           type="button"
           disabled={pending}
           onClick={verify}
+          data-tour-highlight={guided}
           className="chat-control"
         >
           <ShieldCheck aria-hidden="true" size={15} /> Verify with loyalty

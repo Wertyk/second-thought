@@ -1,0 +1,139 @@
+import { expect, test } from "@playwright/test";
+
+test.use({ viewport: { width: 1280, height: 720 } });
+
+test("walks all six guided steps and resumes mid-tour after reload", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/");
+  const tour = page.getByRole("complementary", { name: "Guided tour" });
+  const next = tour.getByRole("button", { name: "Next" });
+  const step = async (position: number) => {
+    await expect(
+      tour.getByText(new RegExp(`Step ${position} of 6`)),
+    ).toBeVisible();
+    await expect(page).toHaveTitle(/Second Thought/);
+    expect(new URL(page.url()).searchParams.get("tour")).toBe(String(position));
+  };
+  const reset = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/session/reset" &&
+      response.request().method() === "POST" &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "Start the 2-minute tour" }).click();
+  await reset;
+
+  await step(1);
+  const thought = page.getByRole("region", {
+    name: "Second Thought",
+    exact: true,
+  });
+  const reliance = thought.getByRole("region", { name: "Reliance receipt" });
+  await expect(reliance.getByTestId("gate-decision-line")).toHaveText(/^ASK/);
+  await expect(
+    thought.getByRole("listitem").filter({ hasText: "D-1042" }),
+  ).toContainText("PAUSED");
+  await reliance.getByRole("link", { name: "Why?" }).click();
+  await expect(page.getByText("4 STALE beliefs")).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Stale beliefs" }).getByRole("listitem"),
+  ).toHaveCount(4);
+  await expect(
+    page.getByRole("button", { name: "Blast radius" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await step(1);
+
+  await next.click();
+  await step(2);
+  await page.reload();
+  await step(2);
+  await expect(reliance.getByTestId("gate-decision-line")).toHaveText(
+    /^VERIFY/,
+  );
+  await expect(
+    reliance.getByText("5 mentions · 1 independent root"),
+  ).toBeVisible();
+  const loyalty = thought.getByRole("region", {
+    name: "Current loyalty evidence",
+  });
+  await loyalty
+    .getByRole("button", { name: "Verify with loyalty system" })
+    .click();
+  await expect(
+    loyalty.getByRole("heading", { name: "Loyalty tier Silver" }).locator(".."),
+  ).toContainText("KNOWN");
+  await expect(
+    loyalty.getByRole("heading", { name: "Loyalty tier Gold" }).locator(".."),
+  ).toContainText("SUPERSEDED");
+
+  await next.click();
+  await step(3);
+  await expect(
+    thought.getByRole("heading", { name: "Blast radius" }),
+  ).toBeVisible();
+  await tour
+    .getByRole("button", { name: "Confirm forgetting and open receipt" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Forget receipt" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Verify signature" }).click();
+  await expect(page.getByText("VALID", { exact: true })).toBeVisible();
+  const table = page.getByRole("table", { name: "Leak-probe results" });
+  await expect(table.getByRole("row")).toHaveCount(14);
+  await expect(
+    table.getByRole("columnheader", { name: /Second Thought.*0\/12 leaked/ }),
+  ).toBeVisible();
+  await expect(
+    table.getByRole("row", { name: /Storage byte scan/ }),
+  ).toContainText("0 hits");
+
+  await next.click();
+  await step(4);
+  await expect(
+    page.getByRole("heading", { name: "What do you remember about me?" }),
+  ).toBeVisible();
+  await page
+    .getByRole("article", { name: "Delivery address", exact: true })
+    .getByRole("button", { name: /^Restrict/ })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "Purpose restrictions" }),
+  ).toBeVisible();
+
+  await next.click();
+  await step(5);
+  const timeline = page.getByRole("region", { name: "Ledger timeline" });
+  const historical = page.getByRole("region", { name: "Historical belief" });
+  await expect(timeline.getByRole("slider")).toHaveAttribute(
+    "aria-valuetext",
+    /Nov 20/,
+  );
+  await expect(
+    historical.getByText("Riyadh", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(historical.getByText("KNOWN", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 STALE beliefs")).toBeVisible();
+  await tour.getByRole("button", { name: "Go to Nov 22" }).click();
+  await expect(timeline.getByRole("slider")).toHaveAttribute(
+    "aria-valuetext",
+    /Nov 22/,
+  );
+  await expect(page.getByText("4 STALE beliefs")).toBeVisible();
+
+  await next.click();
+  await step(6);
+  await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Where it breaks" }),
+  ).toBeVisible();
+  await tour.getByRole("button", { name: "Back" }).click();
+  await step(5);
+  await tour.getByRole("button", { name: "Exit" }).click();
+  await expect(tour).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Justification graph" }),
+  ).toBeVisible();
+});

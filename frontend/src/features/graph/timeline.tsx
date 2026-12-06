@@ -63,8 +63,8 @@ export function Timeline({
   const [pickedDate, setPickedDate] = useState<Snapshot>();
   const [playing, setPlaying] = useState(false);
   const ticks = useMemo(
-    () => timelineTicks(latest, pickedDate),
-    [latest, pickedDate],
+    () => timelineTicks(latest, pickedDate ?? snapshot),
+    [latest, pickedDate, snapshot],
   );
   const end = ticks.length - 1;
   const index = ticks.findIndex(

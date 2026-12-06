@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { components } from "@/shared/api/schema";
+import { demoClock, usd } from "@/shared/lib/format";
 
 test("the built SPA renders live demo metadata and supports a direct route", async ({
   page,
@@ -17,8 +18,11 @@ test("the built SPA renders live demo metadata and supports a direct route", asy
   const meta: components["schemas"]["MetaResponse"] = await response.json();
 
   await expect(page).toHaveTitle(/Second Thought/);
-  await expect(page.getByText(meta.engine, { exact: true })).toBeVisible();
-  await expect(page.locator("time")).toHaveText(meta.now);
+  await expect(page.getByText(meta.llm_mode, { exact: true })).toBeVisible();
+  await expect(page.locator("time")).toHaveText(demoClock(meta.now));
+  await expect(
+    page.getByText(usd(meta.daily_budget_remaining_usd), { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Customers" }).getByRole("listitem"),
   ).toHaveText(meta.customers.map((customer) => customer.name));
@@ -26,4 +30,29 @@ test("the built SPA renders live demo metadata and supports a direct route", asy
   await page.goto("/about");
   await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
   await expect(page).toHaveTitle(/Second Thought/);
+});
+
+test("resets the demo from the landing page and refetches session metadata", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const responds = (path: string, method: string) =>
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === path &&
+        response.request().method() === method &&
+        response.ok(),
+    );
+  const reset = page.getByRole("button", { name: "Reset demo" });
+  await expect(reset).toBeEnabled();
+  const [resetResponse, metaResponse] = await Promise.all([
+    responds("/api/session/reset", "POST"),
+    responds("/api/meta", "GET"),
+    reset.click(),
+  ]);
+  const result: components["schemas"]["ResetResponse"] =
+    await resetResponse.json();
+  const meta: components["schemas"]["MetaResponse"] = await metaResponse.json();
+  expect(meta.now).toBe(result.now);
+  await expect(page.locator("time")).toHaveText(demoClock(result.now));
 });

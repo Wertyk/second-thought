@@ -58,20 +58,33 @@ export function GraphView({
   customer,
   beliefs,
   receipt,
+  tourDate,
 }: {
   customer: string;
   beliefs: string[];
   receipt?: string;
+  tourDate?: string;
 }) {
   const panelId = useId();
   const pickerId = useId();
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [picked, setPicked] = useState<{
+    tourDate?: string;
+    snapshot?: Snapshot;
+  }>();
   const [blast, setBlast] = useState(beliefs.length > 0);
   const [selection, setSelection] = useState<string>();
   const [fit, setFit] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspected, setInspected] = useState("");
+  const [inspectorOpen, setInspectorOpen] = useState(Boolean(tourDate));
+  const [inspected, setInspected] = useState(tourDate ? "home_city" : "");
   const latest = useQuery(graphQuery(customer));
+  const instant =
+    tourDate && latest.data && tourDate + latest.data.valid_at.slice(10);
+  const snapshot =
+    picked && picked.tourDate === tourDate
+      ? picked.snapshot
+      : instant
+        ? { valid_at: instant, tx_at: instant }
+        : undefined;
   const history = useQuery({
     ...graphQuery(customer, snapshot),
     enabled: Boolean(snapshot),
@@ -148,7 +161,7 @@ export function GraphView({
         <Timeline
           latest={latest.data}
           snapshot={snapshot}
-          onChange={setSnapshot}
+          onChange={(snapshot) => setPicked({ tourDate, snapshot })}
           busy={
             active.isFetching ||
             active.isError ||
@@ -174,7 +187,7 @@ export function GraphView({
       )}
 
       {data && latest.data && (
-        <div className="grid gap-3 lg:h-[clamp(400px,calc(100svh-216px),740px)] lg:grid-cols-[minmax(0,1fr)_minmax(17rem,24%)]">
+        <div className="grid gap-3 lg:h-[clamp(400px,calc(100svh-216px-var(--tour-reserved-space,0px)),740px)] lg:grid-cols-[minmax(0,1fr)_minmax(17rem,24%)]">
           <section
             aria-label="Justification graph canvas"
             aria-busy={loadingSnapshot}

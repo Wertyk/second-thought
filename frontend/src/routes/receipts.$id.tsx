@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { ForgetReceiptView } from "@/features/forget-receipt/forget-receipt";
 import { ReceiptCard } from "@/features/receipt-card/receipt-card";
+import { useTour } from "@/features/tour/tour-context";
 import { receiptByIdQuery } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 
@@ -11,6 +12,7 @@ export const Route = createFileRoute("/receipts/$id")({
 
 function Receipt() {
   const { id } = Route.useParams();
+  const tour = useTour();
   const { data, error, isPending } = useQuery(receiptByIdQuery(id));
   const { data: meta } = useQuery({
     ...metaQuery,
@@ -18,7 +20,14 @@ function Receipt() {
   });
 
   if (data?.type === "forget") {
-    return <ForgetReceiptView key={data.id} receipt={data} />;
+    return (
+      <ForgetReceiptView
+        key={data.id}
+        receipt={data}
+        presenter={Boolean(tour?.search.autoplay && tour.search.tour === 3)}
+        guided={tour?.search.tour === 3 && !tour.search.autoplay}
+      />
+    );
   }
 
   return (

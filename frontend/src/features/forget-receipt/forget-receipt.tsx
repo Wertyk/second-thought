@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ShieldCheck } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
@@ -14,21 +14,39 @@ import {
 
 type Verification = "original" | "tampered";
 
-function SignedReceipt({ receipt }: { receipt: ForgetReceipt }) {
+async function verifySignature(receipt: ForgetReceipt, signal?: AbortSignal) {
+  const { data, error } = await api.POST("/api/receipts/verify", {
+    body: { receipt },
+    signal,
+  });
+  if (!data) throw apiError(error?.detail, "Could not verify the signature.");
+  return data;
+}
+
+function SignedReceipt({
+  receipt,
+  presenter,
+  guided,
+}: {
+  receipt: ForgetReceipt;
+  presenter: boolean;
+  guided: boolean;
+}) {
   const [copyStatus, setCopyStatus] = useState("");
   const signedJson = JSON.stringify(receipt, null, 2);
   const verify = useMutation({
-    mutationFn: async (target: Verification) => {
-      const { data, error } = await api.POST("/api/receipts/verify", {
-        body: {
-          receipt: target === "tampered" ? tamperReceipt(receipt) : receipt,
-        },
-      });
-      if (!data)
-        throw apiError(error?.detail, "Could not verify the signature.");
-      return data;
-    },
+    mutationFn: (target: Verification) =>
+      verifySignature(target === "tampered" ? tamperReceipt(receipt) : receipt),
   });
+  const automatic = useQuery({
+    queryKey: ["receipt-verification", receipt.id, receipt.signature],
+    queryFn: ({ signal }) => verifySignature(receipt, signal),
+    enabled: presenter,
+    staleTime: Infinity,
+  });
+  const result = presenter ? automatic.data : verify.data;
+  const pending = presenter ? automatic.isFetching : verify.isPending;
+  const error = presenter ? automatic.error : verify.error;
 
   async function copy() {
     try {
@@ -48,33 +66,36 @@ function SignedReceipt({ receipt }: { receipt: ForgetReceipt }) {
       <p className="break-all text-sm text-stone-700">
         {receipt.signer.algorithm} · {receipt.signer.key_id}
       </p>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="chat-control"
-          disabled={verify.isPending}
-          onClick={() => verify.mutate("original")}
-        >
-          <ShieldCheck size={16} aria-hidden="true" />
-          Verify signature
-        </button>
-        <button
-          type="button"
-          className="chat-control"
-          disabled={verify.isPending}
-          onClick={() => verify.mutate("tampered")}
-        >
-          Tamper and verify
-        </button>
-      </div>
+      {!presenter && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="chat-control"
+            disabled={verify.isPending}
+            data-tour-highlight={guided && !verify.isSuccess}
+            onClick={() => verify.mutate("original")}
+          >
+            <ShieldCheck size={16} aria-hidden="true" />
+            Verify signature
+          </button>
+          <button
+            type="button"
+            className="chat-control"
+            disabled={verify.isPending}
+            onClick={() => verify.mutate("tampered")}
+          >
+            Tamper and verify
+          </button>
+        </div>
+      )}
       <div role="status" className="text-sm">
-        {verify.isPending && "Verifying…"}
-        {verify.data && (
+        {pending && "Verifying…"}
+        {result && (
           <p>
             <strong
-              className={verify.data.valid ? "text-teal-900" : "text-rose-800"}
+              className={result.valid ? "text-teal-900" : "text-rose-800"}
             >
-              {verify.data.valid ? "VALID" : "INVALID"}
+              {result.valid ? "VALID" : "INVALID"}
             </strong>
             {" · "}
             {verify.variables === "tampered"
@@ -83,9 +104,9 @@ function SignedReceipt({ receipt }: { receipt: ForgetReceipt }) {
           </p>
         )}
       </div>
-      {verify.error && (
+      {error && (
         <p role="alert" className="text-sm text-rose-800">
-          {verify.error.message}
+          {error.message}
         </p>
       )}
       <Disclosure label="Signed JSON">
@@ -111,7 +132,15 @@ function SignedReceipt({ receipt }: { receipt: ForgetReceipt }) {
   );
 }
 
-export function ForgetReceiptView({ receipt }: { receipt: ForgetReceipt }) {
+export function ForgetReceiptView({
+  receipt,
+  presenter = false,
+  guided = false,
+}: {
+  receipt: ForgetReceipt;
+  presenter?: boolean;
+  guided?: boolean;
+}) {
   const steps = cascadeSteps(receipt);
   const reduceMotion = useReducedMotion();
   const issued = new Date(receipt.issued_at);
@@ -155,37 +184,51 @@ export function ForgetReceiptView({ receipt }: { receipt: ForgetReceipt }) {
           </motion.div>
         ))}
       </dl>
-      <div className="grid items-start gap-3 sm:grid-cols-2">
-        <section
-          aria-labelledby="erasure-cascade"
-          className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
+      <div
+        className={
+          presenter
+            ? "grid items-start gap-3 lg:grid-cols-[minmax(18rem,1fr)_minmax(0,2fr)]"
+            : "space-y-4"
+        }
+      >
+        <div
+          className={`grid items-start gap-3 ${presenter ? "" : "sm:grid-cols-2"}`}
         >
-          <h2 id="erasure-cascade">Erasure cascade</h2>
-          <ol className="space-y-1 text-sm">
-            {steps.map((step, index) => (
-              <motion.li
-                key={step}
-                className="flex items-start gap-2"
-                initial={reduceMotion ? false : { opacity: 0, x: -6 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{
-                  delay: reduceMotion ? 0 : index * 0.12,
-                  duration: 0.2,
-                }}
-              >
-                <Check
-                  size={16}
-                  aria-hidden="true"
-                  className="mt-0.5 shrink-0 text-teal-800"
-                />
-                {step}
-              </motion.li>
-            ))}
-          </ol>
-        </section>
-        <SignedReceipt receipt={receipt} />
+          <section
+            aria-labelledby="erasure-cascade"
+            className="space-y-2 rounded-lg border border-stone-200 bg-white p-3"
+          >
+            <h2 id="erasure-cascade">Erasure cascade</h2>
+            <ol className="space-y-1 text-sm">
+              {steps.map((step, index) => (
+                <motion.li
+                  key={step}
+                  className="flex items-start gap-2"
+                  initial={reduceMotion ? false : { opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    delay: reduceMotion ? 0 : index * 0.12,
+                    duration: 0.2,
+                  }}
+                >
+                  <Check
+                    size={16}
+                    aria-hidden="true"
+                    className="mt-0.5 shrink-0 text-teal-800"
+                  />
+                  {step}
+                </motion.li>
+              ))}
+            </ol>
+          </section>
+          <SignedReceipt
+            receipt={receipt}
+            presenter={presenter}
+            guided={guided}
+          />
+        </div>
+        <LeakResults receipt={receipt} presenter={presenter} />
       </div>
-      <LeakResults receipt={receipt} />
       {receipt.not_covered.length > 0 && (
         <section aria-labelledby="receipt-scope" className="space-y-1">
           <h2 id="receipt-scope">Not covered by this receipt</h2>

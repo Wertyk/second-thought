@@ -29,6 +29,42 @@
     @apply inline-flex w-fit items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2.5 py-1 text-sm font-medium text-rose-950 hover:bg-rose-50 disabled:opacity-50;
   }
 
+  .tour-control {
+    @apply rounded-md border border-teal-300/60 px-3 py-1.5 text-sm font-medium hover:border-white disabled:opacity-50;
+  }
+
+  .tour-bar :focus-visible {
+    @apply outline-white;
+  }
+
+  .tour-content {
+    --tour-reserved-space: 5.5rem;
+    padding-bottom: var(--tour-reserved-space);
+  }
+
+  .tour-content[data-tour-mode="presenter"] {
+    --tour-reserved-space: 5rem;
+    pointer-events: none;
+  }
+
+  [data-tour-mode="presenter"] [role="tooltip"] {
+    display: none;
+  }
+
+  [data-tour-mode="guided"] [data-tour-highlight="true"] {
+    @apply ring-2 ring-teal-600 ring-offset-2;
+  }
+
+  @media (max-width: 639px) {
+    .tour-content {
+      --tour-reserved-space: 10rem;
+    }
+
+    .tour-content[data-tour-mode="presenter"] {
+      --tour-reserved-space: 7rem;
+    }
+  }
+
   .opinion-unknown {
     background-image: repeating-linear-gradient(
       135deg,

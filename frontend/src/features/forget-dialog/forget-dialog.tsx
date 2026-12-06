@@ -11,7 +11,7 @@ export type ForgetSelection = {
   request: Schema["ForgetRequest"];
 };
 
-function BlastRadius({ preview }: { preview: Schema["ForgetPreview"] }) {
+export function BlastRadius({ preview }: { preview: Schema["ForgetPreview"] }) {
   const { counts } = preview;
   const rows = [
     ["Events affected", preview.affected_events.length],

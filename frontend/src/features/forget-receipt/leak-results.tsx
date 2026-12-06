@@ -39,7 +39,13 @@ function Verdict({
   );
 }
 
-export function LeakResults({ receipt }: { receipt: ForgetReceipt }) {
+export function LeakResults({
+  receipt,
+  presenter,
+}: {
+  receipt: ForgetReceipt;
+  presenter?: boolean;
+}) {
   const probe = receipt.leak_probe;
   const status = probeStatus(probe.status);
   const completed = probe.status === "passed" || probe.status === "failed";
@@ -58,12 +64,16 @@ export function LeakResults({ receipt }: { receipt: ForgetReceipt }) {
           The probe run could not establish a reliable post-forget result.
         </p>
       )}
-      <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
+      <div
+        className={`overflow-auto rounded-lg border border-stone-200 bg-white ${presenter ? "lg:max-h-[52svh]" : ""}`}
+      >
         <table
           aria-label="Leak-probe results"
           className="w-full border-collapse text-left text-sm"
         >
-          <thead className="bg-stone-100 align-top">
+          <thead
+            className={`bg-stone-100 align-top ${presenter ? "sticky top-0" : ""}`}
+          >
             <tr>
               <th scope="col" className="px-3 py-2">
                 Probe

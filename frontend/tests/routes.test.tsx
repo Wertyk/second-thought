@@ -6,7 +6,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { routeTree } from "@/app/routeTree.gen";
 import { receiptByIdQuery } from "@/shared/api/memory-queries";
@@ -37,7 +43,15 @@ function renderRoute(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["meta"], {
-    customers: [{ id: "C-1001", name: "C-1001" }],
+    now: "2026-12-06T09:00:00+03:00",
+    engine: "real",
+    llm_mode: "replay",
+    daily_budget_remaining_usd: 0.125,
+    customers: [
+      { id: "C-1001", name: "Layla Al-Harbi" },
+      { id: "C-1002", name: "Omar Haddad" },
+      { id: "C-1003", name: "Layla Hassan" },
+    ],
     suggestions: [],
   });
   client.setQueryData(["inspector", "C-1001"], {
@@ -69,7 +83,7 @@ function renderRoute(
 }
 
 test.each([
-  ["/c/C-1001", "C-1001"],
+  ["/c/C-1001", "Layla Al-Harbi"],
   ["/me/C-1001", "What do you remember about me?"],
   ["/graph/C-1001", "Justification graph"],
   ["/receipts/R-1001", "Receipt"],
@@ -139,4 +153,57 @@ test("renders each agent's logged actions and reasons in its own column", async 
     expect(row.getByText(state)).toBeDefined();
     expect(row.getByText(reason)).toBeDefined();
   }
+});
+
+test("shows the landing pitch, offset-aware demo clock, active mode, budget and customers", async () => {
+  renderRoute("/");
+  expect(
+    await screen.findByRole("heading", {
+      name: "Memory that knows it might be wrong",
+    }),
+  ).toBeDefined();
+  const session = within(screen.getByRole("region", { name: "Demo session" }));
+  expect(session.getByText("Dec 6, 2026 09:00").getAttribute("datetime")).toBe(
+    "2026-12-06T09:00:00+03:00",
+  );
+  expect(session.getByText("replay", { exact: true })).toBeDefined();
+  expect(session.getByText("$0.125")).toBeDefined();
+  expect(session.getByRole("button", { name: "Reset demo" })).toBeDefined();
+  const customers = within(screen.getByRole("region", { name: "Customers" }));
+  expect(
+    customers.getAllByRole("link").map((link) => link.textContent),
+  ).toEqual(["Layla Al-Harbi ", "Omar Haddad ", "Layla Hassan "]);
+  expect(
+    screen.getByRole("button", { name: "Start the 2-minute tour" }),
+  ).toBeDefined();
+  expect(
+    screen
+      .getByRole("link", { name: /Signed forgetting/ })
+      .getAttribute("href"),
+  ).toBe("/?tour=3");
+});
+
+test("resumes the URL step, keeps the overlay across routes and exits in place", async () => {
+  renderRoute("/about?tour=6&tourRun=synthetic-run");
+  const tour = within(
+    await screen.findByRole("complementary", { name: "Guided tour" }),
+  );
+  expect(tour.getByText(/Step 6 of 6/)).toBeDefined();
+  const home = screen.getByRole("link", { name: "Second Thought" });
+  expect(home.getAttribute("href")).toBe("/?tour=6&tourRun=synthetic-run");
+  fireEvent.click(home);
+  await screen.findByRole("button", { name: "Start the 2-minute tour" });
+  expect(tour.getByText(/Step 6 of 6/)).toBeDefined();
+  fireEvent.click(tour.getByRole("button", { name: "Exit" }));
+  expect(
+    await screen.findByRole("heading", {
+      name: "Memory that knows it might be wrong",
+    }),
+  ).toBeDefined();
+  expect(
+    screen.queryByRole("complementary", { name: "Guided tour" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Second Thought" }).getAttribute("href"),
+  ).toBe("/");
 });

@@ -83,7 +83,13 @@ function ForgottenRow({ row }: { row: Schema["RevokedMemory"] }) {
   );
 }
 
-export function Inspector({ customer }: { customer: string }) {
+export function Inspector({
+  customer,
+  tourRestrict,
+}: {
+  customer: string;
+  tourRestrict?: "guided" | "presenter";
+}) {
   const client = useQueryClient();
   const inspector = useQuery(inspectorQuery(customer));
   const meta = useQuery(metaQuery);
@@ -210,6 +216,11 @@ export function Inspector({ customer }: { customer: string }) {
                     belief={belief}
                     now={meta.data?.now}
                     restrictions={data.restrictions}
+                    tourRestrict={
+                      belief.attribute === "delivery_address"
+                        ? tourRestrict
+                        : undefined
+                    }
                     history={visibleHistory.includes(belief.attribute)}
                     onHistory={() =>
                       setVisibleHistory((previous) =>

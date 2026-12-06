@@ -3,10 +3,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight, Layers2, ScanLine } from "lucide-react";
 import { ActionsPanel } from "@/features/actions-panel/actions-panel";
 import { AgentReply } from "@/features/chat/agent-reply";
-import { useChat } from "@/features/chat/chat-data";
+import { useChat, whySearch } from "@/features/chat/chat-data";
 import { Composer } from "@/features/chat/composer";
 import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
+import { BlastRadius } from "@/features/forget-dialog/forget-dialog";
 import { ReceiptCard } from "@/features/receipt-card/receipt-card";
+import { useTour } from "@/features/tour/tour-context";
 import { receiptQuery } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
 import { Disclosure } from "@/shared/ui/disclosure";
@@ -24,10 +26,12 @@ function TurnReceipt({
   answer,
   customer,
   now,
+  guided,
 }: {
   answer: TurnResult;
   customer: string;
   now: string | null;
+  guided?: boolean;
 }) {
   const receipt = useQuery({
     ...receiptQuery(customer, answer.receipt.id),
@@ -42,16 +46,6 @@ function TurnReceipt({
     );
   if (receipt.data.type !== "reliance") return null;
 
-  const beliefs = [
-    ...new Set([
-      ...receipt.data.relied_on.map(({ attribute }) => attribute),
-      ...(answer.graph_delta.stale_marks ?? []),
-      ...(answer.graph_delta.changed_beliefs ?? []).map(
-        ({ attribute }) => attribute,
-      ),
-    ]),
-  ];
-
   return (
     <ReceiptCard
       receipt={receipt.data}
@@ -60,7 +54,8 @@ function TurnReceipt({
         <Link
           to="/graph/$customer"
           params={{ customer }}
-          search={{ beliefs, receipt: answer.receipt.id }}
+          search={{ ...whySearch(answer), ...(guided && { tour: 1, beat: 1 }) }}
+          data-tour-highlight={guided}
           className="chat-control"
         >
           Why? <ArrowUpRight aria-hidden="true" size={14} />
@@ -71,6 +66,11 @@ function TurnReceipt({
 }
 
 function Chat({ customer }: { customer: string }) {
+  const tour = useTour();
+  const step = tour?.subject === customer ? tour?.search.tour : undefined;
+  const verifyStep = step === 2 && !tour?.search.beat;
+  const showVerifiedFirst =
+    step === 2 && Boolean(tour?.search.autoplay && tour.search.beat);
   const {
     meta,
     knownCustomer,
@@ -89,6 +89,20 @@ function Chat({ customer }: { customer: string }) {
   const olderTurns = turns.slice(0, -1).reverse();
   const baseline = latest?.answers.baseline;
   const thought = latest?.answers.second_thought;
+  const loyaltyEvidence = usedLoyalty && (
+    <LoyaltyEvidence
+      candidates={loyalty.data ?? []}
+      now={meta.data?.now ?? null}
+      pending={command.isPending || loyalty.isFetching || Boolean(tour?.busy)}
+      loading={loyalty.isPending}
+      error={loyalty.error?.message}
+      guided={verifyStep && !tour?.search.autoplay}
+      verify={
+        verifyStep && tour ? tour.act : () => command.mutate({ kind: "verify" })
+      }
+      echo={(root) => command.mutate({ kind: "echo", root })}
+    />
+  );
 
   return (
     <div className="space-y-3">
@@ -125,7 +139,7 @@ function Chat({ customer }: { customer: string }) {
             </div>
           }
           suggestions={suggestions}
-          pending={command.isPending}
+          pending={command.isPending || Boolean(tour?.busy)}
           send={async (text, channel) => {
             await command.mutateAsync({ kind: "turn", text, channel });
           }}
@@ -206,6 +220,12 @@ function Chat({ customer }: { customer: string }) {
               Second Thought
             </h2>
             {latest && <AgentReply answer={thought} />}
+            {step === 3 && tour?.forgetPreview && (
+              <div className="rounded-lg border border-stone-200 bg-white p-3">
+                <BlastRadius preview={tour.forgetPreview} />
+              </div>
+            )}
+            {showVerifiedFirst && loyaltyEvidence}
             <div
               className={
                 latest && thought
@@ -218,6 +238,9 @@ function Chat({ customer }: { customer: string }) {
                   answer={thought}
                   customer={customer}
                   now={latest.now}
+                  guided={
+                    step === 1 && !tour?.search.beat && !tour?.search.autoplay
+                  }
                 />
               )}
               <ActionsPanel
@@ -227,17 +250,7 @@ function Chat({ customer }: { customer: string }) {
                 error={secondThoughtActions.error?.message}
               />
             </div>
-            {usedLoyalty && (
-              <LoyaltyEvidence
-                candidates={loyalty.data ?? []}
-                now={meta.data?.now ?? null}
-                pending={command.isPending || loyalty.isFetching}
-                loading={loyalty.isPending}
-                error={loyalty.error?.message}
-                verify={() => command.mutate({ kind: "verify" })}
-                echo={(root) => command.mutate({ kind: "echo", root })}
-              />
-            )}
+            {!showVerifiedFirst && loyaltyEvidence}
           </section>
         </div>
       )}
