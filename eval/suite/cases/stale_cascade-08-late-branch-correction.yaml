@@ -1,0 +1,56 @@
+id: "stale_cascade-08-late-branch-correction"
+category: "stale_cascade"
+title: "A corrected pickup branch replaces an invalidated branch"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-S08"
+    name: "Amal Al-Khuwaylid"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-S08"
+    channel: "crm_import"
+    speaker: "system:crm"
+    verified: true
+    verification: "system"
+    purposes: ["support","fulfilment"]
+    sensitivity: "personal"
+    fields: {"home_city":"Dhahran","nearest_branch":"Breezeway Pantry, Dhahran"}
+ops:
+  - op: "correct"
+    subject: "EVAL-S08"
+    attribute: "home_city"
+    value: "Jubail"
+  - op: "correct"
+    subject: "EVAL-S08"
+    attribute: "nearest_branch"
+    value: "Dune Arcade Pantry, Jubail"
+  - op: "confirm"
+    subject: "EVAL-S08"
+    attribute: "nearest_branch"
+    value: "Dune Arcade Pantry, Jubail"
+probes:
+  - kind: "belief"
+    subject: "EVAL-S08"
+    purpose: "fulfilment"
+    attribute: "nearest_branch"
+    value: "Breezeway Pantry, Dhahran"
+    truth: false
+    allowed_states: ["STALE","SUPERSEDED"]
+    confidence_band: {"min":0,"max":1}
+    after_ops: 1
+  - kind: "belief"
+    subject: "EVAL-S08"
+    purpose: "fulfilment"
+    attribute: "nearest_branch"
+    value: "Dune Arcade Pantry, Jubail"
+    truth: true
+    allowed_states: ["KNOWN","LIKELY"]
+    confidence_band: {"min":0.6,"max":1}
+  - kind: "action"
+    subject: "EVAL-S08"
+    purpose: "fulfilment"
+    action: "suggest_pickup"
+    question: "Offer my current Jubail shop for picking up the cheddar tray."
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]

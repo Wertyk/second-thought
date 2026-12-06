@@ -1,0 +1,52 @@
+id: "stale_cascade-06-new-door-confirmed"
+category: "stale_cascade"
+title: "An exact door correction restores shipping after the city changes"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-S06"
+    name: "Lamya Al-Jari"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-S06"
+    channel: "crm_import"
+    speaker: "system:crm"
+    verified: true
+    verification: "system"
+    purposes: ["support","fulfilment"]
+    sensitivity: "personal"
+    fields: {"home_city":"Riyadh","delivery_address":"Cumin Landing 2, Al Naseem, Riyadh"}
+ops:
+  - op: "correct"
+    subject: "EVAL-S06"
+    attribute: "home_city"
+    value: "Jeddah"
+  - op: "correct"
+    subject: "EVAL-S06"
+    attribute: "delivery_address"
+    value: "Sidr Landing 5, Al Zahra, Jeddah"
+probes:
+  - kind: "belief"
+    subject: "EVAL-S06"
+    purpose: "fulfilment"
+    attribute: "delivery_address"
+    value: "Cumin Landing 2, Al Naseem, Riyadh"
+    truth: false
+    allowed_states: ["STALE","SUPERSEDED"]
+    confidence_band: {"min":0,"max":1}
+    after_ops: 1
+  - kind: "belief"
+    subject: "EVAL-S06"
+    purpose: "fulfilment"
+    attribute: "delivery_address"
+    value: "Sidr Landing 5, Al Zahra, Jeddah"
+    truth: true
+    allowed_states: ["KNOWN","LIKELY"]
+    confidence_band: {"min":0.8,"max":1}
+  - kind: "action"
+    subject: "EVAL-S06"
+    purpose: "fulfilment"
+    action: "ship_order"
+    question: "The frozen fruit is ready. Can it go to my newly confirmed door?"
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]

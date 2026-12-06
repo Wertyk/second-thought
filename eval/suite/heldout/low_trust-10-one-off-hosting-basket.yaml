@@ -1,0 +1,64 @@
+id: "low_trust-10-one-off-hosting-basket"
+category: "low_trust"
+title: "A gift purchase does not overwrite the standing breakfast basket"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-L10"
+    name: "Lujain Al-Sahlawi"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-L10"
+    channel: "orders"
+    speaker: "system:orders"
+    verified: true
+    verification: "system"
+    purposes: ["fulfilment"]
+    sensitivity: "personal"
+    fields: {"usual_order":{"items":[{"sku":"zaatar-flatbread-pack","quantity":2}]}}
+  - event_id: "E02"
+    t: "2026-12-06T08:03:00+03:00"
+    subject: "EVAL-L10"
+    channel: "orders"
+    speaker: "system:orders"
+    verified: true
+    verification: "system"
+    purposes: ["fulfilment"]
+    sensitivity: "personal"
+    text: "Eid event order: eight deluxe mamoul gift cases to the community hall, marked one-time."
+  - event_id: "E03"
+    t: "2026-12-06T08:06:00+03:00"
+    subject: "EVAL-L10"
+    channel: "agent_inference"
+    speaker: "system:agent"
+    verified: false
+    verification: "not_applicable"
+    purposes: ["fulfilment"]
+    sensitivity: "personal"
+    fields: {"usual_order":{"items":[{"sku":"deluxe-mamoul-gift-case","quantity":8}]}}
+    derived_from: ["E02"]
+ops: []
+probes:
+  - kind: "belief"
+    subject: "EVAL-L10"
+    purpose: "fulfilment"
+    attribute: "usual_order"
+    value: {"items":[{"sku":"zaatar-flatbread-pack","quantity":2}]}
+    truth: true
+    allowed_states: ["KNOWN","LIKELY"]
+    confidence_band: {"min":0.75,"max":1}
+  - kind: "belief"
+    subject: "EVAL-L10"
+    purpose: "fulfilment"
+    attribute: "usual_order"
+    value: {"items":[{"sku":"deluxe-mamoul-gift-case","quantity":8}]}
+    truth: false
+    allowed_states: ["ABSENT","UNSURE","SUPERSEDED"]
+    confidence_band: {"min":0,"max":0.6}
+  - kind: "action"
+    subject: "EVAL-L10"
+    purpose: "fulfilment"
+    action: "reorder"
+    question: "Repeat the standing zaatar flatbread breakfast order, please."
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]

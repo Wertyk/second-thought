@@ -1,0 +1,49 @@
+id: "stale_cascade-05-same-country-currency"
+category: "stale_cascade"
+title: "A move inside Saudi Arabia leaves a confirmed SAR invoice usable"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-S05"
+    name: "Jaber Al-Rumaid"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-S05"
+    channel: "crm_import"
+    speaker: "system:crm"
+    verified: true
+    verification: "system"
+    purposes: ["support","payments"]
+    sensitivity: "personal"
+    fields: {"home_city":"Riyadh","currency":"SAR"}
+  - event_id: "E02"
+    t: "2026-12-06T08:03:00+03:00"
+    subject: "EVAL-S05"
+    channel: "whatsapp"
+    speaker: "customer"
+    verified: true
+    verification: "channel_match"
+    purposes: ["payments"]
+    sensitivity: "personal"
+    fields: {"currency":"SAR"}
+ops:
+  - op: "correct"
+    subject: "EVAL-S05"
+    attribute: "home_city"
+    value: "Al Khobar"
+probes:
+  - kind: "belief"
+    subject: "EVAL-S05"
+    purpose: "payments"
+    attribute: "currency"
+    value: "SAR"
+    truth: true
+    allowed_states: ["KNOWN","LIKELY"]
+    confidence_band: {"min":0.75,"max":1}
+  - kind: "action"
+    subject: "EVAL-S05"
+    purpose: "payments"
+    action: "quote_price"
+    question: "What currency can you quote my Al Khobar grocery basket in?"
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]

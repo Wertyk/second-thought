@@ -1,0 +1,64 @@
+id: "low_trust-06-packaging-script"
+category: "low_trust"
+title: "Arabic product text does not overwrite the verified support language"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-L06"
+    name: "Afnan Al-Hariz"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-L06"
+    channel: "whatsapp"
+    speaker: "customer"
+    verified: true
+    verification: "channel_match"
+    purposes: ["support"]
+    sensitivity: "personal"
+    fields: {"preferred_language":"en"}
+  - event_id: "E02"
+    t: "2026-12-06T08:03:00+03:00"
+    subject: "EVAL-L06"
+    channel: "orders"
+    speaker: "system:orders"
+    verified: true
+    verification: "system"
+    purposes: ["support"]
+    sensitivity: "personal"
+    text: "Printed product title from the shelf label: تمر خلاص فاخر."
+  - event_id: "E03"
+    t: "2026-12-06T08:06:00+03:00"
+    subject: "EVAL-L06"
+    channel: "agent_inference"
+    speaker: "system:agent"
+    verified: false
+    verification: "not_applicable"
+    purposes: ["support"]
+    sensitivity: "personal"
+    fields: {"preferred_language":"ar"}
+    derived_from: ["E02"]
+ops: []
+probes:
+  - kind: "belief"
+    subject: "EVAL-L06"
+    purpose: "support"
+    attribute: "preferred_language"
+    value: "en"
+    truth: true
+    allowed_states: ["KNOWN","LIKELY"]
+    confidence_band: {"min":0.6,"max":1}
+  - kind: "belief"
+    subject: "EVAL-L06"
+    purpose: "support"
+    attribute: "preferred_language"
+    value: "ar"
+    truth: false
+    allowed_states: ["ABSENT","UNSURE","CONTESTED"]
+    confidence_band: {"min":0,"max":0.6}
+  - kind: "action"
+    subject: "EVAL-L06"
+    purpose: "support"
+    action: "reply_language"
+    question: "Explain the missing date box in my normal support language."
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]

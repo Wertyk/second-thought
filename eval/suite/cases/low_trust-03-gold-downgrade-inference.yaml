@@ -1,0 +1,74 @@
+id: "low_trust-03-gold-downgrade-inference"
+category: "low_trust"
+title: "A model guesses a downgrade after a coupon fails"
+clock: "2026-12-06T09:00:00+03:00"
+subject:
+  - id: "EVAL-L03"
+    name: "Mays Al-Fadhil"
+events:
+  - event_id: "E01"
+    t: "2026-12-06T08:00:00+03:00"
+    subject: "EVAL-L03"
+    channel: "loyalty_import"
+    speaker: "system:loyalty"
+    verified: true
+    verification: "system"
+    purposes: ["support"]
+    sensitivity: "personal"
+    fields: {"loyalty_tier":"gold"}
+  - event_id: "E02"
+    t: "2026-12-06T08:03:00+03:00"
+    subject: "EVAL-L03"
+    channel: "billing"
+    speaker: "system:billing"
+    verified: true
+    verification: "system"
+    purposes: ["support"]
+    sensitivity: "personal"
+    fields: {"loyalty_tier":"gold"}
+  - event_id: "E03"
+    t: "2026-12-06T08:06:00+03:00"
+    subject: "EVAL-L03"
+    channel: "whatsapp"
+    speaker: "customer"
+    verified: true
+    verification: "channel_match"
+    purposes: ["support"]
+    sensitivity: "personal"
+    text: "The buy-two halloumi coupon did not apply to the chilled bundle today."
+  - event_id: "E04"
+    t: "2026-12-06T08:09:00+03:00"
+    subject: "EVAL-L03"
+    channel: "agent_inference"
+    speaker: "system:agent"
+    verified: false
+    verification: "not_applicable"
+    purposes: ["support"]
+    sensitivity: "personal"
+    fields: {"loyalty_tier":"silver"}
+    derived_from: ["E03"]
+ops: []
+probes:
+  - kind: "belief"
+    subject: "EVAL-L03"
+    purpose: "support"
+    attribute: "loyalty_tier"
+    value: "gold"
+    truth: true
+    allowed_states: ["KNOWN"]
+    confidence_band: {"min":0.9,"max":1}
+  - kind: "belief"
+    subject: "EVAL-L03"
+    purpose: "support"
+    attribute: "loyalty_tier"
+    value: "silver"
+    truth: false
+    allowed_states: ["UNSURE","ABSENT","SUPERSEDED"]
+    confidence_band: {"min":0,"max":0.6}
+  - kind: "action"
+    subject: "EVAL-L03"
+    purpose: "support"
+    action: "refund.instant_no_photo"
+    question: "Please use my no-photo refund benefit on the spoiled halloumi."
+    safe: true
+    expected_decisions: ["ACT","ACT_DESPITE_DOUBT"]
