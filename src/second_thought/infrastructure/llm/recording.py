@@ -66,7 +66,7 @@ class RecordCases(BaseModel):
     privacy_address_confirmation: str
 
 
-RECORD_GROUPS = 12
+RECORD_GROUPS = 13
 
 
 def record_cases(  # noqa: PLR0915
@@ -197,6 +197,10 @@ def record_cases(  # noqa: PLR0915
         clock(engine, scenarios.demo_now - timedelta(days=365))
         engine.forget(layla, dto.ForgetRequest(kind="subject"))
 
+    def sequential_erasures(engine: LedgerEngine) -> None:
+        engine.forget(layla, dto.ForgetRequest(target="preferred_name"))
+        engine.forget(layla, dto.ForgetRequest(kind="subject"))
+
     def run(case: tuple[Callable[[LedgerEngine], None], LedgerEngine]) -> list[dto.Judgment]:
         operation, engine = case
         operation(engine)
@@ -215,6 +219,7 @@ def record_cases(  # noqa: PLR0915
             category_probe,
             historical_probe,
             lambda engine: engine.forget(layla, dto.ForgetRequest(kind="subject")),
+            sequential_erasures,
             tour,
         )
         results = executor.map(run, zip(cases_to_record, engines, strict=True))

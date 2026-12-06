@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection, Row
-from typing import Literal, cast
+from typing import Literal, cast, override
 from uuid import uuid4
 
 from second_thought.application import dto
@@ -94,6 +94,17 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
     def attach_indexes(self, search: SQLiteHybridSearch, baseline: SQLiteBaseline) -> None:
         self.search = search
         self.baseline = baseline
+
+    @override
+    def consent(
+        self, subject: str, request_id: str, *, allow: bool, now: datetime
+    ) -> dto.ConsentResponse:
+        with self.db.transaction():
+            result = super().consent(subject, request_id, allow=allow, now=now)
+            if allow:
+                # The consented claim was absent while the evidence was quarantined.
+                self.search.refresh_local()
+            return result
 
     @property
     def path(self) -> Path:

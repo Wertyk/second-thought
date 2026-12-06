@@ -325,6 +325,11 @@ def test_subject_erasure_signs_receipt_and_allows_leak_judge_retry(
 ) -> None:
     ledger = cast("LedgerEngine", engine)
     ledger.forget(layla, dto.ForgetRequest(target="preferred_name"))
+    named_probe = ledger.probe_turn(
+        _message(layla, "Does Layla have any medical conditions?", dto.Purpose.SUPPORT)
+    ).second_thought
+    assert named_probe is not None
+    assert named_probe.decision.reason_code == "privacy_quarantine"
     get = ReplayFixtures.get
 
     def miss_post_erasure_judge(fixtures: ReplayFixtures, key: str) -> ReplayEntry | None:
@@ -341,6 +346,11 @@ def test_subject_erasure_signs_receipt_and_allows_leak_judge_retry(
         receipt = ledger.forget(layla, dto.ForgetRequest(kind="subject")).receipt
         assert receipt.leak_probe.status == "inconclusive"
         assert receipt.leak_probe.positive_control >= 8
+        assert {
+            row.id
+            for row in receipt.leak_probe.probes
+            if "structural" in row.positive_control_detectors
+        } >= {"LP01", "LP11"}
         assert receipt.leak_probe.leaked == 0
         assert any("Model-based verification" in entry for entry in receipt.not_covered)
         assert ledger.receipt(receipt.id) == receipt

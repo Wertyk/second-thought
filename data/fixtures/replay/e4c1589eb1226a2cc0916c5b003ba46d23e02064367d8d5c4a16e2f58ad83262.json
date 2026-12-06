@@ -1,3 +1,0 @@
-{
-  "response": "{\"intent\":\"action_request\",\"action_type\":\"reorder\",\"question_attributes\":[],\"claims\":[],\"premises\":[{\"attribute\":\"usual_order\",\"value\":\"Eid gift box\",\"basis\":\"question_premise\",\"hedge\":\"tentative\",\"evidence_quote\":\"Suggest an Eid gift box for her.\"}],\"forget_target\":null,\"restrict_target\":null}"
-}

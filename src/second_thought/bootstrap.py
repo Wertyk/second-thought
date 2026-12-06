@@ -778,7 +778,13 @@ def _assemble_ledger(  # noqa: PLR0913
         else SQLiteJudgments(database, vault),
     )
     forget.attach_probes(
-        LeakProbe(privacy, engine.probe_turn, registry, models.reveals if models else None)
+        LeakProbe(
+            privacy,
+            engine.probe_turn,
+            registry,
+            ingest.would_quarantine,
+            models.reveals if models else None,
+        )
     )
     forget.expire()
     return engine
