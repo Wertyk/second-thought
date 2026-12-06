@@ -62,6 +62,9 @@ API types are generated from the backend OpenAPI schema; never hand-edit `fronte
   (cloud LLM via recorded responses or `httpx.MockTransport`, local embeddings via the hashing embedder).
 - Property tests (hypothesis) for the invariants named in the design; golden tests for pinned numbers.
 - Use synthetic sentinel values when testing that plaintext never leaks.
+- Write Playwright specs, but do not launch browsers (`make e2e`, `playwright test`, any `--browser`) inside the
+  coding sandbox: macOS blocks them and they crash with system dialogs. Report the specs; the orchestrator runs
+  `make e2e` outside the sandbox.
 
 ## Finishing a run
 
