@@ -122,4 +122,4 @@ class SQLiteLearning:
             else 0,
             brier=sum((row[0] - row[1]) ** 2 for row in results) / n if n else 0,
         )
-        return dto.CalibrationResponse(series=[series], sources=sources, synthetic=True)
+        return dto.CalibrationResponse(series=[series], sources=sources, synthetic=False)

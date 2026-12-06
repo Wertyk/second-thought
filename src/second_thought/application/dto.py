@@ -653,6 +653,8 @@ class CalibrationSeries(Contract):
     ece: Probability
     brier: Probability
     bins: list[CalibrationBin]
+    source: Literal["session", "eval"] = "session"
+    run_id: str | None = Field(default=None, description="Published run ID for an eval series.")
 
 
 class SourceReliability(Contract):
@@ -667,7 +669,9 @@ class SourceReliability(Contract):
 class CalibrationResponse(Contract):
     series: list[CalibrationSeries]
     sources: list[SourceReliability]
-    synthetic: bool
+    synthetic: bool = Field(
+        description="True when any series contains fixture data from FakeEngine or an evaluation."
+    )
 
 
 class EvalMetric(Contract):
@@ -678,12 +682,24 @@ class EvalMetric(Contract):
     denominator: Count
 
 
+class EvalMeasurement(Contract):
+    name: str
+    policy: str
+    category: str
+    numerator: float | None
+    denominator: Count
+    value: float | None
+
+
 class EvalSuite(Contract):
     name: str
     split: str
     metrics: list[EvalMetric]
     failing_case_ids: list[str]
     limitations: list[str]
+    measurements: list[EvalMeasurement] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class EvalConfig(Contract):

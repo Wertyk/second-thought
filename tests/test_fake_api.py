@@ -271,7 +271,10 @@ async def test_http_ingest_feedback_restriction_and_lookup(client: httpx.AsyncCl
     assert (await client.post("/api/verify/lookup_loyalty", json=body)).json()["belief"][
         "value"
     ] == "Silver"
-    assert len((await client.get("/api/calibration")).json()["series"]) == 2
+    calibration = (await client.get("/api/calibration")).json()
+    assert calibration["synthetic"] is True
+    assert [series["source"] for series in calibration["series"]] == ["session", "session"]
+    assert all(series["run_id"] is None for series in calibration["series"])
     assert len((await client.get("/api/eval/results")).json()["suites"]) == 4
 
 

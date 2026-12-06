@@ -685,7 +685,10 @@ export interface components {
             series: components["schemas"]["CalibrationSeries"][];
             /** Sources */
             sources: components["schemas"]["SourceReliability"][];
-            /** Synthetic */
+            /**
+             * Synthetic
+             * @description True when any series contains fixture data from FakeEngine or an evaluation.
+             */
             synthetic: boolean;
         };
         /** CalibrationSeries */
@@ -695,6 +698,17 @@ export interface components {
             bins: components["schemas"]["CalibrationBin"][];
             brier: components["schemas"]["Probability"];
             ece: components["schemas"]["Probability"];
+            /**
+             * Run Id
+             * @description Published run ID for an eval series.
+             */
+            run_id?: string | null;
+            /**
+             * Source
+             * @default session
+             * @enum {string}
+             */
+            source: "session" | "eval";
         };
         /** ChatSuggestion */
         ChatSuggestion: {
@@ -844,6 +858,20 @@ export interface components {
             /** Seed */
             seed: number;
         };
+        /** EvalMeasurement */
+        EvalMeasurement: {
+            /** Category */
+            category: string;
+            denominator: components["schemas"]["Count"];
+            /** Name */
+            name: string;
+            /** Numerator */
+            numerator: number | null;
+            /** Policy */
+            policy: string;
+            /** Value */
+            value: number | null;
+        };
         /** EvalMetric */
         EvalMetric: {
             /** Category */
@@ -869,6 +897,8 @@ export interface components {
             failing_case_ids: string[];
             /** Limitations */
             limitations: string[];
+            /** Measurements */
+            measurements?: components["schemas"]["EvalMeasurement"][] | null;
             /** Metrics */
             metrics: components["schemas"]["EvalMetric"][];
             /** Name */

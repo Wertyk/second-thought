@@ -70,3 +70,13 @@ docker-run:
 
 deploy:
 	fly deploy --ha=false
+
+.PHONY: eval-run eval-report eval-smoke
+eval-run:
+	$(UV_RUN) second-thought eval run --suite own --split dev --policies naive,always-verify,second-thought --mode offline
+
+eval-report:
+	$(UV_RUN) second-thought eval report
+
+eval-smoke:
+	$(UV_RUN) second-thought eval run --suite own --split dev --policies naive,always-verify,second-thought --mode offline --smoke

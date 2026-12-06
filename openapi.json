@@ -479,6 +479,7 @@
             "type": "array"
           },
           "synthetic": {
+            "description": "True when any series contains fixture data from FakeEngine or an evaluation.",
             "title": "Synthetic",
             "type": "boolean"
           }
@@ -509,6 +510,27 @@
           },
           "ece": {
             "$ref": "#/components/schemas/Probability"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Published run ID for an eval series.",
+            "title": "Run Id"
+          },
+          "source": {
+            "default": "session",
+            "enum": [
+              "session",
+              "eval"
+            ],
+            "title": "Source",
+            "type": "string"
           }
         },
         "required": [
@@ -956,6 +978,58 @@
         "title": "EvalConfig",
         "type": "object"
       },
+      "EvalMeasurement": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "denominator": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "numerator": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numerator"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "policy",
+          "category",
+          "numerator",
+          "denominator",
+          "value"
+        ],
+        "title": "EvalMeasurement",
+        "type": "object"
+      },
       "EvalMetric": {
         "additionalProperties": false,
         "properties": {
@@ -1030,6 +1104,20 @@
             },
             "title": "Limitations",
             "type": "array"
+          },
+          "measurements": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EvalMeasurement"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurements"
           },
           "metrics": {
             "items": {

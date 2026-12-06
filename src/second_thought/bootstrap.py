@@ -1,9 +1,14 @@
 """Compose infrastructure for the delivery interfaces."""
 
+import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from second_thought.application import dto
 from second_thought.application.ports.models import BudgetGuard, ChatModel, Embedder
@@ -13,11 +18,18 @@ from second_thought.application.testing import FakeEngine
 from second_thought.application.testing_fixtures import DEMO_NOW
 from second_thought.application.use_cases.chat_turn import ChatTurn
 from second_thought.application.use_cases.decide_action import DecideAction
-from second_thought.application.use_cases.engine import Engine
+from second_thought.application.use_cases.engine import Engine, ResourceNotFound
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.ledger_engine import LedgerEngine, SimClock
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
+from second_thought.application.use_cases.run_eval import (
+    AlwaysVerifyGate,
+    EvalIngest,
+    NaiveGate,
+    NaiveTurn,
+    Policy,
+)
 from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.config import Settings
 from second_thought.infrastructure.crypto.demo_signer import DemoSigner
@@ -26,6 +38,8 @@ from second_thought.infrastructure.crypto.master_key import load_master_key
 from second_thought.infrastructure.embeddings.cache import EmbeddingCache
 from second_thought.infrastructure.embeddings.embedder import OllamaEmbedder
 from second_thought.infrastructure.embeddings.ollama_probe import OllamaEmbeddingProbe
+from second_thought.infrastructure.eval.artifacts import Split, read_api_results, read_calibration
+from second_thought.infrastructure.eval.report import write_report
 from second_thought.infrastructure.llm.chat_model import ModelBoundary
 from second_thought.infrastructure.llm.offline_rules import OfflineRules
 from second_thought.infrastructure.llm.replay import ReplayFixtures
@@ -45,7 +59,14 @@ from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 from second_thought.infrastructure.sqlite.ledger import SQLiteLedger
 from second_thought.infrastructure.sqlite.operations import SQLiteOperations
 
-__all__ = ["EngineMode", "ModelAdapters", "build_model_adapters", "build_runtime", "check_sqlite"]
+__all__ = [
+    "EngineMode",
+    "ModelAdapters",
+    "build_model_adapters",
+    "build_runtime",
+    "check_sqlite",
+    "write_report",
+]
 
 type EngineMode = Literal["fake", "real", "unconfigured"]
 
@@ -192,15 +213,86 @@ def _ledger_engine(settings: Settings, scenarios: ScenarioSet, app_version: str)
         configured.get_secret_value() if configured is not None else None,
         Path("var/dev_master.key"),
     )
-    database = SQLiteDatabase(settings.data_dir / "sessions" / "default.st.db")
+    now = settings.demo_now or DEMO_NOW
+    return _assemble_ledger(
+        settings.data_dir / "sessions" / "default.st.db",
+        now,
+        scenarios.customers,
+        registry,
+        master_key=master_key,
+        meta=_real_meta(
+            settings, registry, scenarios.customers, now, app_version, _suggestions(scenarios)
+        ),
+        records=[
+            RecordSnapshot(seed.record, seed.observed_at, seed.effective_at)
+            for seed in scenarios.sor_records
+        ],
+    )
+
+
+def _real_meta(  # noqa: PLR0913, PLR0917
+    settings: Settings,
+    registry: Registry,
+    customers: Sequence[dto.Customer],
+    now: datetime,
+    app_version: str,
+    suggestions: list[dto.ChatSuggestion],
+) -> dto.MetaResponse:
+    return dto.MetaResponse(
+        version=app_version,
+        engine="real",
+        llm_mode="offline",
+        llm_model=settings.llm_model,
+        embedder="unconfigured",
+        embed_model=settings.embed_model,
+        registry_version=f"demo-v{registry.version}",
+        signing_key=DemoSigner().public_key,
+        now=now,
+        customers=list(customers),
+        daily_budget_remaining_usd=0,
+        suggestions=suggestions,
+    )
+
+
+def build_eval_engine(  # noqa: PLR0913
+    path: Path,
+    now: datetime,
+    customers: Sequence[dto.Customer],
+    registry: Registry,
+    *,
+    policy: Policy,
+    fixture_id: str,
+) -> LedgerEngine:
+    # A reproducible public fixture key stabilizes value-derived projection IDs.
+    # Benchmark databases contain only synthetic data and are disposable.
+    key = sha256(f"second-thought/eval/fixture/{fixture_id}".encode()).digest()
+    meta = _real_meta(Settings(), registry, customers, now, version("second-thought"), [])
+    return _assemble_ledger(
+        path, now, customers, registry, master_key=key, meta=meta, policy=policy
+    )
+
+
+def _assemble_ledger(  # noqa: PLR0913
+    path: Path,
+    now: datetime,
+    customers: Sequence[dto.Customer],
+    registry: Registry,
+    *,
+    master_key: bytes,
+    meta: dto.MetaResponse,
+    policy: Policy | None = None,
+    records: Sequence[RecordSnapshot] = (),
+) -> LedgerEngine:
+    database = SQLiteDatabase(path)
     vault = SQLiteKeyVault(database, master_key)
     store = SQLiteLedger(database, vault)
-    clock = SimClock(settings.demo_now or DEMO_NOW)
+    clock = SimClock(now)
     operations = SQLiteOperations(database, store, vault, registry)
     projection = SQLiteBeliefs(database, store, registry, operations)
     projection.rebuild(clock.now())
     offline = OfflineRules(registry)
-    ingest = IngestEvent(
+    ingest_type = IngestEvent if policy is None else EvalIngest
+    ingest = ingest_type(
         store,
         database,
         vault,
@@ -211,37 +303,54 @@ def _ledger_engine(settings: Settings, scenarios: ScenarioSet, app_version: str)
     )
     simulator = SQLiteRecordSimulator(database, vault)
     with database.transaction():
-        if not simulator.list():
-            for seed in scenarios.sor_records:
-                simulator.upsert(RecordSnapshot(seed.record, seed.observed_at, seed.effective_at))
-    beliefs = ReadBeliefs(projection, clock, registry, database, scenarios.customers)
+        if records and not simulator.list():
+            for record in records:
+                simulator.upsert(record)
+    beliefs = ReadBeliefs(projection, clock, registry, database, customers)
     resolve = ResolveEvidence(ingest, beliefs, operations, simulator, registry, clock, database)
-    turns = ChatTurn(
+    gate_type = {"naive": NaiveGate, "always-verify": AlwaysVerifyGate}.get(
+        policy or "", DecideAction
+    )
+    turn_type = NaiveTurn if policy == "naive" else ChatTurn
+    turns = turn_type(
         offline,
         ingest,
         beliefs,
         resolve,
         operations,
-        DecideAction(registry, simulator),
+        gate_type(registry, simulator),
         registry,
         clock,
         database,
     )
-    meta = dto.MetaResponse(
-        version=app_version,
-        engine="real",
-        llm_mode="offline",
-        llm_model=settings.llm_model,
-        embedder="unconfigured",
-        embed_model=settings.embed_model,
-        registry_version=f"demo-v{registry.version}",
-        signing_key=DemoSigner().public_key,
-        now=clock.now(),
-        customers=list(scenarios.customers),
-        daily_budget_remaining_usd=0,
-        suggestions=_suggestions(scenarios),
+    return LedgerEngine(
+        ingest,
+        clock,
+        beliefs,
+        turns,
+        resolve,
+        operations,
+        meta,
+        eval_results=read_api_results if policy is None else None,
+        eval_calibration=read_calibration if policy is None else None,
     )
-    return LedgerEngine(ingest, clock, beliefs, turns, resolve, operations, meta)
+
+
+def run_evaluation(
+    split: Split, policies: Sequence[Policy], *, smoke: bool, final_run: bool
+) -> int:
+    # The frozen suite and its runner are checkout assets, outside the installed package.
+    if not Path("eval/runner.py").is_file():
+        raise ResourceNotFound("Run evaluation from a Second Thought checkout")
+    sys.path.insert(0, str(Path.cwd()))
+    try:
+        run = cast(
+            "Callable[[Split, Sequence[Policy], bool, bool], int]",
+            import_module("eval.runner").run_cli,
+        )
+        return run(split, policies, smoke, final_run)
+    finally:
+        sys.path.pop(0)
 
 
 def seed_ledger() -> dto.BatchEventResponse:

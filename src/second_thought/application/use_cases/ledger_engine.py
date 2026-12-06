@@ -1,13 +1,13 @@
 """Delivery-facing engine for the ledger and belief projection."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Never
 
 from second_thought.application import dto
 from second_thought.application.ports.turns import Operations
 from second_thought.application.use_cases.chat_turn import ChatTurn
-from second_thought.application.use_cases.engine import OperationConflict
+from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.application.use_cases.ingest_event import EventImport, IngestEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
@@ -36,6 +36,9 @@ class LedgerEngine:
         resolve: ResolveEvidence,
         operations: Operations,
         meta: dto.MetaResponse,
+        *,
+        eval_results: Callable[[], dto.EvalResultsResponse] | None = None,
+        eval_calibration: Callable[[], list[dto.CalibrationSeries]] | None = None,
     ) -> None:
         self._ingest_event = ingest_event
         self._clock = clock
@@ -44,6 +47,8 @@ class LedgerEngine:
         self._resolve = resolve
         self._operations = operations
         self._meta = meta
+        self._eval_results = eval_results
+        self._eval_calibration = eval_calibration
 
     def meta(self) -> dto.MetaResponse:
         return self._meta.model_copy(update={"now": self._clock.now()})
@@ -136,7 +141,23 @@ class LedgerEngine:
         return self._operations.receipt(receipt_id)
 
     def calibration(self) -> dto.CalibrationResponse:
-        return self._operations.calibration(self._clock.now())
+        session = self._operations.calibration(self._clock.now())
+        if self._eval_calibration is None:
+            return session
+        try:
+            evaluation = self._eval_calibration()
+        except ResourceNotFound:
+            return session
+        return dto.CalibrationResponse(
+            series=[*session.series, *evaluation],
+            sources=session.sources,
+            synthetic=session.synthetic or bool(evaluation),
+        )
+
+    def eval_results(self) -> dto.EvalResultsResponse:
+        if self._eval_results is None:
+            raise ResourceNotFound("Evaluation results are unavailable")
+        return self._eval_results()
 
     def _unavailable(self, *_args: object, **_kwargs: object) -> Never:
         raise OperationConflict("This operation is unavailable in the evidence ledger slice")
@@ -145,4 +166,4 @@ class LedgerEngine:
     forget_preview = forget = restrict = lift_restriction = consent = _unavailable
     resume = cancel = _unavailable
     verify_receipt = signing_key = leak_probe = _unavailable
-    eval_results = judgments = _unavailable
+    judgments = _unavailable
