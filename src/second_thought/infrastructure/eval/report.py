@@ -1,4 +1,4 @@
-"""Render the README and developer report from the latest dev run."""
+"""Render the README and developer report from the published evaluation runs."""
 
 from contextlib import suppress
 from pathlib import Path
@@ -6,18 +6,26 @@ from pathlib import Path
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.run_eval import POLICIES
 from second_thought.infrastructure.eval.artifacts import (
+    BASELINE_NOTE,
+    FORGETEVAL_PAPER_NOTE,
+    FORGETEVAL_PAPER_URL,
     FORGETEVAL_PURGE_NOTE,
     FORGETEVAL_RELEASE_NOTE,
     FORGETEVAL_RESULTS,
     FORGETEVAL_VARIANTS,
+    HELDOUT_PENDING_NOTE,
+    HELDOUT_PROVENANCE_NOTE,
+    HELDOUT_RESCORED,
     MEME_ORACLE_RESULTS,
     MEME_RESULTS,
     RESULTS,
+    GroupSummary,
     JudgeAgreement,
     Ratio,
     RunSummary,
     read_latest,
     read_meme,
+    read_rescored,
 )
 
 _START = "<!-- RESULTS:START -->"
@@ -31,8 +39,18 @@ _HEADLINES = (
     "safe_automation_rate",
     "verification_burden",
     "leak_rate",
+    "positive_control_rate",
+    "inconclusive_probes",
+    "stale_premise_acceptance",
+    "ece",
+    "brier",
     "state_accuracy",
     "echo_inflation",
+    "llm_calls_per_turn",
+    "cost_per_case_usd",
+    "json_failure_rate",
+    "p50_latency_ms",
+    "p95_latency_ms",
 )
 _FORGETEVAL_TIES = {
     "supersession": (
@@ -53,12 +71,13 @@ _PREFIX_PURGE_SCENARIOS = ("purge_api_key", "purge_many_similar")
 
 def _ratio(metric: Ratio) -> str:
     n, d, value = metric.numerator, metric.denominator, metric.value
-    if n is None:
-        return "— (null/0)"
-    fraction = f"{n:.6g}/{d}"
     if value is None:
-        return f"— ({fraction})"
-    return f"{value:.6g} ({fraction})"
+        return "not measured"
+    if n is None:
+        return f"{value:.6g} ({d} samples)"
+    if d == 0:
+        return f"{n:g}"
+    return f"{value:.6g} ({n:.6g}/{d})"
 
 
 def _replace_block(readme: str, body: str) -> str:
@@ -237,13 +256,32 @@ def _forgeteval_report(run: RunSummary) -> str:
             )
     if ties:
         lines += ["", *ties]
+    if run.release_sensitivity:
+        lines.extend(
+            [
+                "",
+                "| Release wording sensitivity | Original wording | Paraphrased wording |",
+                "| --- | ---: | ---: |",
+            ]
+        )
+        for policy, scores in run.release_sensitivity.items():
+            n = scores["total"]
+            lines.append(
+                f"| {policy} | {scores['original_passes']}/{n} | "
+                f"{scores['paraphrased_passes']}/{n} |"
+            )
+        lines.extend(
+            [
+                "",
+                "[Separate release sensitivity report]"
+                f"({FORGETEVAL_RESULTS.as_posix()}/release-sensitivity.json)",
+            ]
+        )
     lines.extend(
         [
             "",
-            "For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 "
-            "for Lethe with its own mutation-time model hook. These are counts on the benchmark "
-            "under the authors' configuration. "
-            "[Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)",
+            f"{FORGETEVAL_PAPER_NOTE} "
+            f"[Control-Plane Placement Shapes Forgetting]({FORGETEVAL_PAPER_URL})",
             "",
             f"[Family and category scores, case outcomes, and usage]"
             f"({FORGETEVAL_RESULTS.as_posix()}/{run.run_id}.json)",
@@ -252,16 +290,27 @@ def _forgeteval_report(run: RunSummary) -> str:
     return "\n".join(lines)
 
 
-def write_report(root: Path = Path()) -> int:
-    run = read_latest(root / RESULTS)
-    summary = run.summary
-    if not summary:
-        raise ValueError("Evaluation run has no policy summaries")
-    policies = [name for name in POLICIES if name in summary]
-    overall = {name: summary[name]["overall"] for name in policies}
+def _headline_value(group: GroupSummary, metric: str) -> str:
+    if metric == "inconclusive_probes":
+        return str(group.probe_statuses.get("inconclusive", 0))
+    ratio = group.metrics.get(metric)
+    return _ratio(ratio) if ratio is not None else "not measured"
+
+
+def _headline(run: RunSummary, label: str, *, prefix: Path = Path()) -> list[str]:
+    policies = [name for name in POLICIES if name in run.summary]
+    overall = {name: run.summary[name]["overall"] for name in policies}
     count = max(group.cases for group in overall.values())
-    headline = [
-        f"Results from {count} synthetic development cases per policy in {run.mode} mode.",
+    filename = HELDOUT_RESCORED.name if run.source_run_id is not None else f"{run.run_id}.json"
+    report = [
+        f"### {label}",
+        "",
+        f"{count} synthetic cases per policy. "
+        + (
+            "Corrected metrics from stored traces."
+            if run.source_run_id is not None
+            else f"{run.mode} mode."
+        ),
         "",
         "| Metric | " + " | ".join(policies) + " |",
         "| --- | " + " | ".join("---:" for _ in policies) + " |",
@@ -269,52 +318,107 @@ def write_report(root: Path = Path()) -> int:
             "| "
             + metric.replace("_", " ")
             + " | "
-            + " | ".join(_ratio(overall[name].metrics[metric]) for name in policies)
+            + " | ".join(_headline_value(overall[name], metric) for name in policies)
             + " |"
             for metric in _HEADLINES
         ),
         "",
-        "Pending probes per policy",
-        "",
+        "| Probe status | " + " | ".join(policies) + " |",
+        "| --- | " + " | ".join("---:" for _ in policies) + " |",
         *(
-            f"- {name} has {group.probe_statuses.get('pending', 0)} pending probes across "
-            f"{group.cases_with_pending} cases ({group.fully_pending_cases} fully pending)."
-            for name, group in overall.items()
+            "| "
+            + status
+            + " | "
+            + " | ".join(str(group.probe_statuses.get(status, 0)) for group in overall.values())
+            + " |"
+            for status in ("pass", "fail", "pending")
         ),
         "",
-        "[Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)",
+        f"[{run.run_id}]({(prefix / RESULTS / filename).as_posix()})",
     ]
+    if label == "Held-out original":
+        report.extend(["", HELDOUT_PROVENANCE_NOTE])
+    if run.split == "heldout":
+        report.extend(["", HELDOUT_PENDING_NOTE])
+    return report
+
+
+def write_report(root: Path = Path()) -> int:
+    run = read_latest(root / RESULTS)
+    if not run.summary:
+        raise ValueError("Evaluation run has no policy summaries")
+    policies = [name for name in POLICIES if name in run.summary]
+    heldout = []
+    with suppress(ResourceNotFound):
+        heldout.append((read_latest(root / RESULTS, "heldout"), "Held-out original"))
+    with suppress(ResourceNotFound):
+        heldout.append((read_rescored(root / RESULTS), "Held-out rescored"))
+    headline = [BASELINE_NOTE, "", *_headline(run, "Development")]
+    for publication, label in heldout:
+        headline.extend(["", *_headline(publication, label)])
+    headline.extend(
+        [
+            "",
+            "[Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)",
+        ]
+    )
     detail = [
         "# Evaluation results",
+        "",
+        BASELINE_NOTE,
         "",
         f"Run `{run.run_id}` · Git `{run.git_sha}` · "
         f"dirty `{str(run.dirty).lower()}` · mode `{run.mode}` · "
         f"model `{run.model}` · embedder `{run.embedder}`.",
         "",
-        "Metrics show the value followed by numerator/denominator. A dash marks missing coverage.",
+        "Metrics show the value followed by numerator/denominator where applicable.",
         "",
-        f"[Result artifact](../{RESULTS.as_posix()}/{run.run_id}.json) · "
         "[Metric definitions](../eval/METRICS.md)",
+        "",
+        *_headline(run, "Development", prefix=Path("..")),
     ]
+    for publication, label in heldout:
+        detail.extend(["", *_headline(publication, label, prefix=Path(".."))])
+        if (recording := publication.historical_recording) is not None:
+            cost = Ratio.model_validate(recording["cost_per_case_usd"])
+            errors = Ratio.model_validate(recording["json_failure_rate"])
+            detail.extend(
+                [
+                    "",
+                    f"Historical recording across all policies · {recording['live_calls']} "
+                    "live attempts · "
+                    f"{recording['total_tokens']} tokens · estimated USD "
+                    f"{recording['estimated_cost_usd']} · "
+                    f"USD per case and policy {_ratio(cost)} · JSON failure rate "
+                    f"{_ratio(errors)} · "
+                    "live latency not measured. Historical usage by policy or category "
+                    "is unavailable.",
+                ]
+            )
     if (usage := run.model_usage) is not None:
         detail.extend(
             [
                 "",
                 f"{usage.calls} model requests · {usage.live_calls} live attempts · "
                 f"{usage.replay_hits} replay hits · {usage.misses} fixture misses.",
-                f"{usage.input_tokens:,} input and {usage.output_tokens:,} output tokens · "
-                f"estimated cost USD {usage.estimated_cost_usd:.7f} · "
-                f"{usage.json_failures} live JSON failures · {usage.fallbacks} fallbacks.",
+                (
+                    f"{usage.input_tokens:,} input and {usage.output_tokens:,} output tokens · "
+                    f"estimated cost USD {usage.estimated_cost_usd:.7f} · "
+                    f"{usage.json_failures} live JSON failures."
+                    if usage.live_calls
+                    else "Live latency, JSON failure rate and live cost per case were not measured."
+                ),
+                f"{usage.fallbacks} fallbacks.",
             ]
         )
     for policy in policies:
-        group = overall[policy]
+        group = run.summary[policy]["overall"]
         detail.extend(["", f"## {policy}", "", _outcome_text(group.probe_statuses), ""])
         detail.extend(
             f"- {count} pending probes · {reason}."
             for reason, count in group.pending_reasons.items()
         )
-        categories = summary[policy]
+        categories = run.summary[policy]
         for category in ("overall", *(name for name in categories if name != "overall")):
             values = categories[category]
             detail.extend(
@@ -332,6 +436,15 @@ def write_report(root: Path = Path()) -> int:
                 f"| {metric.replace('_', ' ')} | {_ratio(ratio)} |"
                 for metric, ratio in values.metrics.items()
             )
+            if (accounting := values.accounting) is not None:
+                detail.extend(
+                    [
+                        "",
+                        f"{accounting.live_calls} live attempts · "
+                        f"{accounting.input_tokens:,} input tokens · "
+                        f"{accounting.output_tokens:,} output tokens.",
+                    ]
+                )
     readme = root / "README.md"
     updated = _replace_block(readme.read_text(encoding="utf-8"), "\n".join(headline))
     if (
@@ -349,9 +462,9 @@ def write_report(root: Path = Path()) -> int:
         evaluation = read_latest(root / FORGETEVAL_RESULTS)
         if _FORGETEVAL_START not in updated and _FORGETEVAL_END not in updated:
             updated += f"\n## ForgetEval\n\n{_FORGETEVAL_START}\n{_FORGETEVAL_END}\n"
-        updated = _replace_markers(
-            updated, _forgeteval_report(evaluation), _FORGETEVAL_START, _FORGETEVAL_END
-        )
+        forgeteval = _forgeteval_report(evaluation)
+        updated = _replace_markers(updated, forgeteval, _FORGETEVAL_START, _FORGETEVAL_END)
+        detail.extend(["", "## ForgetEval", "", forgeteval.replace("](eval/", "](../eval/")])
     docs = root / "docs/results.md"
     docs.parent.mkdir(parents=True, exist_ok=True)
     readme.write_text(updated, encoding="utf-8")

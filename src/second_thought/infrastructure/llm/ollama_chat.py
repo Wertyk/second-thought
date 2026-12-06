@@ -24,11 +24,17 @@ class OllamaChatError(Exception):
     """A safe error message that excludes request headers and response bodies."""
 
     def __init__(
-        self, message: str, *, status_code: int | None = None, timed_out: bool = False
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        timed_out: bool = False,
+        invalid_response: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.timed_out = timed_out
+        self.invalid_response = invalid_response
 
 
 class ToolCall(BaseModel):
@@ -215,7 +221,7 @@ class OllamaChat:
         try:
             parsed = _ChatResponse.model_validate_json(response.content)
         except ValidationError:
-            raise OllamaChatError("Invalid Ollama chat response.") from None
+            raise OllamaChatError("Invalid Ollama chat response.", invalid_response=True) from None
         return ChatResult(
             text=parsed.message.content,
             tool_calls=tuple(call.function for call in parsed.message.tool_calls),

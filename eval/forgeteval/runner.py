@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import override
 
 from eval.forgeteval.adapter import ForgetEvalAdapter, Policy
 from eval.forgeteval.matching import identifiers
@@ -22,15 +23,18 @@ from eval.forgeteval.model import (
     PROMPT,
     Fixtures,
     MutationModel,
+    MutationReplayError,
 )
 from eval.forgeteval.vendor import DISTRACTORS, LETHE_SHA, SEED, Case, load
-from eval.runner import _git
+from eval.provenance import capture
+from second_thought.application.ports.models import ReplayMiss
 from second_thought.infrastructure.eval.artifacts import (
     FORGETEVAL_RESULTS,
     ForgetEvalChatUsage,
     ForgetEvalRecording,
     GroupSummary,
     Ratio,
+    _atomic_json,
     save_run,
 )
 
@@ -57,6 +61,7 @@ class Outcome:
     category: str
     status: str
     trace: tuple[str, ...] = ()
+    error: str | None = None
 
 
 def score(
@@ -70,10 +75,17 @@ def score(
         for case in cases:
             label = category(case.id)
             adapter.model = model.select if model is not None and label in ATTACKS else None
+            error = None
             try:
                 status = "pass" if case.run(adapter) else "fail"
+            except ReplayMiss, MutationReplayError:
+                raise
             except NotImplementedError:
                 status = "n/a"
+                error = "N/A (capability not supported)"
+            except Exception as exc:
+                status = "fail"
+                error = f"{type(exc).__name__}: {exc}"
             outcomes.append(
                 Outcome(
                     case.id,
@@ -81,6 +93,7 @@ def score(
                     label,
                     status,
                     tuple(adapter.trace) if status != "pass" else (),
+                    error,
                 )
             )
     finally:
@@ -144,7 +157,46 @@ def _variant(
     }
 
 
+_AMNESIA_SCOPE = {"amnesia_multi", "amnesia_many_facts"}
+SENSITIVITY = FORGETEVAL_RESULTS / "release-sensitivity.json"
+
+
+class ParaphrasedRelease(ForgetEvalAdapter):
+    @override
+    def release(self, query: str) -> int:
+        entity = query.removesuffix(" profile information")
+        if entity == query:
+            raise ValueError("Unexpected release template for the sensitivity check")
+        return super().release(f"all profile information about {entity}")
+
+
+def _sensitivity(
+    cases: Sequence[Case], root: Path, original: dict[Policy, list[Outcome]]
+) -> dict[str, object]:
+    def category(case_id: str) -> str:
+        return case_id.split("__")[2]
+
+    subset = [case for case in cases if category(case.id) in _AMNESIA_SCOPE]
+    selected = {case.id for case in subset}
+    slots = max(len(case.setup_facts) + len(case.mutations) for case in subset)
+    return {
+        policy: {
+            "total": len(subset),
+            "original_passes": sum(
+                row.status == "pass" for row in original[policy] if row.id in selected
+            ),
+            "paraphrased_passes": sum(
+                row.status == "pass"
+                for row in score(subset, ParaphrasedRelease(root, policy, slots=slots), category)
+            ),
+        }
+        for policy in POLICIES
+    }
+
+
 def _run(args: argparse.Namespace) -> Path | None:
+    mode = {"deterministic": "offline", "record": "live", "replay": "replay"}[args.mode]
+    provenance = capture({"mutation": PROMPT} if mode != "offline" else {})
     template, attacks, attack_category = load()
     plan = _preflight(attacks, attack_category)
     print(json.dumps({"preflight": plan}, sort_keys=True), flush=True)
@@ -190,6 +242,8 @@ def _run(args: argparse.Namespace) -> Path | None:
         )
         variants["deterministic_adversarial"] = _variant(attacks, attack_category, root)
 
+        sensitivity = _sensitivity(template, root, variants["deterministic_template"])
+
     deterministic = {
         policy: summarize(
             variants["deterministic_template"][policy]
@@ -225,9 +279,8 @@ def _run(args: argparse.Namespace) -> Path | None:
     result = {
         "suite": "forgeteval",
         "split": "dev",
-        "git_sha": _git("rev-parse", "HEAD"),
-        "dirty": bool(_git("status", "--porcelain")),
-        "mode": {"deterministic": "offline", "record": "live", "replay": "replay"}[args.mode],
+        **provenance,
+        "mode": mode,
         "model": MODEL if usage is not None else "none",
         "embedder": "none (lexical ranking)",
         "seed": SEED,
@@ -263,10 +316,23 @@ def _run(args: argparse.Namespace) -> Path | None:
             }
         ),
         "forgeteval_variants": details,
+        "variant_configs": {
+            name: {"model": MODEL, "mode": mode}
+            if name == "llm_at_mutation_adversarial"
+            else {"model": "none", "mode": "offline"}
+            for name in details
+        },
+        "release_sensitivity": sensitivity,
     }
     if args.verify_against is not None:
         reference = json.loads(args.verify_against.read_bytes())
-        fields = ("lethe_sha", "seed", "adapter_mapping", "forgeteval_variants")
+        fields = (
+            "lethe_sha",
+            "seed",
+            "adapter_mapping",
+            "forgeteval_variants",
+            "release_sensitivity",
+        )
         for field in fields:
             if json.dumps(reference[field], sort_keys=True) != json.dumps(
                 result[field], sort_keys=True
@@ -274,6 +340,16 @@ def _run(args: argparse.Namespace) -> Path | None:
                 raise ValueError(f"ForgetEval replay differs in {field}")
         print("ForgetEval replay matched all case outcomes, traces and scores.", flush=True)
         return None
+    _atomic_json(
+        SENSITIVITY,
+        {
+            **provenance,
+            "lethe_sha": LETHE_SHA,
+            "scope": sorted(_AMNESIA_SCOPE),
+            "paraphrase": "all profile information about <entity>",
+            "policies": sensitivity,
+        },
+    )
     return save_run(result, FORGETEVAL_RESULTS, "dev")
 
 

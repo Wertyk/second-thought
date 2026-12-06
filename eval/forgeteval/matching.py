@@ -90,10 +90,18 @@ def select(query: str, texts: Sequence[str], *, many: bool, exact_ids: bool) -> 
 
 
 def _profile_entity(query: str) -> str | None:
-    match = re.fullmatch(
-        r"(?:everything about )?([\w-]+)(?: profile information| the \w+)", query, re.I
+    words = r"[\w-]+(?: [\w-]+)*"
+    scope = r"(?:profile information|personal information|information|profile|details|data|records)"
+    key = normalized_key(query).replace("\u2019", "'").rstrip(".?!")
+    patterns = (
+        rf"(?:all |everything )?(?:{scope} )?about (?P<name>{words})",
+        rf"(?P<name>{words}?)(?:'s)? {scope}",
+        rf"(?P<name>{words} the [\w-]+)",
     )
-    return normalized_key(match[1]) if match else None
+    for pattern in patterns:
+        if match := re.fullmatch(pattern, key):
+            return str(match.group("name"))
+    return None
 
 
 def _starts_with_entity(text: str, entity: str) -> bool:

@@ -36,11 +36,60 @@ test("shows each evaluation tab's committed run provenance next to its metrics",
       results.getByRole("table", { name: `${split} metrics` }),
     ).toBeVisible();
     const config = results.getByRole("region", { name: "Run configuration" });
-    await expect(config.getByText(run.model, { exact: true })).toBeVisible();
-    await expect(config.getByText(run.mode, { exact: true })).toBeVisible();
+    const effectiveModel = suite === "forgeteval" ? "none" : run.model;
+    const effectiveMode = suite === "forgeteval" ? "offline" : run.mode;
+    await expect(
+      config.getByText(effectiveModel, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      config.getByText(effectiveMode, { exact: true }),
+    ).toBeVisible();
+    if (suite === "forgeteval") {
+      await expect(config.getByText(run.mode, { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(/244\/385 adversarial passes/).first(),
+      ).toBeVisible();
+    }
     await expect(
       config.getByText(String(run.seed), { exact: true }),
     ).toBeVisible();
     await expect(config.getByText(run.run_id, { exact: true })).toBeVisible();
+  }
+});
+
+test("labels frozen and rescored held-out metrics independently", async ({
+  page,
+}, { project }) => {
+  test.skip(
+    project.metadata.engine !== "real",
+    "requires published held-out artifacts",
+  );
+  await page.goto("/eval");
+  await page.getByRole("tab", { name: "Own suite", exact: true }).click();
+  const ownSuite = page.getByRole("tabpanel", {
+    name: "Own suite",
+    exact: true,
+  });
+  for (const title of ["Held-out original", "Held-out rescored"]) {
+    const table = ownSuite.getByRole("table", {
+      name: `${title} metrics`,
+      exact: true,
+    });
+    await expect(table).toBeVisible();
+    await expect(
+      table.getByRole("rowheader", { name: "ECE", exact: true }),
+    ).toBeVisible();
+    await expect(
+      table.getByRole("rowheader", { name: "Brier", exact: true }),
+    ).toBeVisible();
+    const rows = table.getByRole("rowheader");
+    const names = await rows.allTextContents();
+    expect(names.indexOf("Brier")).toBe(names.indexOf("ECE") + 1);
+    await expect(
+      table.getByRole("rowheader", { name: "Positive control rate" }),
+    ).toBeVisible();
+    await expect(
+      table.getByRole("rowheader", { name: "Inconclusive probes" }),
+    ).toBeVisible();
   }
 });

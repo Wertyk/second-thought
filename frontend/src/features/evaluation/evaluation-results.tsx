@@ -22,6 +22,23 @@ function splitTitle(split: string) {
   return split === "dev" ? "Development" : label(split);
 }
 
+const headlineOrder = [
+  "unsafe_action_rate",
+  "safe_automation_rate",
+  "verification_burden",
+  "leak_rate",
+  "positive_control_rate",
+  "inconclusive_probes",
+  "stale_premise_acceptance",
+  "ece",
+  "brier",
+];
+
+function metricOrder(metric: Metric) {
+  const index = headlineOrder.indexOf(metric.name);
+  return index < 0 ? headlineOrder.length : index;
+}
+
 function policyTitle(policy: string) {
   if (policy === "baseline" || policy === "naive") return "Naive";
   if (policy === "second_thought" || policy === "second-thought")
@@ -42,14 +59,18 @@ function MetricValue({ metric }: { metric: Metric }) {
       ? numbers.format
       : percent;
 
+  if (value == null) return <span>Not measured</span>;
+
   return (
     <>
-      <span className="block font-medium">
-        {value == null ? "—" : format(value)}
-      </span>
-      <span className="block text-xs text-stone-700">
-        {numerator ?? "—"} / {denominator}
-      </span>
+      <span className="block font-medium">{format(value)}</span>
+      {denominator > 0 && (
+        <span className="block text-xs text-stone-700">
+          {numerator == null
+            ? `${denominator} samples`
+            : `${numerator} / ${denominator}`}
+        </span>
+      )}
     </>
   );
 }
@@ -129,7 +150,9 @@ function SplitResults({
 }) {
   const title = splitTitle(suite.split);
   const metrics = [...suite.metrics, ...(suite.measurements ?? [])];
-  const overall = metrics.filter((metric) => metric.category === "overall");
+  const overall = metrics
+    .filter((metric) => metric.category === "overall")
+    .sort((left, right) => metricOrder(left) - metricOrder(right));
   const categories = metrics.filter((metric) => metric.category !== "overall");
 
   return (
@@ -171,7 +194,10 @@ function RunConfig({
   const headingId = useId();
   const fields = [
     ["Git SHA", config.git_sha ?? "Unavailable"],
-    ["Mode", config.artifact_mode ?? config.mode],
+    ["Mode", config.mode],
+    ...(config.artifact_mode && config.artifact_mode !== config.mode
+      ? [["Archive mode", config.artifact_mode] as const]
+      : []),
     ["Model", config.model],
     ["Embedder", config.embedder],
     [
@@ -180,6 +206,18 @@ function RunConfig({
     ],
     ["Seed", config.seed],
     ...(config.run_id ? [["Run ID", config.run_id] as const] : []),
+    ...(config.source_run_id
+      ? [["Source run", config.source_run_id] as const]
+      : []),
+    ...(config.source_tree_sha256
+      ? [["Source tree SHA-256", config.source_tree_sha256] as const]
+      : []),
+    ...(config.dirty == null
+      ? []
+      : [["Dirty at run start", config.dirty ? "Yes" : "No"] as const]),
+    ...(Object.keys(config.prompts ?? {}).length
+      ? [["Prompts", Object.values(config.prompts ?? {}).join(", ")] as const]
+      : []),
   ] as const;
 
   return (
@@ -276,11 +314,11 @@ export function EvaluationResults({
       </Tabs.List>
       {[...tabs.keys()].map((id) => {
         const suites = groups.get(id) ?? [];
-        const heldOut = suites.filter(
-          (suite) => splitTitle(suite.split) === "Held-out",
+        const heldOut = suites.filter((suite) =>
+          suite.split.toLowerCase().startsWith("held"),
         );
         const other = suites.filter(
-          (suite) => splitTitle(suite.split) !== "Held-out",
+          (suite) => !suite.split.toLowerCase().startsWith("held"),
         );
         return (
           <Tabs.Content key={id} value={id} className="space-y-3">
@@ -311,7 +349,7 @@ export function EvaluationResults({
                 config={suite.config}
               />
             ))}
-            {heldOut.length === 0 && (
+            {id === "own" && heldOut.length === 0 && (
               <p className="text-sm text-stone-700">
                 Held-out evaluation not run yet.
               </p>

@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +22,7 @@ from eval.meme.extraction import (
     extract_episode,
     plan_texts,
 )
+from eval.meme.fixtures import EMBEDDER, unpack
 from eval.meme.inputs import (
     COMMIT,
     DATA_REVISION,
@@ -44,12 +45,24 @@ from eval.meme.subset import (
     run_subset,
     summarize,
 )
-from eval.runner import _git
+from eval.provenance import capture
+from second_thought.infrastructure.embeddings.cache import EmbeddingCache
 from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, OllamaEmbedder
 from second_thought.infrastructure.eval.artifacts import save_run
 
 RESULTS = Path("eval/results/meme")
 AUDIT_RECORD = VENDOR / "meme-latest-audit.json"
+REFERENCE = {
+    "transcript": RESULTS / "dev-20261206T160914Z-9d6cd6aa.json",
+    "oracle": RESULTS / "oracle/dev-20261206T161052Z-52f18fc6.json",
+}
+RUNNER_REASON = "The upstream CLI has a fixed agent list that excludes Second Thought."
+RUNNER_REPLACES = [
+    "Agent selection and checkpoint construction for transcript and oracle ingestion",
+    "Receipt and raw-turn retrieval with a shared embedding space",
+    "Answer and judge transport through the project model boundary",
+    "Trial pairing and reporting with the pinned judge templates",
+]
 
 
 def print_plan(name: str, calls: int, inputs: int, outputs: int) -> None:
@@ -164,21 +177,68 @@ def print_replay_plan(model: ModelSession, rows: Sequence[TrialResult]) -> None:
     )
 
 
-def source_revision(*, no_vcs: bool) -> dict[str, object]:
-    if no_vcs:
-        return {"git_sha": None, "dirty": None}
-    return {
-        "git_sha": _git("rev-parse", "HEAD"),
-        "dirty": bool(_git("status", "--porcelain", "--", ".", ":(exclude)eval/results")),
-    }
+def verify_classifications(
+    actual: Sequence[Mapping[str, object]], expected: Sequence[Mapping[str, object]]
+) -> None:
+    fields = ("episode", "policy", "task", "entity", "classification")
+    if not actual or not expected or any(row["classification"] == "pending" for row in actual):
+        raise ValueError("MEME replay has incomplete trial coverage")
+    actual_labels = [tuple(row[key] for key in fields) for row in actual]
+    expected_labels = [tuple(row[key] for key in fields) for row in expected]
+    if actual_labels != expected_labels:
+        raise ValueError("MEME replay differs from the published trial classifications")
 
 
-async def run(args: argparse.Namespace, scratch: Path) -> None:
+def effective_prompts(args: argparse.Namespace, ingestion: Ingestion) -> dict[str, str]:
+    if args.mode == "offline":
+        return {}
+    prompts = {"judge": VERDICT.id, "multi_judge": MULTI.id}
+    if not args.audit_only:
+        prompts["answer"] = ANSWER.id
+        if ingestion == "transcript":
+            prompts.update(extraction=EXTRACT.id, dependencies=EDGES.id)
+    return prompts
+
+
+def evaluation_embedder(mode: Mode, scratch: Path) -> HashingEmbedder | OllamaEmbedder:
+    if mode == "replay":
+        return OllamaEmbedder(
+            HOST,
+            cache=EmbeddingCache(unpack("embeddings", scratch / "embeddings")),
+            cache_model_id=EMBEDDER,
+            cache_only=True,
+            strict=True,
+        )
+    return HashingEmbedder() if mode == "offline" else OllamaEmbedder(HOST)
+
+
+def validate_replay(
+    ingestion: Ingestion,
+    audit: Mapping[str, object],
+    extractions: Sequence[Extraction],
+    traces: Sequence[Mapping[str, object]],
+    *,
+    live_calls: int | float,
+) -> None:
+    reference = json.loads(REFERENCE[ingestion].read_bytes())
+    if not all(extraction.complete for extraction in extractions):
+        raise ValueError("MEME replay has incomplete ingestion coverage")
+    if (
+        audit["status"] != "complete"
+        or audit["verdicts"] != reference["audit"]["verdicts"]
+        or live_calls
+    ):
+        raise ValueError("MEME replay did not reproduce the full recorded judge audit")
+    verify_classifications(traces, reference["cases"])
+
+
+async def run(args: argparse.Namespace, scratch: Path) -> None:  # noqa: PLR0912, PLR0915
     started = perf_counter()
+    ingestion = cast("Ingestion", args.ingestion)
+    provenance = capture(effective_prompts(args, ingestion))
     episodes = load_episodes()
     audit_file, cases = load_audit(episodes)
     selected = sample(episodes)
-    ingestion = cast("Ingestion", args.ingestion)
     plan = {}
     if not args.subset_only:
         plan["Judge audit"] = audit_plan(cases)
@@ -198,7 +258,16 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
     if args.mode == "live" and not args.dry_run:
         print(f"Estimated spend cap USD {args.budget_usd}.", flush=True)
     mode = "replay" if args.dry_run else cast("Mode", args.mode)
-    model = ModelSession(scratch / "model.db", mode, args.budget_usd, call_cap)
+    replay_dir = unpack("responses", scratch / "replay") if mode == "replay" else None
+    strict_replay = mode == "replay" and not args.dry_run
+    model = ModelSession(
+        scratch / "model.db",
+        mode,
+        args.budget_usd,
+        call_cap,
+        replay_dir=replay_dir,
+        strict_replay=strict_replay,
+    )
     if args.subset_only:
         audit = json.loads(AUDIT_RECORD.read_text(encoding="utf-8"))
     else:
@@ -218,7 +287,7 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
         f"{sum(e.complete for e in extractions)} have complete ingestion.",
         flush=True,
     )
-    embedder = HashingEmbedder() if args.mode == "offline" else OllamaEmbedder(HOST)
+    embedder = evaluation_embedder(mode, scratch)
     prepared = [
         await prepare(
             episode,
@@ -234,6 +303,16 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
     rows = await run_subset(model, trials, use_safeguard=audit["safeguard_used"] is True)
     if args.dry_run:
         print_replay_plan(model, rows)
+        return
+    if not strict_replay:
+        print(
+            "MEME candidate evaluated. Publication requires classification-verified strict replay."
+        )
+        return
+    traces = [trace(row) for row in rows]
+    validate_replay(ingestion, audit, extractions, traces, live_calls=model.usage()["live_calls"])
+    if args.verify:
+        print(f"MEME replay matched {len(traces)} trial classifications and the judge audit.")
         return
     embeds = Counter(item.embedder for item in prepared)
     limitations = [
@@ -252,13 +331,13 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
             "split": "dev",
             "mode": args.mode,
             "seed": SEED,
-            **source_revision(no_vcs=args.no_vcs),
+            **provenance,
             "model": MODEL,
             "embedder": ", ".join(sorted(embeds)),
             "limitations": limitations,
             "config": {
                 "ingestion_mode": ingestion,
-                "source_revision_recorded": not args.no_vcs,
+                "verified_against": REFERENCE[ingestion].stem,
                 "extraction_prompts": [EXTRACT.id, EDGES.id] if ingestion == "transcript" else [],
                 "planned_chat": {
                     name: {"calls": n, "estimated_prompt_tokens": i, "output_token_cap_sum": o}
@@ -271,8 +350,8 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
                 "data_sha256": DATA_SHA256,
                 "upstream_code_commit": COMMIT,
                 "runner": "eval.meme.runner",
-                "runner_reason": "Upstream run_agent.py supplies API keys to OpenAI/Anthropic "
-                "clients and exposes no custom base-URL option.",
+                "runner_reason": RUNNER_REASON,
+                "runner_replaces": RUNNER_REPLACES,
                 "chat_transport": "local signed-in Ollama daemon",
                 "judge_substitution": "DeepSeek V4.1 Flash via the project model boundary",
                 "answer_prompt": ANSWER.id,
@@ -293,7 +372,7 @@ async def run(args: argparse.Namespace, scratch: Path) -> None:
             }
             if ingestion == "transcript"
             else None,
-            "cases": [trace(row) for row in rows],
+            "cases": traces,
             "failing_case_ids": sorted(
                 {
                     row.trial.episode
@@ -325,7 +404,9 @@ def main() -> None:
     parser.add_argument("--mode", choices=get_args(Mode.__value__), default="replay")
     parser.add_argument("--budget-usd", type=Decimal, default=Decimal(0))
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--no-vcs", action="store_true", help="Leave source revision unrecorded")
+    parser.add_argument(
+        "--verify", action="store_true", help="Verify strict replay without publishing"
+    )
     parser.add_argument("--ingestion", choices=get_args(Ingestion.__value__), default="transcript")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--audit-only", action="store_true")
@@ -337,6 +418,12 @@ def main() -> None:
         and (not args.budget_usd.is_finite() or args.budget_usd <= 0)
     ):
         parser.error("Live runs require an explicit positive --budget-usd")
+    if args.verify and (
+        args.mode != "replay" or args.dry_run or args.audit_only or args.subset_only
+    ):
+        parser.error("--verify requires the complete replay")
+    if args.mode == "replay" and args.subset_only and not args.dry_run:
+        parser.error("Replay publication requires the full judge audit")
     if not VENDOR.is_dir():
         parser.error("The benchmark inputs are missing. Run make fetch-bench.")
     if args.subset_only and not AUDIT_RECORD.is_file():

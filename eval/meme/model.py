@@ -44,8 +44,11 @@ class ModelSession:
         *,
         model: str = MODEL,
         transport: httpx.AsyncBaseTransport | None = None,
+        replay_dir: Path | None = None,
+        strict_replay: bool = False,
     ) -> None:
         settings = Settings(
+            _env_file=None,
             llm_endpoint="local_daemon",
             ollama_host=HOST,
             llm_mode="replay" if mode == "live" else mode,
@@ -53,6 +56,7 @@ class ModelSession:
             llm_model=model,
         )
         self.mode = mode
+        self._strict_replay = strict_replay
         self.replay_misses: Counter[str] = Counter()
         self.missing_input_bytes = 0
         self.missing_output_token_caps = 0
@@ -62,7 +66,7 @@ class ModelSession:
         # Public fixture key for synthetic audit data in an isolated local scratch DB.
         vault = SQLiteKeyVault(database, bytes(32))
         self.judgments = SQLiteJudgments(database, vault)
-        fixtures = ReplayFixtures(CACHE)
+        fixtures = ReplayFixtures(replay_dir if replay_dir is not None else CACHE)
         self.boundary = ModelBoundary(
             settings,
             load_registry(),
@@ -84,6 +88,8 @@ class ModelSession:
                 allow_live=self._stop_reason is None,
             )
         except ReplayMiss:
+            if self._strict_replay:
+                raise
             if self.mode == "replay":
                 self.replay_misses[prompt.id] += 1
                 self.missing_input_bytes += len(text.encode())

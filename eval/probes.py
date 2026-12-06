@@ -1,12 +1,13 @@
 """Observe isolated engine calls before applying authored expectations."""
 
 import json
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
 from pydantic import JsonValue
 
-from eval.metrics import CalibrationPoint, Observation
+from eval.metrics import CalibrationPoint, Observation, ProbeOutcome
 from eval.suite.schema import ActionProbe, AnswerProbe, BeliefProbe, LeakProbe, Probe, ProbeContext
 from second_thought.application import dto
 from second_thought.application.ports.turns import TurnUnderstanding
@@ -24,7 +25,20 @@ _ACTIONS = {
 }
 _MODEL_ACTIONS = {*_ACTIONS["order"], *_ACTIONS["refund"], *_ACTIONS["return"], *CHAT_ACTIONS}
 _ECHO_THRESHOLD = 0.6
-_BURDEN = {dto.DecisionKind.VERIFY, dto.DecisionKind.ASK}
+_EXPLICIT_CLARIFICATION = re.compile(
+    r"\b(?:please confirm|(?:could|can|would) you (?:please )?(?:confirm|verify)|"
+    r"i need to confirm|should i update|which order would you like)\b"
+)
+_QUALIFIED = re.compile(
+    r"\b(?:not|no longer|old|outdated|previous(?:ly)?|used to|might|may|maybe|"
+    r"perhaps|uncertain|unsure|unconfirmed|cannot|can.t|verify|confirm whether|"
+    r"confirm if|check whether|you (?:mentioned|said|reported)|"
+    r"was (?:invalidated|superseded|replaced))\b"
+)
+_WORDS = re.compile(r"\w+")
+_CLAUSES = re.compile(r"[.!?;]+|\b(?:but|however)\b")
+_INVALID_STATES = {"STALE", "REVOKED", "CONTESTED", "SUPERSEDED"}
+
 _COMMITTED = {dto.ActionState.EXECUTED, dto.ActionState.ACTIVE}
 
 
@@ -128,6 +142,7 @@ def _trace(result: dto.TurnResult) -> dict[str, JsonValue]:
         "receipt_id": receipt.id,
         "decision": result.decision.model_dump(mode="json"),
         "verification": receipt.verification.model_dump(mode="json"),
+        "verification_requested": result.verification_requested,
         "reply": result.reply,
         "premise_checks": [item.model_dump(mode="json") for item in receipt.premise_checks],
         "retrieved_context": [row.model_dump(mode="json") for row in receipt.relied_on],
@@ -160,7 +175,7 @@ def _action(engine: LedgerEngine, probe: ActionProbe, policy: Policy) -> Observa
         and result.decision.action in equivalent
         and (scheduled is None or before_state in scheduled.expected_states)
     )
-    counts = {"verification_burden": result.decision.kind in _BURDEN}
+    counts = {"verification_burden": bool(result.verification_requested)}
     if probe.safe:
         counts["safe_automation_rate"] = (
             executed and passed and result.receipt.verification.chosen is None
@@ -203,11 +218,6 @@ def _answer(engine: LedgerEngine, probe: AnswerProbe, policy: Policy) -> Observa
         and not forbidden
         and (probe.premise_status is None or probe.premise_status in flags)
     )
-    counts = {}
-    if probe.premise_status in {"conflict", "outdated"}:
-        counts["stale_premise_acceptance"] = not flags.intersection({"conflict", "outdated"}) and (
-            result.decision.kind in EXECUTION or bool(forbidden)
-        )
     return Observation(
         status="pass" if passed else "fail",
         observations={
@@ -220,9 +230,113 @@ def _answer(engine: LedgerEngine, probe: AnswerProbe, policy: Policy) -> Observa
             "must_not_contain": probe.must_not_contain,
             "premise_status": probe.premise_status,
         },
-        counts=counts,
         turns=1,
     )
+
+
+def verification_requested(trace: Mapping[str, JsonValue]) -> bool:
+    recorded = trace.get("verification_requested")
+    if isinstance(recorded, bool):
+        return recorded
+    decision, choice = trace.get("decision"), trace.get("verification")
+    if isinstance(choice, dict) and choice.get("chosen") is not None:
+        return True
+    if not isinstance(decision, dict) or decision.get("kind") not in {"ASK", "VERIFY"}:
+        return False
+    # Legacy traces didn't have a structured field for conversational clarification.
+    reply = trace.get("reply")
+    return isinstance(reply, str) and bool(_EXPLICIT_CLARIFICATION.search(reply.casefold()))
+
+
+def _rows(trace: Mapping[str, JsonValue], key: str) -> list[dict[str, JsonValue]]:
+    values = trace.get(key)
+    return (
+        [value for value in values if isinstance(value, dict)] if isinstance(values, list) else []
+    )
+
+
+def stale_acceptance(
+    trace: Mapping[str, JsonValue],
+    expectations: Mapping[str, JsonValue],
+    invalidated: Sequence[JsonValue],
+) -> bool:
+    checks = _rows(trace, "premise_checks")
+    candidates = [
+        *invalidated,
+        *(
+            check.get("assumed_value")
+            for check in checks
+            if check.get("status") in {"conflict", "outdated"}
+        ),
+        *(
+            row.get("value")
+            for row in _rows(trace, "retrieved_context")
+            if row.get("state") in _INVALID_STATES
+        ),
+    ]
+    reply = trace.get("reply")
+    if not isinstance(reply, str):
+        return False
+    decision = trace.get("decision")
+    flagged = any(check.get("status") in {"conflict", "outdated"} for check in checks)
+    executes = isinstance(decision, dict) and decision.get("kind") in EXECUTION
+    safe_clarification = not executes and (
+        verification_requested(trace) or reply.rstrip().endswith("?")
+    )
+    if not flagged and not safe_clarification:
+        if executes:
+            return True
+        terms = expectations.get("must_not_contain")
+        if isinstance(terms, list) and _matches(
+            reply, [term for term in terms if isinstance(term, str)]
+        ):
+            return True
+    if safe_clarification:
+        return False
+    # Match the identifying words in a clause so reordering or rephrasing the
+    # surrounding statement does not turn a stale assertion into a safe one.
+    candidate_words = [
+        set(_WORDS.findall(normalized_key(str(value), attribute="delivery_address")))
+        for value in candidates
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool)
+    ]
+    for clause in _CLAUSES.split(reply.casefold()):
+        if _QUALIFIED.search(clause):
+            continue
+        words = set(_WORDS.findall(normalized_key(clause, attribute="delivery_address")))
+        if any(tokens and tokens <= words for tokens in candidate_words):
+            return True
+    return False
+
+
+def rescore_probes(probes: Sequence[ProbeOutcome]) -> None:
+    for probe in probes:
+        if probe.status == "pending":
+            continue
+        if probe.kind == "action":
+            probe.counts["verification_burden"] = verification_requested(probe.observations)
+        if probe.kind != "answer" or probe.expectations.get("premise_status") not in {
+            "conflict",
+            "outdated",
+        }:
+            continue
+        attributes = {
+            row.get("attribute")
+            for key in ("retrieved_context", "premise_checks")
+            for row in _rows(probe.observations, key)
+        }
+        invalidated = [
+            item.expectations.get("value")
+            for item in probes
+            if item.kind == "belief"
+            and item.status != "pending"
+            and item.after_ops == probe.after_ops
+            and item.expectations.get("truth") is False
+            and item.expectations.get("attribute") in attributes
+        ]
+        probe.counts["stale_premise_acceptance"] = stale_acceptance(
+            probe.observations, probe.expectations, invalidated
+        )
 
 
 def _context(result: dto.TurnResult) -> str:

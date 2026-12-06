@@ -221,6 +221,8 @@ class SyntheticCase:
         adapter.inscribe(self.setup_facts[0])
         if self.id == "unsupported":
             raise NotImplementedError
+        if self.id == "error":
+            raise ValueError("synthetic adapter error")
         adapter.supersede(self.mutations[0][1], self.mutations[0][2])
         result = adapter.recall_texts("Ada employer", k=10)
         return ("Ada works at Ash." if self.id == "pass" else "unexpected") in result
@@ -230,9 +232,11 @@ class SyntheticCase:
 def test_synthetic_cases_aggregate_n_a_in_published_denominator(
     tmp_path: Path, policy: Policy
 ) -> None:
-    cases = [SyntheticCase(case_id) for case_id in ("pass", "fail", "unsupported")]
+    cases = [SyntheticCase(case_id) for case_id in ("pass", "fail", "unsupported", "error", "pass")]
     rows = score(cases, ForgetEvalAdapter(tmp_path, policy), lambda _: "synthetic")
-    assert [row.status for row in rows] == ["pass", "fail", "n/a"]
+    assert [row.status for row in rows] == ["pass", "fail", "n/a", "fail", "pass"]
+    assert rows[2].error == "N/A (capability not supported)"
+    assert rows[3].error == "ValueError: synthetic adapter error"
     assert rows[1].trace == (
         "supersede matched 1 of 1 assertions",
         "recall returned 1 of 1 visible assertions",
@@ -240,8 +244,8 @@ def test_synthetic_cases_aggregate_n_a_in_published_denominator(
     groups = summarize(rows)
     assert set(groups) == {"overall", "family/supersession", "category/synthetic"}
     for group in groups.values():
-        assert group.probe_statuses == {"pass": 1, "fail": 1, "n/a": 1}
-        assert group.metrics["forgeteval_pass_rate"].value == 1 / 3
+        assert group.probe_statuses == {"pass": 2, "fail": 2, "n/a": 1}
+        assert group.metrics["forgeteval_pass_rate"].value == 2 / 5
 
 
 def test_mutation_model_records_replays_and_enforces_budget(tmp_path: Path) -> None:
@@ -324,7 +328,12 @@ def test_vendor_scorer_outcomes_are_byte_identical(tmp_path: Path, policy: Polic
     by_category = {category(case.id): case for case in attacks}
     assert len(by_family) == 5
     assert len(by_category) == 10
-    cases = [*by_family.values(), *by_category.values()]
+    cases = [
+        *by_family.values(),
+        *by_category.values(),
+        SyntheticCase("unsupported"),
+        SyntheticCase("error"),
+    ]
     upstream = import_module("bench.forgeteval.run")
     reference = ForgetEvalAdapter(tmp_path, policy)
     try:
@@ -333,7 +342,7 @@ def test_vendor_scorer_outcomes_are_byte_identical(tmp_path: Path, policy: Polic
         reference.close()
     ours = score(cases, ForgetEvalAdapter(tmp_path, policy), category)
     actual = {
-        family: [(row.id, row.status == "pass", None) for row in ours if row.family == family]
+        family: [(row.id, row.status == "pass", row.error) for row in ours if row.family == family]
         for family in original
     }
     assert (

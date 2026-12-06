@@ -2,9 +2,13 @@
 
 `make fetch-bench` shallow-fetches the pinned MIT source and verifies the CC BY
 4.0 nofiller data against the SHA-256 pinned in `inputs.py` and `fetch.sh`.
-Sources and replay files live in the ignored `eval/_vendor/` directory.
-The project runner uses loopback Ollama because upstream `run_agent.py`
-constructs OpenAI or Anthropic clients and provides no custom base-URL flag.
+Fetched sources and dataset files live under `eval/_vendor/`. The upstream
+CLI has a fixed agent list that excludes Second Thought. It accepts a
+configured answer client through `run_episode`. The project runner supplies
+its own agent selection and checkpoint construction, receipt and raw-turn
+retrieval, answer and judge transport, and trial pairing and reporting with
+the pinned judge templates. A vendor-gated test exercises the unmodified
+`run_episode` with both project memory policies and a synthetic answer client.
 
 ## Matched-input comparisons
 
@@ -75,24 +79,20 @@ and treats every pass as real.
 
 ```sh
 make fetch-bench
-make eval-meme MEME_ARGS='--mode live --ingestion transcript --dry-run'
-make eval-meme MEME_ARGS='--mode live --ingestion transcript --budget-usd 0.20'
-make eval-meme MEME_ARGS='--mode live --ingestion oracle --dry-run'
-make eval-meme MEME_ARGS='--mode live --ingestion oracle --budget-usd 0.20'
+make eval-meme MEME_ARGS='--mode replay --ingestion transcript'
+make eval-meme MEME_ARGS='--mode replay --ingestion oracle'
 make eval-report
 ```
 
-The dry run prints an upper bound on logical calls, approximate input tokens,
-and the sum of output caps before retries. In live mode the dry run inspects
-replay coverage, then reports known fixture misses and checks that may need the
-new answers before their replay keys can be computed.
-Live runs require an explicit USD cap, with retries counted against the
-outbound attempt cap. Valid responses are saved under
-`eval/_vendor/meme-replay/`. `--mode replay` consumes those fixtures, with
-missing items reported as pending. Replay may recompute embeddings locally.
-`--audit-only` records the judge audit separately, and `--subset-only` uses that
-record.
-Use `--no-vcs` to leave source revision and worktree status unrecorded.
+Replay reads the [versioned v1 bundles](../fixtures/README.md) for all chat
+responses and embeddings. It checks full ingestion and judge-audit coverage
+and compares every trial classification with the pinned publication for that
+ingestion mode before updating its pointer. A missing fixture, incomplete
+trial or changed classification fails. Add `--verify` to check without
+publishing. `--dry-run` reports estimated requests and known fixture misses.
+Live and offline experiments can exercise the runner. Publication requires
+the complete strict replay. Live attempts require an explicit budget and
+append responses under the ignored `eval/_vendor/meme-replay/` cache.
 
 The headline writes to `eval/results/meme/` and the ablation writes to
 `eval/results/meme/oracle/`. Each has its own `latest.json`. Artifacts include

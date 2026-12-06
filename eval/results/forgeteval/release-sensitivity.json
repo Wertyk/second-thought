@@ -1,0 +1,26 @@
+{
+  "dirty": true,
+  "git_sha": "5e921e47c96b4dc6399158f157be61158bc35aeb",
+  "lethe_sha": "b6053b7bdacc78a91b9ea4bb25f32edad278c495",
+  "paraphrase": "all profile information about <entity>",
+  "policies": {
+    "naive": {
+      "original_passes": 0,
+      "paraphrased_passes": 0,
+      "total": 100
+    },
+    "second-thought": {
+      "original_passes": 99,
+      "paraphrased_passes": 99,
+      "total": 100
+    }
+  },
+  "prompts": {
+    "mutation": "extract_claims@v1"
+  },
+  "scope": [
+    "amnesia_many_facts",
+    "amnesia_multi"
+  ],
+  "source_tree_sha256": "8e40f40e66b52f9978ffb505929dde3b68c681e2ff4935be4c5775c11a2adf9e"
+}

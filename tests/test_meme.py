@@ -3,9 +3,15 @@
 import ast
 import asyncio
 import json
+import sys
 from collections import Counter
+from contextlib import redirect_stdout
 from decimal import Decimal
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -22,7 +28,8 @@ with pytest.MonkeyPatch.context() as imports:
     from eval.meme.extraction import MemoryInput, extract_episode
     from eval.meme.inputs import UPSTREAM, Episode, Fact, Phase, Question, Session, Turn
     from eval.meme.model import ModelSession
-    from eval.meme.subset import baseline_documents, prepare, run_subset
+    from eval.meme.runner import verify_classifications
+    from eval.meme.subset import baseline_documents, prepare, rank, run_subset
 
 
 def session(name: str, day: int, annotated: list[tuple[str, Fact]]) -> Session:
@@ -397,3 +404,93 @@ def test_transcript_boundary_rejects_bad_quotes_and_rules(
         assert replay.usage()["replay_hits"] == 3
 
     asyncio.run(verify())
+
+
+def test_strict_replay_rejects_pending_and_reclassified_trials() -> None:
+    trial = {"episode": "synthetic", "policy": "second-thought", "task": "Del", "entity": "city"}
+    expected = [{**trial, "classification": "real_pass"}]
+    verify_classifications(expected, expected)
+    for classification in ("pending", "trivial_pass"):
+        with pytest.raises(ValueError, match=r"incomplete|classifications"):
+            verify_classifications([{**trial, "classification": classification}], expected)
+    with pytest.raises(ValueError, match="incomplete"):
+        verify_classifications([], expected)
+
+
+def _load_module(name: str, source: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    spec = spec_from_file_location(name, source)
+    assert spec is not None
+    assert spec.loader is not None
+    module = module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _upstream_runner(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    code = UPSTREAM / "code"
+    if not (code / "eval/run_agent.py").is_file():
+        pytest.skip("make fetch-bench installs the pinned MEME episode harness")
+    monkeypatch.syspath_prepend(str(code))
+    # run_episode accepts an injected client, so there is no SDK or endpoint call.
+    sdk = ModuleType("openai")
+    sdk.__dict__["OpenAI"] = None
+    monkeypatch.setitem(sys.modules, "openai", sdk)
+    _load_module("eval.budget_tracker", code / "eval/budget_tracker.py", monkeypatch)
+    return _load_module("meme_upstream_runner", code / "eval/run_agent.py", monkeypatch)
+
+
+@pytest.mark.parametrize("policy", ["second-thought", "raw-vector"])
+def test_upstream_run_episode_drives_project_memory(
+    episodes: tuple[Episode, Episode], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str
+) -> None:
+    harness = _upstream_runner(monkeypatch)
+    episode = episodes[0]
+    inputs = [MemoryInput.from_annotations(session) for session in episode.sessions]
+    by_id = {memory.transcript.session_id: memory for memory in inputs}
+    embedded = HashingEmbedder()
+
+    class Memory(harness.BaseMemorySystem):
+        documents: list[str]
+
+        def reset(self) -> None:
+            self.ledger = SecondThoughtMemory(
+                tmp_path / f"{uuid4().hex}.db", episode.episode_id, inputs
+            )
+            self.documents = []
+
+        def ingest_session(self, session: dict[str, str]) -> dict[str, int]:
+            memory = by_id[session["session_id"]]
+            self.ledger.ingest_session(memory)
+            self.documents.extend(baseline_documents(memory, "oracle"))
+            return {"memory_entries": len(self.documents)}
+
+        def pool(self) -> list[str]:
+            return list(self.ledger.receipts()) if policy == "second-thought" else self.documents
+
+        def get_memory_snapshot(self) -> dict[str, str]:
+            return {"text": "\n".join(self.pool())}
+
+        def retrieve(self, question: str) -> str:
+            docs = self.pool()
+            vectors = asyncio.run(embedded.embed_documents(docs))
+            query = asyncio.run(embedded.embed_query(question))
+            return rank(docs, vectors, query)
+
+    def complete(**_: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="synthetic answer"))]
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    payload = {**episode.model_dump(mode="json"), "domain": "synthetic"}
+    with redirect_stdout(StringIO()):
+        result = harness.run_episode(
+            Memory(), payload, answer_client=client, answer_model="fixture"
+        )
+    assert result["total_sessions_fed"] == episode.after_questions.position_after_session + 1
+    assert len(result["before_answers"]) == len(episode.before_questions.questions)
+    assert len(result["after_answers"]) == len(episode.after_questions.questions)
+    assert all(row["retrieved_context"] for row in result["after_answers"])
+    before, after = result["memory_snapshots"].values()
+    assert before != after

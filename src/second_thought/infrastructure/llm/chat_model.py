@@ -344,6 +344,7 @@ class ModelBoundary(ChatModel):
     ) -> _Attempt:
         started = perf_counter()
         response: ChatResult | None = None
+        invalid_response = False
         attempt = _Attempt(usage=_Usage(cost=maximum))
         try:
             response = await client.chat_async(
@@ -364,6 +365,7 @@ class ModelBoundary(ChatModel):
             attempt = self._validate(call, response.text, usage)
             return attempt
         except OllamaChatError as error:
+            invalid_response = error.invalid_response
             status = error.status_code or 0
             latency = round((perf_counter() - started) * 1000)
             retryable = error.timed_out or status == 429 or 500 <= status <= 599  # noqa: PLR2004
@@ -374,10 +376,13 @@ class ModelBoundary(ChatModel):
         finally:
             if self._usage is not None:
                 self._usage.live_calls += 1
+                self._usage.latency_samples_ms.append(round((perf_counter() - started) * 1000))
                 self._usage.input_tokens += attempt.usage.input_tokens
                 self._usage.output_tokens += attempt.usage.output_tokens
                 self._usage.cost += attempt.usage.cost
-                self._usage.json_failures += int(attempt.validation_error is not None)
+                self._usage.json_failures += int(
+                    invalid_response or attempt.validation_error is not None
+                )
             self._budget.settle(reservation, attempt.usage.cost)
             self._audit(
                 call,

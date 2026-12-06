@@ -36,6 +36,12 @@ const data: Schema["EvalResultsResponse"] = {
       metrics: [
         metric,
         { ...metric, policy: "naive", numerator: 0, denominator: 0 },
+        {
+          ...metric,
+          name: "positive_control_rate",
+          numerator: 8,
+          denominator: 9,
+        },
       ],
       measurements: [
         {
@@ -46,14 +52,37 @@ const data: Schema["EvalResultsResponse"] = {
           denominator: 6,
           value: 0.125,
         },
+        {
+          name: "ece",
+          category: "overall",
+          policy: "second-thought",
+          numerator: 1.5,
+          denominator: 6,
+          value: 0.25,
+        },
+        {
+          name: "inconclusive_probes",
+          category: "overall",
+          policy: "second-thought",
+          numerator: 1,
+          denominator: 0,
+          value: 1,
+        },
       ],
       limitations: ["naive has 3 pending probes · pending checkpoint (3)."],
       failing_case_ids: ["synthetic-case-01"],
     },
     {
       name: "own",
-      split: "heldout",
+      split: "Held-out original",
       metrics: [{ ...metric, numerator: 0, denominator: 2 }],
+      limitations: [],
+      failing_case_ids: [],
+    },
+    {
+      name: "own",
+      split: "Held-out rescored",
+      metrics: [{ ...metric, numerator: 1, denominator: 2 }],
       limitations: [],
       failing_case_ids: [],
     },
@@ -67,13 +96,26 @@ test("shows evaluation ratios, measurements, pending probes and held-out results
   const dev = within(
     screen.getByRole("table", { name: "Development metrics" }),
   );
-  for (const value of ["12.5%", "1 / 8", "0 / 0", "0.125", "0.75 / 6"]) {
+  for (const value of ["12.5%", "1 / 8", "Not measured", "0.125", "0.75 / 6"]) {
     expect(dev.getByText(value, { exact: true })).toBeDefined();
   }
-  const heldOut = within(
-    screen.getByRole("table", { name: "Held-out metrics" }),
+  expect(dev.queryByText("0 / 0")).toBeNull();
+  const names = dev.getAllByRole("rowheader").map((row) => row.textContent);
+  expect(names).toEqual([
+    "Leak rate",
+    "Positive control rate",
+    "Inconclusive probes",
+    "ECE",
+    "Brier",
+  ]);
+  const original = within(
+    screen.getByRole("table", { name: "Held-out original metrics" }),
   );
-  expect(heldOut.getByText("0 / 2")).toBeDefined();
+  const rescored = within(
+    screen.getByRole("table", { name: "Held-out rescored metrics" }),
+  );
+  expect(original.getByText("0 / 2")).toBeDefined();
+  expect(rescored.getByText("1 / 2")).toBeDefined();
   expect(screen.getByText(/3 pending probes/)).toBeDefined();
   expect(screen.getByText("synthetic-case-01")).toBeDefined();
   const config = within(
@@ -96,7 +138,9 @@ test("switches suites and calls out preliminary or missing runs", () => {
     button: 0,
   });
   expect(screen.getByText("Results are preliminary.")).toBeDefined();
-  expect(screen.getByText("Held-out evaluation not run yet.")).toBeDefined();
+  expect(
+    screen.getByText("No development results published yet."),
+  ).toBeDefined();
   expect(
     screen.queryByRole("table", { name: "Development metrics" }),
   ).toBeNull();
@@ -137,7 +181,7 @@ test("displays the run configuration for each suite and split beside its metrics
       }),
     );
   expect(run("Development").getByText("dev-model")).toBeDefined();
-  expect(run("Held-out").getByText("heldout-model")).toBeDefined();
+  expect(run("Held-out original").getByText("heldout-model")).toBeDefined();
   fireEvent.mouseDown(screen.getByRole("tab", { name: "MEME" }), { button: 0 });
   expect(run("Development").getByText("transcript-model")).toBeDefined();
   expect(run("Development").getByText("7")).toBeDefined();

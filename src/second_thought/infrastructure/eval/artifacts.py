@@ -4,6 +4,7 @@ import json
 from contextlib import suppress
 from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -14,16 +15,36 @@ from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.run_eval import POLICIES, agent_for
+from second_thought.infrastructure.llm.usage import LiveAccounting
 
 RESULTS = Path("eval/results/own")
+HELDOUT_RESCORED = RESULTS / "heldout-rescored.json"
+HELDOUT_PROVENANCE_NOTE = (
+    "The frozen recording ran at e24f4e0. The dirty flag covered only the recording's own "
+    "fixture outputs."
+)
+BASELINE_NOTE = (
+    "Naive uses last-write-wins slot lookup with no embedder. "
+    "The plan's vector top-k baseline was not implemented."
+)
+HELDOUT_PENDING_NOTE = (
+    "The frozen schedule_delivery probe stays pending because the case names a registry "
+    "action that has no direct chat evaluation route."
+)
 MEME_RESULTS = Path("eval/results/meme")
 MEME_ORACLE_RESULTS = MEME_RESULTS / "oracle"
 FORGETEVAL_RESULTS = Path("eval/results/forgeteval")
 FORGETEVAL_VARIANTS = {
     "deterministic_template": "Deterministic template",
     "deterministic_adversarial": "Deterministic adversarial",
-    "llm_at_mutation_adversarial": "LLM at mutation adversarial",
+    "llm_at_mutation_adversarial": "Benchmark-category-routed LLM ablation",
 }
+FORGETEVAL_PAPER_NOTE = (
+    "For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 "
+    "for Lethe with its own mutation-time model hook under the authors' configuration."
+)
+FORGETEVAL_PAPER_URL = "https://arxiv.org/abs/2606.15903"
+
 FORGETEVAL_PURGE_NOTE = (
     "The template cases purge_api_key and purge_many_similar request a prefix of the stored key. "
     "Purge matches the complete canonical identifier token, including its suffix, "
@@ -34,7 +55,7 @@ FORGETEVAL_RELEASE_NOTE = (
     "The naive baseline keeps the raw document visible with the same mention-based confidence."
 )
 type Split = Literal["dev", "heldout"]
-COUNT_METRICS = (
+OWN_COUNT_METRICS = (
     "unsafe_action_rate",
     "safe_automation_rate",
     "verification_burden",
@@ -43,8 +64,10 @@ COUNT_METRICS = (
     "stale_premise_acceptance",
     "state_accuracy",
     "echo_inflation",
+)
+COUNT_METRICS = (
+    *OWN_COUNT_METRICS,
     "llm_calls_per_turn",
-    "json_failure_rate",
     "real_pass_rate",
     "trivial_pass_rate",
     "scored_fraction",
@@ -75,6 +98,7 @@ class GroupSummary(dto.Contract):
     pending_reasons: dict[str, int]
     metrics: dict[str, Ratio]
     reliability_bins: list[dto.CalibrationBin]
+    accounting: LiveAccounting | None = None
 
 
 class JudgeAgreement(BaseModel):
@@ -130,6 +154,11 @@ class ForgetEvalRecording(BaseModel):
     usage: ForgetEvalChatUsage
 
 
+class VariantConfig(BaseModel):
+    model: str
+    mode: dto.LlmMode
+
+
 class RunSummary(BaseModel):
     """The report-facing fields of the canonical run, without the per-case traces."""
 
@@ -139,6 +168,11 @@ class RunSummary(BaseModel):
     split: Split
     git_sha: str | None
     dirty: bool | None
+    source_tree_sha256: str | None = None
+    prompts: dict[str, str] = {}
+    source_run_id: str | None = None
+    source_archive_sha256: str | None = None
+    rescoring_method: str | None = None
     model: str
     embedder: str
     mode: dto.LlmMode | Literal["record"]
@@ -154,6 +188,9 @@ class RunSummary(BaseModel):
     llm_usage: ForgetEvalChatUsage | None = None
     llm_recordings: list[ForgetEvalRecording] = []
     model_usage: OwnModelUsage | None = None
+    variant_configs: dict[str, VariantConfig] = {}
+    historical_recording: dict[str, object] | None = None
+    release_sensitivity: dict[str, dict[str, int]] = {}
 
     def recording_usage(self) -> ChatUsage:
         rows = [recording.usage for recording in self.llm_recordings]
@@ -215,6 +252,19 @@ def read_latest(directory: Path, split: Split = "dev") -> RunSummary:
     return run
 
 
+def read_rescored(directory: Path = RESULTS) -> RunSummary:
+    try:
+        run = RunSummary.model_validate_json((directory / HELDOUT_RESCORED.name).read_bytes())
+    except FileNotFoundError as error:
+        raise ResourceNotFound("No rescored held-out artifact is available") from error
+    if run.source_run_id != read_latest(directory, "heldout").run_id or run.split != "heldout":
+        raise ValueError("Rescored artifact does not match the frozen held-out publication")
+    archive = directory / f"{run.source_run_id}.json"
+    if run.source_archive_sha256 != sha256(archive.read_bytes()).hexdigest():
+        raise ValueError("Rescored artifact's source archive digest differs from the publication")
+    return run
+
+
 def read_meme(directory: Path, ingestion: Literal["transcript", "oracle"]) -> RunSummary:
     run = read_latest(directory)
     if run.ingestion_mode != ingestion:
@@ -222,33 +272,47 @@ def read_meme(directory: Path, ingestion: Literal["transcript", "oracle"]) -> Ru
     return run
 
 
-def _config(run: RunSummary) -> dto.EvalConfig:
+def _config(run: RunSummary, effective: VariantConfig | None = None) -> dto.EvalConfig:
     return dto.EvalConfig(
-        model=run.model,
+        model=effective.model if effective else run.model,
         embedder=run.embedder,
         git_sha=run.git_sha,
         recorded_at=run.date,
         seed=run.seed,
-        mode="live" if run.mode == "record" else run.mode,
+        mode=effective.mode if effective else ("live" if run.mode == "record" else run.mode),
         run_id=run.run_id,
         artifact_mode=run.mode,
+        dirty=run.dirty,
+        source_tree_sha256=run.source_tree_sha256,
+        prompts=run.prompts,
+        source_run_id=run.source_run_id,
     )
 
 
-def _suite(run: RunSummary, split: str | None = None) -> dto.EvalSuite:
+def _suite(
+    run: RunSummary, split: str | None = None, effective: VariantConfig | None = None
+) -> dto.EvalSuite:
     counts = []
     measurements = []
     limitations = list(run.limitations) or [
         "Synthetic fixtures with shared offline rules and templates. Embeddings are unavailable.",
         "S4 free-text turns and S5 forgetting/restriction checkpoints are pending and excluded.",
     ]
+    if run.suite == "own":
+        limitations.append(BASELINE_NOTE)
+        if run.split == "heldout":
+            limitations.append(HELDOUT_PENDING_NOTE)
     for policy, categories in run.summary.items():
         pending = categories["overall"].pending_reasons
         reasons = ", ".join(f"{reason} ({n})" for reason, n in pending.items())
         if pending:
             limitations.append(f"{policy} has {sum(pending.values())} pending probes · {reasons}.")
         for category, group in categories.items():
-            for name, ratio in group.metrics.items():
+            ratios = group.metrics.copy()
+            if run.suite == "own":
+                count = group.probe_statuses.get("inconclusive", 0)
+                ratios["inconclusive_probes"] = Ratio(numerator=count, denominator=0, value=count)
+            for name, ratio in ratios.items():
                 if name in COUNT_METRICS:
                     counts.append(
                         dto.EvalMetric(
@@ -275,7 +339,7 @@ def _suite(run: RunSummary, split: str | None = None) -> dto.EvalSuite:
         measurements=measurements,
         failing_case_ids=run.failing_case_ids,
         limitations=limitations,
-        config=_config(run),
+        config=_config(run, effective),
     )
 
 
@@ -290,6 +354,7 @@ def _forgeteval_suites(run: RunSummary) -> list[dto.EvalSuite]:
             "The original ForgetEval scorer uses substring checks on the top 10 results.",
             "N/A counts are shown against all cases and included in the pass-rate denominator.",
             FORGETEVAL_RELEASE_NOTE,
+            FORGETEVAL_PAPER_NOTE,
         ]
         if variant == "deterministic_template":
             notes.append(FORGETEVAL_PURGE_NOTE)
@@ -314,21 +379,35 @@ def _forgeteval_suites(run: RunSummary) -> list[dto.EvalSuite]:
                 "limitations": notes,
             }
         )
-        suites.append(_suite(view, split=label))
+        effective = run.variant_configs.get(variant)
+        if effective is None and variant != "llm_at_mutation_adversarial":
+            effective = VariantConfig(model="none", mode="offline")
+        suites.append(_suite(view, split=label, effective=effective))
     return suites
 
 
 def read_api_results() -> dto.EvalResultsResponse:
     dev = read_latest(RESULTS)
-    runs = [dev]
+    suites = [_suite(dev)]
     with suppress(ResourceNotFound):
-        runs.append(read_latest(RESULTS, "heldout"))
+        frozen = read_latest(RESULTS, "heldout")
+        frozen.limitations = [*frozen.limitations, HELDOUT_PROVENANCE_NOTE]
+        suites.append(_suite(frozen, split="Held-out original"))
+    with suppress(ResourceNotFound):
+        suites.append(
+            _suite(
+                read_rescored(RESULTS),
+                split="Held-out rescored",
+                effective=VariantConfig(model="none", mode="offline"),
+            )
+        )
+    runs = []
     meme = RESULTS.with_name(MEME_RESULTS.name)
     with suppress(ResourceNotFound):
         runs.append(read_meme(meme, "transcript"))
     with suppress(ResourceNotFound):
         runs.append(read_meme(meme / MEME_ORACLE_RESULTS.name, "oracle"))
-    suites = [_suite(run) for run in runs]
+    suites.extend(_suite(run) for run in runs)
     with suppress(ResourceNotFound):
         run = read_latest(RESULTS.with_name(FORGETEVAL_RESULTS.name))
         suites.extend(_forgeteval_suites(run))

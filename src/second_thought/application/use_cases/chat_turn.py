@@ -101,6 +101,7 @@ class _Turn:
     checks: list[dto.PremiseCheck] = field(default_factory=list)
     delta: dto.GraphDelta = field(default_factory=dto.GraphDelta)
     excluded: dto.Excluded = field(default_factory=dto.Excluded)
+    requests_clarification: bool = False
 
 
 class ChatTurn:
@@ -359,6 +360,7 @@ class ChatTurn:
             facts,
             checks,
             excluded=dto.Excluded(restricted=restricted),
+            requests_clarification=bool(needs_confirmation),
         )
 
     def _retrieval_ranks(self, context: _Context) -> dict[str, int] | None:
@@ -423,6 +425,7 @@ class ChatTurn:
             return _Turn(
                 _simple(action, dto.DecisionKind.ASK, "order_not_found"),
                 "Which order would you like to return?",
+                requests_clarification=True,
             )
         candidates = self._slots(context, action)
         rows = self._permitted(context, candidates)
@@ -488,6 +491,7 @@ class ChatTurn:
             return _Turn(
                 _simple(None, dto.DecisionKind.ASK, "confirm_address"),
                 "Should I update your delivery address?",
+                requests_clarification=True,
             )
         value = context.intent.premises[_ADDRESS]
         response = self._resolve.feedback(
@@ -1059,10 +1063,16 @@ class ChatTurn:
             and context.intent.kind in {"question", "smalltalk"}
             and bool(turn.relied_on)
         )
+        result = dto.TurnResult(
+            reply=turn.reply,
+            decision=gate.decision,
+            receipt=receipt,
+            graph_delta=turn.delta,
+            verification_requested=turn.requests_clarification
+            or gate.verification.chosen is not None,
+        )
         if not context.persist or isolated_baseline:
-            return dto.TurnResult(
-                reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
-            )
+            return result
         with self._uow.transaction():
             reply = self._ingest.record_message(
                 dto.EventRequest(
@@ -1080,9 +1090,7 @@ class ChatTurn:
                 reply.id,
                 [row.id for row in turn.relied_on if isinstance(row, dto.Belief)],
             )
-        return dto.TurnResult(
-            reply=turn.reply, decision=gate.decision, receipt=receipt, graph_delta=turn.delta
-        )
+        return result
 
 
 def _intent_action(intent: TurnIntent) -> str | None:

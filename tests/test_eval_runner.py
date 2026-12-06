@@ -42,6 +42,9 @@ with pytest.MonkeyPatch.context() as imports:
         CorrectOp,
         LeakProbe,
     )
+    from eval.suite.schema import (
+        load_case as load_dev_from_file,
+    )
 
 
 def _rows(result: dict[str, object]) -> list[CaseOutcome]:
@@ -257,6 +260,61 @@ def test_heldout_dry_run_counts_calls_without_claiming_manifest(
     assert not results.exists()
 
 
+def test_heldout_verify_reexecutes_synthetic_fixture_without_touching_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = next((runner.SUITE / "cases").glob("echo-01-*.yaml"))
+    dev_fixtures = (runner.FIXTURES / "dev").resolve()
+    suite = tmp_path / "suite"
+    case_file = suite / "heldout/sample.yaml"
+    case_file.parent.mkdir(parents=True)
+    raw = source.read_bytes()
+    case_file.write_bytes(raw)
+    manifest = f"{sha256(raw).hexdigest()}  heldout/sample.yaml\n".encode()
+    (suite / "MANIFEST.sha256").write_bytes(manifest)
+    results = tmp_path / "results"
+    monkeypatch.setattr(runner, "SUITE", suite)
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    (fixtures / "heldout").symlink_to(dev_fixtures, target_is_directory=True)
+    monkeypatch.setattr(runner, "FIXTURES", fixtures)
+    monkeypatch.setattr(runner, "RESULTS", results)
+    synthetic = load_dev_from_file(case_file)
+    policy = ("naive",)
+    result, settings, embedder = runner._execute_split(
+        [synthetic], policy, "heldout", "replay", None, hash_embeddings=False
+    )
+    save_run(
+        {
+            **result,
+            "suite": "own",
+            "split": "heldout",
+            "mode": "record",
+            "seed": SEED,
+            "git_sha": "synthetic",
+            "dirty": False,
+            "model": settings.llm_model,
+            "embedder": embedder,
+            "prompts": runner.MODEL_PROMPTS,
+            "manifest_sha256": sha256(manifest).hexdigest(),
+        },
+        results,
+        "heldout",
+    )
+    marker = results / "heldout" / f"{sha256(manifest).hexdigest()}.started"
+    marker.write_bytes(b"synthetic immutable guard")
+    snapshot = {p.relative_to(results): p.read_bytes() for p in results.rglob("*") if p.is_file()}
+    capsys.readouterr()
+    assert main(["eval", "run", "--split", "heldout", "--verify", "--policies", "naive"]) == 0
+    captured = capsys.readouterr().out.splitlines()
+    assert json.loads(captured[0])["live_calls"] == 0
+    assert json.loads(captured[0])["replay_hits"] > 0
+    assert "Replay matches" in captured[1]
+    assert snapshot == {
+        p.relative_to(results): p.read_bytes() for p in results.rglob("*") if p.is_file()
+    }
+
+
 def test_model_replay_fixture_miss_fails_without_publishing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -407,6 +465,10 @@ def test_forgeteval_report_and_api_share_the_published_run(
         suites = [row for row in response.json()["suites"] if row["name"] == "forgeteval"]
         assert [row["split"] for row in suites] == list(FORGETEVAL_VARIANTS.values())
         assert all(row["failing_case_ids"] == ["synthetic-miss"] for row in suites)
+        assert [row["config"]["mode"] for row in suites] == ["offline", "offline", "live"]
+        assert [row["config"]["model"] for row in suites] == ["none", "none", own.model]
+        assert all(row["config"]["run_id"] == published.stem for row in suites)
+        assert all(any("244/385" in note for note in row["limitations"]) for row in suites)
         assert all(any(LETHE_SHA in note for note in row["limitations"]) for row in suites)
         assert any(
             "purge_api_key and purge_many_similar" in note for note in suites[0]["limitations"]

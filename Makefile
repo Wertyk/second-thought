@@ -134,3 +134,18 @@ eval-meme:
 
 eval-forgeteval:
 	$(UV_RUN) python -m eval.forgeteval.runner $(FORGETEVAL_ARGS)
+
+.PHONY: eval-rescore-heldout eval-verify-heldout eval-publish-replay
+eval-rescore-heldout:
+	$(UV_RUN) --offline --no-env-file python -m eval.rescore
+
+eval-verify-heldout:
+	$(UV_RUN) --offline --no-env-file second-thought eval run --split heldout --mode replay --verify
+
+eval-publish-replay:
+	$(UV_RUN) --offline --no-env-file python -c 'from eval.provenance import capture; capture({}, require_clean=True)'
+	$(MAKE) eval-run
+	$(MAKE) eval-meme MEME_ARGS='--mode replay --ingestion transcript'
+	$(MAKE) eval-meme MEME_ARGS='--mode replay --ingestion oracle'
+	$(MAKE) eval-forgeteval FORGETEVAL_ARGS='--mode replay'
+	$(MAKE) eval-report

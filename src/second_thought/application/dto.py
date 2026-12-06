@@ -384,6 +384,9 @@ class TurnResult(Contract):
     receipt: RelianceReceipt
     graph_delta: GraphDelta
     forget_preview: ForgetPreview | None = None
+    verification_requested: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ChatTurnResponse(Contract):
@@ -774,6 +777,10 @@ class EvalConfig(Contract):
     mode: LlmMode
     run_id: str | None = None
     artifact_mode: LlmMode | Literal["record"] | None = None
+    dirty: bool | None = None
+    source_tree_sha256: str | None = None
+    prompts: dict[str, str] = Field(default_factory=dict)
+    source_run_id: str | None = None
 
 
 class EvalSuite(Contract):

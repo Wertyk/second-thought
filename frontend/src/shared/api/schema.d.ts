@@ -871,6 +871,8 @@ export interface components {
         EvalConfig: {
             /** Artifact Mode */
             artifact_mode?: components["schemas"]["LlmMode"] | "record" | null;
+            /** Dirty */
+            dirty?: boolean | null;
             /** Embedder */
             embedder: string;
             /** Git Sha */
@@ -878,6 +880,10 @@ export interface components {
             mode: components["schemas"]["LlmMode"];
             /** Model */
             model: string;
+            /** Prompts */
+            prompts?: {
+                [key: string]: string;
+            };
             /**
              * Recorded At
              * Format: date-time
@@ -887,6 +893,10 @@ export interface components {
             run_id?: string | null;
             /** Seed */
             seed: number;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /** Source Tree Sha256 */
+            source_tree_sha256?: string | null;
         };
         /** EvalMeasurement */
         EvalMeasurement: {
@@ -1683,6 +1693,8 @@ export interface components {
             receipt: components["schemas"]["RelianceReceipt"];
             /** Reply */
             reply: string;
+            /** Verification Requested */
+            verification_requested?: boolean | null;
         };
         /** TurnTranscript */
         TurnTranscript: {

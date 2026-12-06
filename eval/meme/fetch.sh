@@ -15,7 +15,8 @@ if ! git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
     git -C "$repo" fetch --no-tags --depth=1 https://github.com/SeokwonJung-Jay/MEME-public "$commit"
 fi
 git -C "$repo" restore --source="$commit" --worktree -- \
-    LICENSE code/eval/judge.py code/agents/base.py results/judge_audit_144.json
+    LICENSE code/eval/judge.py code/eval/run_agent.py code/eval/budget_tracker.py \
+    code/agents/base.py results/judge_audit_144.json
 
 check_sha256() {
     printf '%s  %s\n' "$sha256" "$1" | shasum -a 256 -c

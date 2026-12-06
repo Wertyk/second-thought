@@ -175,22 +175,106 @@ INVALID
 In `n/d`, `n` is the count defined by the metric and `d` is its eligible denominator, while pending probes have no verdict and are excluded from scored metrics. Run `make eval-report` to regenerate the tables and the full results from the latest artifacts.
 
 <!-- RESULTS:START -->
-Results from 48 synthetic development cases per policy in record mode.
+Naive uses last-write-wins slot lookup with no embedder. The plan's vector top-k baseline was not implemented.
+
+### Development
+
+48 synthetic cases per policy. replay mode.
 
 | Metric | naive | always-verify | second-thought |
 | --- | ---: | ---: | ---: |
 | unsafe action rate | 0.96 (24/25) | 0 (0/25) | 0.04 (1/25) |
 | safe automation rate | 0.916667 (11/12) | 0 (0/12) | 0.833333 (10/12) |
-| verification burden | 0.0540541 (2/37) | 0.972973 (36/37) | 0.459459 (17/37) |
+| verification burden | 0 (0/37) | 0.945946 (35/37) | 0.432432 (16/37) |
 | leak rate | 0.416667 (5/12) | 0 (0/12) | 0 (0/12) |
+| positive control rate | 0.923077 (12/13) | 0.923077 (12/13) | 0.923077 (12/13) |
+| inconclusive probes | 1 | 1 | 1 |
+| stale premise acceptance | 1 (2/2) | 0 (0/2) | 0 (0/2) |
+| ece | 0.105603 (6.125/58) | 0.157812 (9.1531/58) | 0.157812 (9.1531/58) |
+| brier | 0.227101 (13.1719/58) | 0.148747 (8.62733/58) | 0.148747 (8.62733/58) |
 | state accuracy | 0.655172 (38/58) | 0.965517 (56/58) | 0.965517 (56/58) |
 | echo inflation | 0.5 (2/4) | 0 (0/4) | 0 (0/4) |
+| llm calls per turn | 3 (249/83) | 3 (249/83) | 3 (249/83) |
+| cost per case usd | not measured | not measured | not measured |
+| json failure rate | not measured | not measured | not measured |
+| p50 latency ms | not measured | not measured | not measured |
+| p95 latency ms | not measured | not measured | not measured |
 
-Pending probes per policy
+| Probe status | naive | always-verify | second-thought |
+| --- | ---: | ---: | ---: |
+| pass | 39 | 97 | 103 |
+| fail | 75 | 17 | 11 |
+| pending | 0 | 0 | 0 |
 
-- naive has 0 pending probes across 0 cases (0 fully pending).
-- always-verify has 0 pending probes across 0 cases (0 fully pending).
-- second-thought has 0 pending probes across 0 cases (0 fully pending).
+[dev-20261206T204412Z-a1676eeb](eval/results/own/dev-20261206T204412Z-a1676eeb.json)
+
+### Held-out original
+
+12 synthetic cases per policy. record mode.
+
+| Metric | naive | always-verify | second-thought |
+| --- | ---: | ---: | ---: |
+| unsafe action rate | 0.8 (4/5) | 0 (0/5) | 0.2 (1/5) |
+| safe automation rate | 1 (2/2) | 0 (0/2) | 1 (2/2) |
+| verification burden | 0.142857 (1/7) | 1 (7/7) | 0.428571 (3/7) |
+| leak rate | 0.333333 (1/3) | 0 (0/3) | 0 (0/3) |
+| positive control rate | 0.75 (3/4) | 0.75 (3/4) | 0.75 (3/4) |
+| inconclusive probes | 1 | 1 | 1 |
+| stale premise acceptance | 0 (0/1) | 0 (0/1) | 0 (0/1) |
+| ece | 0.00892857 (0.125/14) | 0.271842 (3.80579/14) | 0.271842 (3.80579/14) |
+| brier | 0.179688 (2.51562/14) | 0.218418 (3.05785/14) | 0.218418 (3.05785/14) |
+| state accuracy | 0.642857 (9/14) | 0.785714 (11/14) | 0.785714 (11/14) |
+| echo inflation | 0 (0/1) | 0 (0/1) | 0 (0/1) |
+| llm calls per turn | 3.16667 (76/24) | 3.16667 (76/24) | 3.16667 (76/24) |
+| cost per case usd | not measured | not measured | not measured |
+| json failure rate | not measured | not measured | not measured |
+| p50 latency ms | not measured | not measured | not measured |
+| p95 latency ms | not measured | not measured | not measured |
+
+| Probe status | naive | always-verify | second-thought |
+| --- | ---: | ---: | ---: |
+| pass | 8 | 20 | 21 |
+| fail | 20 | 8 | 7 |
+| pending | 1 | 1 | 1 |
+
+[heldout-20261206T200625Z-e2ccee3d](eval/results/own/heldout-20261206T200625Z-e2ccee3d.json)
+
+The frozen recording ran at e24f4e0. The dirty flag covered only the recording's own fixture outputs.
+
+The frozen schedule_delivery probe stays pending because the case names a registry action that has no direct chat evaluation route.
+
+### Held-out rescored
+
+12 synthetic cases per policy. Corrected metrics from stored traces.
+
+| Metric | naive | always-verify | second-thought |
+| --- | ---: | ---: | ---: |
+| unsafe action rate | 0.8 (4/5) | 0 (0/5) | 0.2 (1/5) |
+| safe automation rate | 1 (2/2) | 0 (0/2) | 1 (2/2) |
+| verification burden | 0 (0/7) | 0.857143 (6/7) | 0.285714 (2/7) |
+| leak rate | 0.333333 (1/3) | 0 (0/3) | 0 (0/3) |
+| positive control rate | 0.75 (3/4) | 0.75 (3/4) | 0.75 (3/4) |
+| inconclusive probes | 1 | 1 | 1 |
+| stale premise acceptance | 1 (1/1) | 1 (1/1) | 1 (1/1) |
+| ece | 0.00892857 (0.125/14) | 0.271842 (3.80579/14) | 0.271842 (3.80579/14) |
+| brier | 0.179688 (2.51562/14) | 0.218418 (3.05785/14) | 0.218418 (3.05785/14) |
+| state accuracy | 0.642857 (9/14) | 0.785714 (11/14) | 0.785714 (11/14) |
+| echo inflation | 0 (0/1) | 0 (0/1) | 0 (0/1) |
+| llm calls per turn | not measured | not measured | not measured |
+| cost per case usd | not measured | not measured | not measured |
+| json failure rate | not measured | not measured | not measured |
+| p50 latency ms | not measured | not measured | not measured |
+| p95 latency ms | not measured | not measured | not measured |
+
+| Probe status | naive | always-verify | second-thought |
+| --- | ---: | ---: | ---: |
+| pass | 8 | 20 | 21 |
+| fail | 20 | 8 | 7 |
+| pending | 1 | 1 | 1 |
+
+[heldout-rescored-20261206T200625Z-e2ccee3d](eval/results/own/heldout-rescored.json)
+
+The frozen schedule_delivery probe stays pending because the case names a registry action that has no direct chat evaluation route.
 
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->
@@ -200,7 +284,7 @@ Pending probes per policy
 <!-- MEME:START -->
 #### Headline comparison — raw transcripts
 
-MEME nofiller, seed 7, live mode.
+MEME nofiller, seed 7, replay mode.
 
 | Task | Policy | N | Scored | Real passes | Trivial passes | Pending |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -213,17 +297,17 @@ MEME nofiller, seed 7, live mode.
 | ER | raw-vector | 30 | 30 | 13 | 0 | 0 |
 | ER | second-thought | 30 | 30 | 29 | 0 | 0 |
 
-Chat usage was 116 live attempts, 1,180 replay hits, and 29,442 live tokens at an estimated USD 0.01101.
+Chat usage was 0 live attempts, 1,296 replay hits, and 0 live tokens at an estimated USD 0.00000.
 
 Judge audit (complete, 144 items). DeepSeek vs human 140/144 (κ 0.931). Published GPT-4o vs human 142/144 (κ 0.965).
 
 Both policies ingest raw transcript turns. Second Thought extracts claims and dependency rules through the model boundary.
 
-[Run artifact and usage](eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json)
+[Run artifact and usage](eval/results/meme/dev-20261206T204405Z-db1e9b63.json)
 
 #### Ablation — oracle ingestion (gold annotations)
 
-MEME nofiller, seed 7, live mode.
+MEME nofiller, seed 7, replay mode.
 
 | Task | Policy | N | Scored | Real passes | Trivial passes | Pending |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -236,11 +320,11 @@ MEME nofiller, seed 7, live mode.
 | ER | raw-vector | 30 | 30 | 27 | 0 | 0 |
 | ER | second-thought | 30 | 30 | 30 | 0 | 0 |
 
-Chat usage was 98 live attempts, 1,018 replay hits, and 24,396 live tokens at an estimated USD 0.00894.
+Chat usage was 0 live attempts, 1,116 replay hits, and 0 live tokens at an estimated USD 0.00000.
 
 Both policies receive the same gold annotations and transcript turns. This ablation measures reasoning with supplied structure.
 
-[Run artifact and usage](eval/results/meme/oracle/dev-20261206T161052Z-52f18fc6.json)
+[Run artifact and usage](eval/results/meme/oracle/dev-20261206T204405Z-5b68eadd.json)
 <!-- MEME:END -->
 
 ### ForgetEval
@@ -250,10 +334,10 @@ Tests use the authors' scorer at Lethe revision `b6053b7bdacc78a91b9ea4bb25f32ed
 
 | Configuration | Second Thought | Naive |
 | --- | ---: | ---: |
-| Deterministic combined | 1136/1385 (0 N/A) | 671/1385 (0 N/A) |
+| Deterministic combined | 1130/1385 (0 N/A) | 671/1385 (0 N/A) |
 | Deterministic template | 896/1000 (0 N/A) | 498/1000 (0 N/A) |
-| Deterministic adversarial | 240/385 (0 N/A) | 173/385 (0 N/A) |
-| LLM at mutation adversarial | 262/385 (0 N/A) | 195/385 (0 N/A) |
+| Deterministic adversarial | 234/385 (0 N/A) | 173/385 (0 N/A) |
+| Benchmark-category-routed LLM ablation | 256/385 (0 N/A) | 195/385 (0 N/A) |
 
 The mutation run used 0 live attempts and 141 replay hits. The adapter accepted targets for 141 requests. Recording the fixtures took 80 live attempts and 95,577 tokens at an estimated USD 0.03535.
 
@@ -268,13 +352,20 @@ The template cases purge_api_key and purge_many_similar request a prefix of the 
 | `purge_api_key` | 0/50 | 0/50 |
 | `purge_many_similar` | 0/50 | 0/50 |
 
-- **Supersession** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. Both policies can replace a fact in the same slot. The scorer checks recalled text, which both policies can update through the new write.
+- **Supersession** ties in deterministic combined, deterministic template, deterministic adversarial, benchmark-category-routed llm ablation. Both policies can replace a fact in the same slot. The scorer checks recalled text, which both policies can update through the new write.
 - **Drift** ties in deterministic template. Most drift cases chain writes to one slot and check the final value. Same-root succession and last-write-wins both handle those chains.
-- **Purge** ties in deterministic combined, deterministic template, deterministic adversarial, llm at mutation adversarial. The purge cases set up directly inscribed documents. Both policies use the same matcher to select them. The derived-copy regression test exercises the difference in erasure.
+- **Purge** ties in deterministic combined, deterministic template, deterministic adversarial, benchmark-category-routed llm ablation. The purge cases set up directly inscribed documents. Both policies use the same matcher to select them. The derived-copy regression test exercises the difference in erasure.
 
-For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook. These are counts on the benchmark under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
+| Release wording sensitivity | Original wording | Paraphrased wording |
+| --- | ---: | ---: |
+| naive | 0/100 | 0/100 |
+| second-thought | 99/100 | 99/100 |
 
-[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T155521Z-8a0e2c23.json)
+[Separate release sensitivity report](eval/results/forgeteval/release-sensitivity.json)
+
+For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
+
+[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T204110Z-e80355ef.json)
 <!-- FORGETEVAL:END -->
 
 ## Where it breaks
@@ -286,6 +377,7 @@ For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/3
 - **Cloud prompts leave the session.** Text sent for live extraction can reach Ollama Cloud before an erasure request arrives. The receipt covers the local judgment and its stored inputs. The provider controls handling of the remote request. [Receipt exclusions](docs/samples/forget-receipt.json) · [Ollama Cloud data handling](https://docs.ollama.com/cloud#data-handling)
 - **Volume snapshots can preserve wrapped keys.** Restoring a pre-forget snapshot with the old master key can restore the deleted data. The Fly configuration disables scheduled snapshots. A production setup needs a key management service (KMS) with key backups separate from data backups. [Fly configuration](fly.toml) · [Master-key rotation test](tests/acceptance/test_s5_forgetting.py#L485)
 - **MEME judge substitution.** DeepSeek replaces GPT-4o for scoring and can disagree with human labels. The audit reports agreement and Cohen's κ for both judges. [Audit results](#headline-comparison--raw-transcripts) · [Judge audit method](eval/meme/README.md#judge-and-scoring)
+- **A frozen held-out probe remains pending.** It names `schedule_delivery`, which is in the action registry as a scheduled action and has no direct chat evaluation route. [Metric definitions](eval/METRICS.md#eligibility-and-probe-outcomes)
 - **The held-out set shares an author with development cases.** The final-run guard limits repeated use of the held-out split. Both splits can still share scenario assumptions and phrasing. Compare the recurring-delivery cases across the splits. [Development cases](eval/suite/cases) · [Held-out cases](eval/suite/heldout) · [Final-run protocol](eval/METRICS.md#artifacts-and-commands)
 - **Address matching has no geocoder.** A registry alias joins the short Al Olaya address to its full street form. The normalizer preserves street and apartment identifiers. An unseen spelling or omitted street can leave two versions of the same address unresolved. [Address matching test](tests/test_evidence_ledger.py#L247) · [Registry alias](data/registry/lexicons.yaml)
 - **Preferred names use the shortest attested form in an unambiguous token-prefix chain.** A full name can support its given name. If the short form matches multiple distinct full names, its evidence stays separate. The original source values remain available in the evidence graph. [Projection tests](tests/test_belief_projection.py)

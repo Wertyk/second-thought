@@ -30,7 +30,7 @@ from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 MODEL = "deepseek-v4.1-flash:1017"
 PROMPT = "extract_claims@v1"
 HOST = "http://127.0.0.1:11434"
-BUNDLE = Path("eval/forgeteval/replay.json")
+BUNDLE = Path("eval/fixtures/forgeteval/replay-v1.json")
 CACHE = Path("eval/_vendor/forgeteval-replay")
 INPUT_RATE = Decimal("0.30")
 OUTPUT_RATE = Decimal("1.20")
@@ -86,6 +86,10 @@ class Fixtures(ReplayFixtures):
             temporary.replace(self._bundle)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+class MutationReplayError(RuntimeError):
+    """Fixture recording or replay could not supply a mutation response."""
 
 
 class MutationModel:
@@ -168,7 +172,9 @@ class MutationModel:
         key = result.trace.hash
         self.keys.add(key)
         if result.budget_exhausted or self.fixtures.get(key) is None:
-            raise RuntimeError("ForgetEval recording incomplete. Inspect the daemon or run caps")
+            raise MutationReplayError(
+                "ForgetEval recording incomplete. Inspect the daemon or run caps"
+            )
         if result.trace.fallback:
             return []
         selected = []
