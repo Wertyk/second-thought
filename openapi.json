@@ -1536,6 +1536,10 @@
           "counts": {
             "$ref": "#/components/schemas/ErasureCounts"
           },
+          "judgments_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
           "paused_actions": {
             "items": {
               "type": "string"
@@ -2940,6 +2944,17 @@
           "attribute": {
             "title": "Attribute",
             "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "forgotten_at": {
             "format": "date-time",

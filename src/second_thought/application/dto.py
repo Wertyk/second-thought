@@ -415,6 +415,7 @@ class RevokedMemory(Contract):
     attribute: str
     receipt_id: str
     forgotten_at: AwareDatetime
+    category: str | None = None
 
 
 class InspectorResponse(Contract):
@@ -476,6 +477,7 @@ class ForgetPreview(Contract):
     affected_events: list[str]
     paused_actions: list[str]
     counts: ErasureCounts
+    judgments_deleted: Count = 0
 
 
 class ProbeRow(Contract):

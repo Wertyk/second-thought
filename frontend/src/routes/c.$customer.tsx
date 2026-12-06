@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight, Layers2, ScanLine } from "lucide-react";
 import { ActionsPanel } from "@/features/actions-panel/actions-panel";
@@ -6,6 +7,7 @@ import { useChat } from "@/features/chat/chat-data";
 import { Composer } from "@/features/chat/composer";
 import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
 import { ReceiptCard } from "@/features/receipt-card/receipt-card";
+import { receiptQuery } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
 import { Disclosure } from "@/shared/ui/disclosure";
 
@@ -27,9 +29,22 @@ function TurnReceipt({
   customer: string;
   now: string | null;
 }) {
+  const receipt = useQuery({
+    ...receiptQuery(customer, answer.receipt.id),
+    initialData: answer.receipt,
+    staleTime: Infinity,
+  });
+  if (receipt.error)
+    return (
+      <p role="alert" className="text-sm text-red-800">
+        {receipt.error.message}
+      </p>
+    );
+  if (receipt.data.type !== "reliance") return null;
+
   const beliefs = [
     ...new Set([
-      ...answer.receipt.relied_on.map(({ attribute }) => attribute),
+      ...receipt.data.relied_on.map(({ attribute }) => attribute),
       ...(answer.graph_delta.stale_marks ?? []),
       ...(answer.graph_delta.changed_beliefs ?? []).map(
         ({ attribute }) => attribute,
@@ -39,7 +54,7 @@ function TurnReceipt({
 
   return (
     <ReceiptCard
-      receipt={answer.receipt}
+      receipt={receipt.data}
       now={now}
       why={
         <Link
@@ -90,6 +105,15 @@ function Chat({ customer }: { customer: string }) {
       {knownCustomer && (
         <Composer
           customerName={name ?? customer}
+          customerNavigation={
+            <Link
+              to="/me/$customer"
+              params={{ customer }}
+              className="text-sm font-medium text-teal-900 underline underline-offset-2"
+            >
+              Memory inspector
+            </Link>
+          }
           suggestions={suggestions}
           pending={command.isPending}
           send={async (text, channel) => {

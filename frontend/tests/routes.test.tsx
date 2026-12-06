@@ -39,6 +39,14 @@ function renderRoute(
     customers: [{ id: "C-1001", name: "C-1001" }],
     suggestions: [],
   });
+  client.setQueryData(["inspector", "C-1001"], {
+    customer: { id: "C-1001", name: "C-1001" },
+    groups: {},
+    revoked: [],
+    restrictions: [],
+    events: [],
+  });
+  client.setQueryData(["calibration"], { sources: [] });
   client.setQueryData(
     ["actions", "C-1001", "baseline"],
     actions.baseline ?? [],
@@ -56,7 +64,7 @@ function renderRoute(
 
 test.each([
   ["/c/C-1001", "C-1001"],
-  ["/me/C-1001", "Memory inspector"],
+  ["/me/C-1001", "What do you remember about me?"],
   ["/graph/C-1001", "Graph"],
   ["/receipts/R-1001", "Receipt"],
   ["/calibration", "Calibration"],

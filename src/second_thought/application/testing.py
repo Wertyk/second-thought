@@ -799,7 +799,10 @@ class FakeEngine:
             key = (subject, attribute)
             self._projections.pop(key, None)
             self._revoked[key] = dto.RevokedMemory(
-                attribute=attribute, receipt_id=receipt_id, forgotten_at=self._now
+                attribute=attribute,
+                receipt_id=receipt_id,
+                forgotten_at=self._now,
+                category=fx.CATEGORIES.get(attribute, "Other"),
             )
         for event_id in preview.affected_events:
             row = self._events[event_id]

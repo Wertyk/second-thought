@@ -25,6 +25,10 @@
     @apply inline-flex w-fit items-center gap-1.5 rounded-md border border-teal-700 px-2.5 py-1 text-sm font-medium text-teal-950 hover:bg-teal-50 disabled:opacity-50;
   }
 
+  .memory-destructive {
+    @apply inline-flex w-fit items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2.5 py-1 text-sm font-medium text-rose-950 hover:bg-rose-50 disabled:opacity-50;
+  }
+
   .opinion-unknown {
     background-image: repeating-linear-gradient(
       135deg,

@@ -1032,6 +1032,8 @@ export interface components {
             /** Affected Events */
             affected_events: string[];
             counts: components["schemas"]["ErasureCounts"];
+            /** @default 0 */
+            judgments_deleted: components["schemas"]["Count"];
             /** Paused Actions */
             paused_actions: string[];
             request: components["schemas"]["ForgetRequest"];
@@ -1494,6 +1496,8 @@ export interface components {
         RevokedMemory: {
             /** Attribute */
             attribute: string;
+            /** Category */
+            category?: string | null;
             /**
              * Forgotten At
              * Format: date-time

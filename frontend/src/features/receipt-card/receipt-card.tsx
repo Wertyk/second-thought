@@ -145,6 +145,12 @@ export function ReceiptCard({
         {why}
       </div>
       <GateDecision receipt={receipt} />
+      {(receipt.excluded.restricted > 0 || receipt.excluded.revoked > 0) && (
+        <p className="text-xs text-stone-700">
+          Memory excluded · {receipt.excluded.restricted} restricted ·{" "}
+          {receipt.excluded.revoked} forgotten
+        </p>
+      )}
       {first ? (
         <BeliefDetails belief={first} now={now} />
       ) : (

@@ -1,14 +1,16 @@
 import { ArrowUp, MessageCircle } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { components } from "@/shared/api/schema";
 
 export function Composer({
   customerName,
+  customerNavigation,
   suggestions,
   pending,
   send,
 }: {
   customerName: string;
+  customerNavigation?: ReactNode;
   suggestions: components["schemas"]["ChatSuggestion"][];
   pending: boolean;
   send: (text: string, channel: string) => Promise<void>;
@@ -35,7 +37,10 @@ export function Composer({
       }}
     >
       <div className="grid items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-5">
-        <h1 className="text-2xl">{customerName}</h1>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="text-2xl">{customerName}</h1>
+          {customerNavigation}
+        </div>
         <div className="flex min-w-0 items-center gap-2 rounded-lg border border-stone-300 bg-white p-1 focus-within:border-teal-700">
           <label htmlFor={inputId} className="sr-only">
             Message both agents

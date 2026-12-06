@@ -13,7 +13,8 @@ export const Route = createRootRoute({
 function Layout() {
   const matchRoute = useMatchRoute();
   const wide = matchRoute({ to: "/c/$customer" });
-  const width = wide ? "max-w-[90rem]" : "max-w-3xl";
+  const inspector = matchRoute({ to: "/me/$customer" });
+  const width = wide ? "max-w-[90rem]" : inspector ? "max-w-5xl" : "max-w-3xl";
 
   return (
     <>
@@ -32,7 +33,7 @@ function Layout() {
         </div>
       </header>
       <main
-        className={`mx-auto ${width} px-5 sm:px-6 ${wide ? "py-3" : "py-10"}`}
+        className={`mx-auto ${width} px-5 sm:px-6 ${wide ? "py-3" : inspector ? "py-5" : "py-10"}`}
       >
         <Outlet />
       </main>

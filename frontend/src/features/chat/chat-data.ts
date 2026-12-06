@@ -4,7 +4,8 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api } from "@/shared/api/client";
+import { api, apiError } from "@/shared/api/client";
+import { beliefQuery, memoryKeys } from "@/shared/api/memory-queries";
 import { metaQuery } from "@/shared/api/meta";
 import type { components } from "@/shared/api/schema";
 import { valueLabel } from "@/shared/lib/format";
@@ -18,15 +19,9 @@ type Turn = {
 
 export const loyaltyAttribute = "loyalty_tier";
 
-function apiError(detail: unknown, fallback: string) {
-  return new Error(typeof detail === "string" ? detail : fallback);
-}
-
-const actionLogKey = (customer: string) => ["actions", customer] as const;
-
 const actionsQuery = (customer: string, agent: Schema["Agent"]) =>
   queryOptions({
-    queryKey: [...actionLogKey(customer), agent],
+    queryKey: [...memoryKeys.actions(customer), agent],
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET("/api/subjects/{id}/actions", {
         params: { path: { id: customer }, query: { agent } },
@@ -34,23 +29,6 @@ const actionsQuery = (customer: string, agent: Schema["Agent"]) =>
       });
       if (!data) throw apiError(error?.detail, "Could not load actions.");
       return data.actions;
-    },
-  });
-
-const loyaltyQuery = (customer: string) =>
-  queryOptions({
-    queryKey: ["belief", customer, loyaltyAttribute],
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET(
-        "/api/subjects/{id}/beliefs/{attr}",
-        {
-          params: { path: { id: customer, attr: loyaltyAttribute } },
-          signal,
-        },
-      );
-      if (!data)
-        throw apiError(error?.detail, "Could not load loyalty evidence.");
-      return data.candidates;
     },
   });
 
@@ -87,7 +65,8 @@ export function useChat(customer: string) {
     enabled: knownCustomer,
   });
   const loyalty = useQuery({
-    ...loyaltyQuery(customer),
+    ...beliefQuery(customer, loyaltyAttribute),
+    select: (data) => data.candidates,
     enabled: knownCustomer && usedLoyalty,
   });
   const command = useMutation({
@@ -164,8 +143,9 @@ export function useChat(customer: string) {
     },
     onSettled: async () => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: actionLogKey(customer) }),
-        client.invalidateQueries({ queryKey: loyaltyQuery(customer).queryKey }),
+        client.invalidateQueries({ queryKey: memoryKeys.actions(customer) }),
+        client.invalidateQueries({ queryKey: memoryKeys.beliefs(customer) }),
+        client.invalidateQueries({ queryKey: memoryKeys.inspector(customer) }),
         client.invalidateQueries({ queryKey: metaQuery.queryKey }),
       ]);
     },
