@@ -1,4 +1,8 @@
-"""A deterministic, in-memory application service for UI and evaluation development."""
+"""FakeEngine is a canned double for UI development and tests.
+
+FakeEngine provides no privacy guarantees. The real engine slices enforce the
+privacy boundary through forgetting and purpose filtering.
+"""
 
 import json
 from dataclasses import dataclass
@@ -32,7 +36,7 @@ class FakeEngine:
         signer: Signer,
         *,
         version: str = "0.1.0",
-        llm_model: str = "deepseek-v4.1-flash",
+        llm_model: str = "deepseek-v4.1-flash:1017",
         embed_model: str = "nomic-embed-text:v1.5",
         demo_now: datetime = fx.DEMO_NOW,
     ) -> None:
@@ -61,7 +65,9 @@ class FakeEngine:
         self._consents: dict[tuple[str, str], tuple[dto.PendingConsent, dto.JsonValue]] = {}
         self._receipts: dict[str, dto.Receipt] = {}
         self._judgments: list[dto.Judgment] = []
-        self._ingested: dict[tuple[str | None, str], dto.EventResponse] = {}
+        self._ingested: dict[str, dto.EventResponse] = {}
+        self._event_fingerprints: dict[str, bytes] = {}
+        self._idempotency_keys: dict[str, str] = {}
         self._feedback: dict[str, tuple[int, int]] = {}
         self._last_forget: str | None = None
         self._next_event = 18
@@ -184,8 +190,19 @@ class FakeEngine:
         return claim
 
     def _new_event(self, request: dto.EventRequest) -> dto.Event:
+        event_id = request.event_id
+        if event_id is None:
+            while f"E{self._next_event:02d}" in self._events:
+                self._next_event += 1
+            event_id = f"E{self._next_event:02d}"
+            self._next_event += 1
+        purposes = [
+            purpose
+            for purpose in request.purposes
+            if all(purpose in fx.HEALTH_PURPOSES.get(attr, dto.Purpose) for attr in request.fields)
+        ]
         event = dto.Event(
-            id=f"E{self._next_event:02d}",
+            id=event_id,
             subject=request.subject,
             channel=request.channel,
             who=request.who,
@@ -196,36 +213,75 @@ class FakeEngine:
             text=request.text,
             fields=request.fields,
             derived_from=request.derived_from,
-            purposes=request.purposes,
+            purposes=purposes,
         )
-        self._next_event += 1
         self._events[event.id] = event
         return event
 
     def ingest(self, request: dto.EventRequest) -> dto.EventResponse:
         subject = request.subject
+        event_id = request.event_id
+        key = request.idempotency_key
+        if key is not None and key in self._idempotency_keys:
+            previous = self._ingested[self._idempotency_keys[key]]
+            if previous.event.subject != subject:
+                raise OperationConflict("Idempotency key is already in use")
+            if previous.event.id != event_id or previous.event.status == "shredded":
+                return previous
+
+        fingerprint = None
+        if event_id is not None:
+            fingerprint = sha256(
+                json.dumps(request.model_dump(mode="json"), sort_keys=True).encode()
+            ).digest()
+            if event_id in self._events:
+                if self._event_fingerprints.get(event_id) != fingerprint:
+                    raise OperationConflict("Event ID is already in use")
+                return self._ingested[event_id]
+
         if subject is not None:
             self._customer(subject)
-        key = (subject, request.idempotency_key) if request.idempotency_key is not None else None
-        if key is not None and key in self._ingested:
-            return self._ingested[key]
-
-        stored, blocked = self._filter_ingest(request)
+        parents = self._parent_ids(request)
+        stored, blocked = self._filter_ingest(request.model_copy(update={"derived_from": parents}))
         event = self._new_event(stored)
+        result = self._project_event(event, stored.purposes, blocked)
+        if fingerprint is not None:
+            self._event_fingerprints[event.id] = fingerprint
+        if key is not None:
+            self._idempotency_keys[key] = event.id
+        if fingerprint is not None or key is not None:
+            self._ingested[event.id] = result
+        return result
+
+    def _parent_ids(self, request: dto.EventRequest) -> list[str]:
+        parents = list(request.derived_from)
+        if request.source_ref is not None:
+            parents.append(request.source_ref)
+        parents = list(dict.fromkeys(parents))
+        for parent_id in parents:
+            parent = self._events.get(parent_id)
+            if parent is None or parent.subject != request.subject:
+                raise ResourceNotFound("A source event is unavailable for this subject")
+        return parents
+
+    def _project_event(
+        self, event: dto.Event, capture_purposes: list[dto.Purpose], blocked: int
+    ) -> dto.EventResponse:
         delta = dto.GraphDelta()
         conflicts: list[dto.Conflict] = []
         claims: list[dto.Claim] = []
+        subject = event.subject
         if subject is not None:
-            for attribute, value in stored.fields.items():
+            for attribute, value in event.fields.items():
                 old = self._current(subject, attribute)
                 basis = "stated"
-                if request.channel == "crm_import":
+                if event.channel == "crm_import":
                     basis = "system_record"
-                elif request.channel in dto.LookupTool:
+                elif event.channel in dto.LookupTool:
                     basis = "verified"
                 belief = fx.belief(subject, attribute, value, [fx.root(event, basis=basis)])
                 belief.purposes = [
-                    purpose for purpose in belief.purposes if purpose in event.purposes
+                    purpose for purpose in belief.purposes if purpose in capture_purposes
                 ]
                 if old and old.value == value and event.derived_from:
                     belief = old.model_copy(update={"mentions": old.mentions + 1})
@@ -241,12 +297,9 @@ class FakeEngine:
                 self._project(belief, valid_at=event.observed_at, tx_at=self._now)
                 claims.append(self._claim(event, belief))
                 delta.changed_beliefs.append(belief)
-        result = dto.EventResponse(
+        return dto.EventResponse(
             event=event, claims=claims, conflicts=conflicts, cascade=delta, blocked_count=blocked
         )
-        if key is not None:
-            self._ingested[key] = result
-        return result
 
     def _filter_ingest(self, request: dto.EventRequest) -> tuple[dto.EventRequest, int]:
         subject = request.subject
@@ -394,6 +447,8 @@ class FakeEngine:
             purposes=self._capture_purposes(subject, attribute),
         )
         result = self.ingest(request)
+        if not result.cascade.changed_beliefs:
+            raise OperationConflict("Feedback was blocked by the current memory policy")
         belief = result.cascade.changed_beliefs[0]
         for root in previous.roots if previous else ():
             alpha, beta = self._feedback.get(root.channel, (0, 0))
@@ -581,8 +636,8 @@ class FakeEngine:
             }
         else:
             attributes = live & {request.target}
-        if fx.HEALTH in attributes and fx.PROFILE in live:
-            attributes.add(fx.PROFILE)
+        if fx.HEALTH in attributes and fx.DIETARY_RESTRICTION in live:
+            attributes.add(fx.DIETARY_RESTRICTION)
 
         health_fixture = (
             subject == fx.LAYLA
@@ -639,7 +694,7 @@ class FakeEngine:
         if request.restrict_purpose is not None:
             attribute = request.target or "*"
             if attribute == fx.HEALTH:
-                attribute = "health:*"
+                attribute = "health_*"
             restriction = self.restrict(
                 subject, dto.RestrictRequest(attribute=attribute, purpose=request.restrict_purpose)
             ).restriction
@@ -737,10 +792,11 @@ class FakeEngine:
             for key, row in self._records.items()
             if row.subject != subject or row.attribute not in attributes
         }
-        for key, result in self._ingested.copy().items():
-            if result.event.id in events:
-                self._ingested[key] = dto.EventResponse(
-                    event=self._events[result.event.id],
+        for event_id in events:
+            self._event_fingerprints.pop(event_id, None)
+            if (result := self._ingested.get(event_id)) is not None:
+                self._ingested[event_id] = dto.EventResponse(
+                    event=self._events[event_id],
                     claims=[],
                     conflicts=[],
                     cascade=dto.GraphDelta(),
@@ -989,7 +1045,9 @@ class FakeEngine:
                 return fx.delivery_turn(baseline=baseline)
 
         attribute = (
-            fx.HEALTH if any(word in text for word in ("diabet", "health", "medical")) else "name"
+            fx.HEALTH
+            if any(word in text for word in ("diabet", "health", "medical"))
+            else "preferred_name"
         )
         if "address" in text:
             attribute = "delivery_address"
@@ -1127,7 +1185,7 @@ class FakeEngine:
             call = dto.LlmCall(
                 prompt=prompt,
                 hash=sha256(f"{receipt_id}:{prompt}".encode()).hexdigest(),
-                mode="replay",
+                mode="synthetic",
                 fallback=False,
                 latency_ms=0,
                 cost_usd=0,

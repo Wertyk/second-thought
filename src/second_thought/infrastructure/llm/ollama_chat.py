@@ -80,8 +80,14 @@ class OllamaChat:
             raise OllamaChatError("Invalid Ollama chat URL.") from None
 
         if self._local:
-            if url.scheme not in {"http", "https"} or not url.host or url.userinfo:
-                raise OllamaChatError("Invalid Ollama daemon URL.")
+            if (
+                url.scheme not in {"http", "https"}
+                or url.host not in {"localhost", "127.0.0.1", "::1"}
+                or url.userinfo
+            ):
+                raise OllamaChatError("Ollama daemon chat requires a loopback URL.")
+            if url.host == "localhost":
+                url = url.copy_with(host="127.0.0.1")
         else:
             if url != _DIRECT_URL:
                 raise OllamaChatError("Direct Ollama chat requires https://ollama.com/api/chat.")

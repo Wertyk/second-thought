@@ -14,13 +14,18 @@ class _EmbedResponse(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class EmbeddingHealth:
-    status: Literal["pending", "ok", "unavailable"]
+    status: Literal["pending", "ok", "unavailable", "wrong_dimension"]
     dimension: int | None = None
 
 
 class OllamaEmbeddingProbe:
     def __init__(
-        self, host: str, model: str, *, transport: httpx.BaseTransport | None = None
+        self,
+        host: str,
+        model: str,
+        *,
+        expected_dimension: int = 768,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         try:
             url = httpx.URL(host)
@@ -39,6 +44,7 @@ class OllamaEmbeddingProbe:
             host="127.0.0.1" if url.host == "localhost" else url.host, path="/api/embed"
         )
         self._model = model
+        self._expected_dimension = expected_dimension
         self._transport = transport
         self._health = EmbeddingHealth("pending")
 
@@ -60,8 +66,9 @@ class OllamaEmbeddingProbe:
                 (embedding,) = _EmbedResponse.model_validate_json(
                     response.content, strict=True
                 ).embeddings
-                if embedding:
-                    health = EmbeddingHealth("ok", dimension=len(embedding))
+                dimension = len(embedding)
+                status = "ok" if dimension == self._expected_dimension else "wrong_dimension"
+                health = EmbeddingHealth(status, dimension=dimension)
         except httpx.HTTPError, ValidationError:
             pass
         self._health = health

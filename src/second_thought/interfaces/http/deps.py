@@ -4,8 +4,15 @@ from typing import Annotated, cast
 
 from fastapi import Depends, HTTPException, Request
 
+from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine
 from second_thought.bootstrap import Runtime
+
+# The ledger slice returns a conflict for operations it does not yet support.
+ENGINE_ERRORS: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {
+    409: {"model": dto.ErrorResponse},
+    503: {"model": dto.ErrorResponse},
+}
 
 
 async def get_engine(request: Request) -> Engine:

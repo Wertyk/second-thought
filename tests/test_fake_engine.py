@@ -13,7 +13,7 @@ SUBJECTS = [LAYLA, "C-1002", "C-1003"]
 DEMO_NOW = datetime.fromisoformat("2026-12-06T09:00:00+03:00")
 STALE = {"delivery_address", "nearest_branch", "timezone", "currency"}
 FORGET_HEALTH = dto.ForgetRequest(
-    target="health:condition", restrict_purpose=dto.Purpose.RECOMMENDATIONS
+    target="health_condition", restrict_purpose=dto.Purpose.RECOMMENDATIONS
 )
 
 
@@ -44,7 +44,19 @@ def test_fake_seed_and_reset_are_deterministic() -> None:
     assert reset.now == DEMO_NOW
     assert engine.meta() == start
     assert chat(engine, "Please refund the dates box.") == before
-    assert engine.belief(LAYLA, "health:condition").candidates[0].state == dto.BeliefState.KNOWN
+    assert engine.belief(LAYLA, "health_condition").candidates[0].state == dto.BeliefState.KNOWN
+
+
+def test_generated_event_ids_skip_explicit_ids_and_reset_deterministically() -> None:
+    engine = fake()
+    request = dto.EventRequest(subject=LAYLA, channel="email", text="Synthetic event.")
+    explicit = request.model_copy(update={"event_id": "E18"})
+    assert engine.ingest(explicit).event.id == "E18"
+    assert engine.ingest(explicit).event.id == "E18"
+    assert engine.ingest(request).event.id == "E19"
+    assert engine.ingest(request).event.id == "E20"
+    engine.reset()
+    assert engine.ingest(request).event.id == "E18"
 
 
 def test_echo_shows_a_held_refund_and_the_baseline_comparison() -> None:
@@ -169,7 +181,7 @@ def test_forget_fixture_reports_counts_and_positive_control() -> None:
     assert receipt.erased == preview.counts
     assert receipt.synthetic
     assert receipt.restriction is not None
-    assert receipt.restriction.attribute == "health:*"
+    assert receipt.restriction.attribute == "health_*"
     report = engine.leak_probe(dto.LeakProbeRequest(subject=LAYLA))
     assert report == receipt.leak_probe
     assert report.leaked == 0
@@ -182,8 +194,8 @@ def test_forget_fixture_reports_counts_and_positive_control() -> None:
 
     inspector = engine.inspector(LAYLA, dto.InspectorQuery())
     assert {row.attribute: row.receipt_id for row in inspector.revoked} == {
-        "health:condition": receipt.id,
-        "recommendation_profile": receipt.id,
+        "health_condition": receipt.id,
+        "dietary_restriction": receipt.id,
     }
     assert "diabet" not in inspector.model_dump_json()
     assert "sugar-free maamoul" in inspector.model_dump_json()
@@ -196,7 +208,7 @@ def test_forgotten_fixture_stays_hidden_across_reads_and_reimport() -> None:
         subject=LAYLA,
         channel="whatsapp",
         verified=True,
-        fields={"health:condition": sentinel},
+        fields={"health_condition": sentinel},
         idempotency_key="health-update",
     )
     engine.ingest(request)
@@ -209,7 +221,7 @@ def test_forgotten_fixture_stays_hidden_across_reads_and_reimport() -> None:
         response.receipt,
         engine.inspector(LAYLA, dto.InspectorQuery()),
         engine.graph(LAYLA, history),
-        engine.as_of(LAYLA, dto.AsOfQuery(attribute="health:condition", valid_at=history.valid_at)),
+        engine.as_of(LAYLA, dto.AsOfQuery(attribute="health_condition", valid_at=history.valid_at)),
         engine.receipt(turn.receipt.id),
         engine.ingest(request),
     )

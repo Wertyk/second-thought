@@ -3,9 +3,9 @@
 from fastapi import APIRouter
 
 from second_thought.application import dto
-from second_thought.interfaces.http.deps import EngineDep
+from second_thought.interfaces.http.deps import ENGINE_ERRORS, EngineDep
 
-router = APIRouter(tags=["receipts"], responses={503: {"model": dto.ErrorResponse}})
+router = APIRouter(tags=["receipts"], responses=ENGINE_ERRORS)
 NOT_FOUND: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {404: {"model": dto.ErrorResponse}}
 
 

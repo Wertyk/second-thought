@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+project_prefix=$(git rev-parse --show-prefix)
+hooks_dir=$(git rev-parse --git-path hooks)
+mkdir -p "$hooks_dir"
+hook="$hooks_dir/pre-commit"
+launcher=$(mktemp "$hooks_dir/.second-thought-hook.XXXXXXXX")
+trap 'rm -f -- "$launcher"' EXIT
+
+# Quote the repository-relative prefix for the generated shell script.
+quoted_prefix=$(printf '%s' "$project_prefix" | sed "s/'/'\\\\''/g")
+{
+    printf "#!/bin/sh\nset -eu\nproject_prefix='%s'\n" "$quoted_prefix"
+    cat <<'HOOK'
+root=$(git rev-parse --show-toplevel)
+checker="$root/${project_prefix}scripts/pre-commit"
+if [ ! -f "$checker" ] || [ ! -x "$checker" ]; then
+    printf 'Second Thought pre-commit checker is missing or not executable: %s\n' "$checker" >&2
+    exit 1
+fi
+exec "$checker" "$@"
+HOOK
+} > "$launcher"
+
+if [ -L "$hook" ]; then
+    # Replace the previous installer's absolute symlink, including dangling links.
+    case $(readlink "$hook") in
+        /*/"${project_prefix}scripts/pre-commit") ;;
+        *) printf 'An existing hook occupies %s\n' "$hook" >&2; exit 1 ;;
+    esac
+elif [ -e "$hook" ]; then
+    if [ -f "$hook" ] && cmp -s "$launcher" "$hook"; then
+        chmod 755 "$hook"
+        printf 'Pre-commit hook already installed at %s\n' "$hook"
+        exit 0
+    fi
+    printf 'An existing hook occupies %s\n' "$hook" >&2
+    exit 1
+fi
+
+chmod 755 "$launcher"
+mv -f "$launcher" "$hook"
+printf 'Installed pre-commit hook at %s\n' "$hook"

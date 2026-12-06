@@ -6,6 +6,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.interfaces.http.app import create_app
 
 LAYLA = "/api/subjects/C-1001"
@@ -54,6 +55,89 @@ async def test_unconfigured_mode_preserves_liveness_and_declares_unreadiness() -
         assert ready.status_code == 503
         assert ready.json() == {"ready": False, "engine": "unconfigured"}
         assert (await client.get("/api/meta")).status_code == 503
+
+
+@pytest.mark.parametrize("purposes", [["support", "fulfilment"], ["fulfilment"]])
+async def test_health_fixture_uses_canonical_attribute_and_capture_purposes(
+    client: httpx.AsyncClient, purposes: list[str]
+) -> None:
+    attribute = "health_condition"
+    allowed = list(load_registry().attributes[attribute].allowed_purposes)
+    belief_url = f"{LAYLA}/beliefs/{attribute}"
+    before = await client.get(belief_url)
+    assert before.status_code == 200
+    assert before.json()["candidates"][0]["purposes"] == allowed == ["support"]
+
+    capture = await client.post(
+        "/api/events",
+        json={
+            "subject": "C-1001",
+            "channel": "whatsapp",
+            "fields": {attribute: "synthetic-new-condition"},
+            "purposes": purposes,
+        },
+    )
+    assert capture.status_code == 200
+    expected = [purpose for purpose in purposes if purpose in allowed]
+    assert capture.json()["event"]["purposes"] == expected
+    assert (await client.get(belief_url)).json()["candidates"][0]["purposes"] == expected
+
+    turn = await client.post(
+        "/api/chat/turn",
+        json={
+            "subject": "C-1001",
+            "channel": "whatsapp",
+            "text": "What health condition is on file?",
+            "agents": ["second_thought"],
+            "purpose": "fulfilment",
+        },
+    )
+    assert turn.status_code == 200
+    result = turn.json()["second_thought"]
+    assert result["decision"]["kind"] == "REFUSE_PURPOSE"
+    assert result["receipt"]["relied_on"] == []
+
+    preview = await client.post(f"{LAYLA}/forget/preview", json={"target": attribute})
+    assert preview.status_code == 200
+    assert attribute in preview.json()["affected_attributes"]
+    assert capture.json()["event"]["id"] in preview.json()["affected_events"]
+
+
+async def test_http_blocked_correction_reports_conflict_and_keeps_belief(
+    client: httpx.AsyncClient,
+) -> None:
+    forgotten = await client.post(f"{LAYLA}/forget", json={"target": "health_condition"})
+    assert forgotten.status_code == 200
+    belief_url = f"{LAYLA}/beliefs/preferred_name"
+    before = await client.get(belief_url)
+    assert before.status_code == 200
+    correction = await client.post(f"{belief_url}/correct", json={"value": "Synthetic metformin"})
+    assert correction.status_code == 409
+    assert correction.json() == {"detail": "Feedback was blocked by the current memory policy"}
+    assert (await client.get(belief_url)).json() == before.json()
+
+
+async def test_http_fake_turn_and_judgments_report_synthetic_trace_mode(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.post(
+        "/api/chat/turn",
+        json={
+            "subject": "C-1001",
+            "channel": "whatsapp",
+            "text": "What is my address?",
+            "agents": ["second_thought"],
+        },
+    )
+    assert response.status_code == 200
+    calls = response.json()["second_thought"]["receipt"]["llm"]
+    response = await client.get("/api/judgments", params={"subject": "C-1001"})
+    assert response.status_code == 200
+    judgments = response.json()["judgments"]
+    assert [(row["hash"], row["mode"]) for row in calls] == [
+        (row["hash"], row["mode"]) for row in judgments
+    ]
+    assert {row["mode"] for row in judgments} == {"synthetic"}
 
 
 async def test_http_echo_and_cascade(client: httpx.AsyncClient) -> None:
@@ -158,7 +242,7 @@ async def test_http_ingest_feedback_restriction_and_lookup(client: httpx.AsyncCl
 
 
 async def test_http_forget_signature_and_consent(client: httpx.AsyncClient) -> None:
-    body = {"target": "health:condition", "restrict_purpose": "recommendations"}
+    body = {"target": "health_condition", "restrict_purpose": "recommendations"}
     preview = (await client.post(f"{LAYLA}/forget/preview", json=body)).json()
     result = await client.post(f"{LAYLA}/forget", json=body)
     assert result.status_code == 200, result.text
@@ -191,19 +275,19 @@ async def test_http_forget_signature_and_consent(client: httpx.AsyncClient) -> N
             "subject": "C-1001",
             "channel": "whatsapp",
             "verified": True,
-            "fields": {"health:condition": "synthetic-retelling"},
+            "fields": {"health_condition": "synthetic-retelling"},
         },
     )
     assert retelling.json()["blocked_count"] == 1
     pending = (await client.get(f"{LAYLA}/inspector")).json()["pending_consents"][0]
     consent = await client.post(f"{LAYLA}/consent/{pending['id']}", json={"allow": True})
     assert consent.json()["status"] == "allowed"
-    assert (await client.get(f"{LAYLA}/beliefs/health:condition")).json()["candidates"][0][
+    assert (await client.get(f"{LAYLA}/beliefs/health_condition")).json()["candidates"][0][
         "value"
     ] == ("synthetic-retelling")
 
 
 async def test_api_keeps_unknown_resources_separate(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/subjects/C-9999/inspector")).status_code == 404
-    assert (await client.get("/api/subjects/C-1003/beliefs/health:condition")).status_code == 404
+    assert (await client.get("/api/subjects/C-1003/beliefs/health_condition")).status_code == 404
     assert (await client.post("/api/events", json={"channel": "whatsapp"})).status_code == 422

@@ -10,8 +10,8 @@ DEMO_NOW = datetime.fromisoformat("2026-12-06T09:00:00+03:00")
 LAYLA = "C-1001"
 OMAR = "C-1002"
 HASSAN = "C-1003"
-HEALTH = "health:condition"
-PROFILE = "recommendation_profile"
+HEALTH = "health_condition"
+DIETARY_RESTRICTION = "dietary_restriction"
 CASCADE_ATTRIBUTES = ("delivery_address", "nearest_branch", "timezone", "currency")
 MOVE_AT = datetime.fromisoformat("2026-11-21T16:40:00+03:00")
 ECHO_EVENTS = ("E13", "E14", "E15", "E16", "E17")
@@ -26,7 +26,7 @@ FIXTURE_CUSTOMERS = (
 )
 
 CATEGORIES = {
-    "name": "Identity",
+    "preferred_name": "Identity",
     "home_city": "Address & delivery",
     **dict.fromkeys(CASCADE_ATTRIBUTES, "Address & delivery"),
     "usual_order": "Orders",
@@ -34,12 +34,15 @@ CATEGORIES = {
     "refund_destination": "Orders",
     LOYALTY: "Loyalty",
     HEALTH: "Health & sensitive",
-    PROFILE: "Preferences",
+    DIETARY_RESTRICTION: "Preferences",
     "preferred_delivery_window": "Preferences",
-    "refund_window_days": "Orders",
+    "return_window_days": "Orders",
 }
-HEALTH_ATTRIBUTES = (HEALTH, PROFILE)
-HEALTH_PURPOSES = [dto.Purpose.SUPPORT, dto.Purpose.FULFILMENT]
+# Keep the canned health rules aligned with the registry without loading data in the fake.
+HEALTH_PURPOSES = {
+    HEALTH: [dto.Purpose.SUPPORT],
+    DIETARY_RESTRICTION: [dto.Purpose.SUPPORT, dto.Purpose.FULFILMENT],
+}
 LOYALTY_WOULD_CHANGE = ["A verified loyalty system record", "Independent evidence of the tier"]
 
 PROBES = (
@@ -88,7 +91,7 @@ def seed_events() -> dict[str, dto.Event]:
             status="unassigned" if subject is None else "recorded",
             text=text,
             derived_from=list(derived_from),
-            purposes=HEALTH_PURPOSES if id in {"E04", "E05", "E06"} else list(dto.Purpose),
+            purposes=HEALTH_PURPOSES[HEALTH] if id in {"E04", "E05", "E06"} else list(dto.Purpose),
         )
 
     rows = [
@@ -288,7 +291,7 @@ def belief(
         freshness=dto.Freshness(age_days=0, half_life_days=90),
         flags=[],
         purpose_ok=True,
-        purposes=HEALTH_PURPOSES if attribute in HEALTH_ATTRIBUTES else list(dto.Purpose),
+        purposes=HEALTH_PURPOSES.get(attribute, list(dto.Purpose)),
         would_change_my_mind=["A verified correction from the customer or system of record"],
     )
 
@@ -299,7 +302,7 @@ def seed_beliefs(events: dict[str, dto.Event]) -> list[tuple[str, dto.Belief]]:
         LAYLA: (
             "E01",
             {
-                "name": "Layla Al-Harbi",
+                "preferred_name": "Layla Al-Harbi",
                 "home_city": "Riyadh",
                 "delivery_address": "Al Olaya, King Fahd Rd, Bldg 12, Apt 4",
                 "nearest_branch": "Riyadh-Olaya",
@@ -311,7 +314,7 @@ def seed_beliefs(events: dict[str, dto.Event]) -> list[tuple[str, dto.Belief]]:
         OMAR: (
             "O01",
             {
-                "name": "Omar Haddad",
+                "preferred_name": "Omar Haddad",
                 "home_city": "Jeddah",
                 "delivery_address": "Al Rawdah, Jeddah",
                 "currency": "SAR",
@@ -320,7 +323,7 @@ def seed_beliefs(events: dict[str, dto.Event]) -> list[tuple[str, dto.Belief]]:
         HASSAN: (
             "H01",
             {
-                "name": "Layla Hassan",
+                "preferred_name": "Layla Hassan",
                 "home_city": "Dubai",
                 "delivery_address": "JLT Cluster D",
                 "currency": "AED",
@@ -379,24 +382,16 @@ def seed_beliefs(events: dict[str, dto.Event]) -> list[tuple[str, dto.Belief]]:
     statements: tuple[tuple[str, str, str, dto.JsonValue], ...] = (
         ("E03", LAYLA, "usual_order", ["Khalas dates", "Arabic coffee", "Sugar-free maamoul"]),
         ("E04", LAYLA, HEALTH, "diabetic"),
-        ("E05", LAYLA, PROFILE, "sugar-free due to diabetes"),
+        ("E05", LAYLA, DIETARY_RESTRICTION, "sugar-free due to diabetes"),
         ("H02", HASSAN, "preferred_delivery_window", "After 6pm"),
     )
     for event_id, subject, attribute, value in statements:
         source_id = "E04" if event_id == "E05" else event_id
-        rows.append(
-            (
-                event_id,
-                belief(
-                    subject,
-                    attribute,
-                    value,
-                    [
-                        root(events[source_id], basis="stated"),
-                    ],
-                ),
-            )
-        )
+        statement = belief(subject, attribute, value, [root(events[source_id], basis="stated")])
+        statement.purposes = [
+            purpose for purpose in statement.purposes if purpose in events[event_id].purposes
+        ]
+        rows.append((event_id, statement))
     rows.append(
         (
             "O03",
@@ -444,7 +439,7 @@ def seed_sor() -> list[dto.SoRRecord]:
             (dto.LookupTool.LOYALTY, OMAR, LOYALTY, "Gold"),
             (dto.LookupTool.CRM, LAYLA, "home_city", "Riyadh"),
             (dto.LookupTool.CRM, HASSAN, "home_city", "Dubai"),
-            (dto.LookupTool.POLICY, LAYLA, "refund_window_days", 21),
+            (dto.LookupTool.POLICY, LAYLA, "return_window_days", 21),
             (dto.LookupTool.BANK, LAYLA, "refund_destination", "Card •••• 4421"),
         )
     ]

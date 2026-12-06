@@ -1,6 +1,9 @@
 import asyncio
 import json
+from base64 import b64encode
 from functools import partial
+from pathlib import Path
+from secrets import token_bytes
 from threading import Event
 
 import httpx
@@ -26,19 +29,38 @@ def test_probe_refuses_urls_outside_loopback_http(host: str) -> None:
         OllamaEmbeddingProbe(host, "nomic-embed-text:v1.5")
 
 
+@pytest.fixture
+def embed_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EMBED_PROBE", "1")
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
+    monkeypatch.setenv("EMBED_MODEL", "nomic-embed-text:v1.5")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ST_MASTER_KEY", b64encode(token_bytes(32)).decode())
+    monkeypatch.delenv("EMBED_DIM", raising=False)
+
+
+@pytest.mark.usefixtures("embed_environment")
 @pytest.mark.parametrize(
-    ("upstream", "status", "dimension"),
+    ("upstream", "status", "dimension", "configured_dimension"),
     [
-        (httpx.Response(200, json={"embeddings": [[0.1] * 768]}), "ollama:ok", 768),
-        (httpx.Response(200, json={"embeddings": [[]]}), "ollama:unavailable", None),
-        (httpx.Response(200, json={"embeddings": [["0.1"]]}), "ollama:unavailable", None),
-        (httpx.Response(503), "ollama:unavailable", None),
+        (httpx.Response(200, json={"embeddings": [[0.1] * 768]}), "ollama:ok", 768, None),
+        (
+            httpx.Response(200, json={"embeddings": [[0.1] * 767]}),
+            "ollama:wrong_dimension",
+            767,
+            None,
+        ),
+        (httpx.Response(200, json={"embeddings": [[0.1] * 3]}), "ollama:ok", 3, 3),
+        (httpx.Response(200, json={"embeddings": [[]]}), "ollama:wrong_dimension", 0, None),
+        (httpx.Response(200, json={"embeddings": [["0.1"]]}), "ollama:unavailable", None, None),
+        (httpx.Response(503), "ollama:unavailable", None, None),
         (
             httpx.Response(307, headers={"location": "https://ollama.com/api/embed"}),
             "ollama:unavailable",
             None,
+            None,
         ),
-        (httpx.ReadTimeout("Ollama probe timed out"), "ollama:unavailable", None),
+        (httpx.ReadTimeout("Ollama probe timed out"), "ollama:unavailable", None, None),
     ],
 )
 def test_healthz_caches_one_background_startup_probe(
@@ -46,10 +68,10 @@ def test_healthz_caches_one_background_startup_probe(
     upstream: httpx.Response | httpx.ReadTimeout,
     status: str,
     dimension: int | None,
+    configured_dimension: int | None,
 ) -> None:
-    monkeypatch.setenv("EMBED_PROBE", "1")
-    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
-    monkeypatch.setenv("EMBED_MODEL", "nomic-embed-text:v1.5")
+    if configured_dimension is not None:
+        monkeypatch.setenv("EMBED_DIM", str(configured_dimension))
     release_probe = Event()
     requests: list[httpx.Request] = []
 
@@ -66,7 +88,7 @@ def test_healthz_caches_one_background_startup_probe(
     )
 
     async def verify_health() -> None:
-        transport = httpx.ASGITransport(app=create_app(engine_mode="fake"))
+        transport = httpx.ASGITransport(app=create_app(engine_mode="real"))
         async with (
             asyncio.timeout(3),
             httpx.AsyncClient(transport=transport, base_url="http://testserver") as client,

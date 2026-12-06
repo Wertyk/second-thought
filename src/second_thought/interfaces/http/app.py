@@ -12,7 +12,7 @@ from second_thought.interfaces.http.spa import mount_spa
 
 def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
     runtime = build_runtime(engine_mode)
-    app = FastAPI(title="Second Thought", version=runtime.health.version)
+    app = FastAPI(title="Second Thought", version=runtime.version)
     app.state.runtime = runtime
 
     @app.get("/healthz", response_model=dto.HealthResponse)
@@ -23,10 +23,10 @@ def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
         "/readyz", response_model=dto.ReadyResponse, responses={503: {"model": dto.ReadyResponse}}
     )
     async def readyz(response: Response) -> dto.ReadyResponse:
-        if runtime.engine is None:
+        ready = runtime.engine is not None
+        if not ready:
             response.status_code = 503
-            return dto.ReadyResponse(ready=False, engine="unconfigured")
-        return dto.ReadyResponse(ready=True, engine="fake")
+        return dto.ReadyResponse(ready=ready, engine=runtime.engine_mode)
 
     @app.exception_handler(ResourceNotFound)
     async def not_found(_request: Request, error: ResourceNotFound) -> JSONResponse:

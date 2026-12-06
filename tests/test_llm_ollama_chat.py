@@ -18,6 +18,18 @@ _SENTINEL = "synthetic-ollama-bearer-sentinel"
     [
         (
             "local_daemon",
+            None,
+            "deepseek-v4.1-flash:1017-cloud",
+            "http://127.0.0.1:11434/api/chat",
+        ),
+        (
+            "direct",
+            None,
+            "deepseek-v4.1-flash:1017",
+            "https://ollama.com/api/chat",
+        ),
+        (
+            "local_daemon",
             "deepseek-v4.1-flash",
             "deepseek-v4.1-flash:cloud",
             "http://127.0.0.1:11434/api/chat",
@@ -45,11 +57,13 @@ _SENTINEL = "synthetic-ollama-bearer-sentinel"
 def test_chat_uses_selected_endpoint_and_model(
     monkeypatch: pytest.MonkeyPatch,
     endpoint: Literal["local_daemon", "direct"],
-    configured_model: str,
+    configured_model: str | None,
     wire_model: str,
     wire_url: str,
 ) -> None:
     monkeypatch.setenv("OLLAMA_API_KEY", _SENTINEL)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_ENDPOINT", raising=False)
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
@@ -74,7 +88,14 @@ def test_chat_uses_selected_endpoint_and_model(
             },
         )
 
-    settings = Settings(_env_file=None, llm_endpoint=endpoint, llm_model=configured_model)
+    settings = (
+        Settings(_env_file=None)
+        if endpoint == "local_daemon" and configured_model is None
+        else Settings(_env_file=None, llm_endpoint=endpoint)
+    )
+    if configured_model is not None:
+        settings.llm_model = configured_model
+    assert settings.llm_endpoint == endpoint
     with OllamaChat(settings, transport=httpx.MockTransport(respond)) as client:
         result = client.chat(_MESSAGES, think=False, options={"temperature": 0})
 
@@ -178,3 +199,41 @@ def test_direct_chat_rejects_missing_key_and_off_origin_url(
         OllamaChat(
             Settings(_env_file=None, llm_endpoint="direct", llm_url="https://example.test/api/chat")
         )
+
+
+@pytest.mark.parametrize(
+    ("configured_url", "wire_url"),
+    [
+        ("http://127.0.0.1:12345/api/chat", "http://127.0.0.1:12345/api/chat"),
+        ("http://localhost:12345/api/chat", "http://127.0.0.1:12345/api/chat"),
+        ("http://[::1]:12345/api/chat", "http://[::1]:12345/api/chat"),
+    ],
+)
+def test_local_chat_accepts_loopback_with_custom_port(configured_url: str, wire_url: str) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == wire_url
+        return httpx.Response(200, json={"message": {"content": "response"}})
+
+    settings = Settings(_env_file=None, llm_endpoint="local_daemon", llm_url=configured_url)
+    with OllamaChat(settings, transport=httpx.MockTransport(respond)) as client:
+        assert client.chat(_MESSAGES).text == "response"
+
+
+@pytest.mark.parametrize(
+    ("llm_url", "ollama_host"),
+    [
+        ("https://example.test/api/chat", "http://127.0.0.1:11434"),
+        ("http://127.0.0.1.example.test:12345/api/chat", "http://127.0.0.1:11434"),
+        ("http://localhost@example.test/api/chat", "http://127.0.0.1:11434"),
+        ("https://ollama.com/api/chat", "http://192.0.2.1:12345"),
+    ],
+)
+def test_local_chat_rejects_remote_origins_before_request(llm_url: str, ollama_host: str) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("The daemon transport attempted an outbound request")
+
+    settings = Settings(
+        _env_file=None, llm_endpoint="local_daemon", llm_url=llm_url, ollama_host=ollama_host
+    )
+    with pytest.raises(OllamaChatError, match="requires a loopback URL"):
+        OllamaChat(settings, transport=httpx.MockTransport(respond))

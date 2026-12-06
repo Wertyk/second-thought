@@ -218,9 +218,13 @@ def test_verified_omar_and_unassigned_hassan_events() -> None:
     async def ingest() -> httpx.Response:
         transport = httpx.ASGITransport(app=create_app(engine_mode="fake"))
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            return await client.post("/api/events", json=unknown.model_dump(mode="json"))
+            # H03 already belongs to the canned fixture, so the import needs its own ID.
+            request = unknown.model_dump(mode="json")
+            assert (await client.post("/api/events", json=request)).status_code == 409
+            return await client.post("/api/events", json=request | {"event_id": "H03-import"})
 
     response = asyncio.run(ingest())
     assert response.status_code == 200
+    assert response.json()["event"]["id"] == "H03-import"
     assert response.json()["event"]["status"] == "unassigned"
     assert response.json()["claims"] == []

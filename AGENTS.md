@@ -36,8 +36,10 @@ API types are generated from the backend OpenAPI schema; never hand-edit `fronte
 
 ## Runtime facts
 
-- LLM: only Ollama **Cloud** models (default `deepseek-v4.1-flash`) via `https://ollama.com/api/chat` with
-  `Authorization: Bearer $OLLAMA_API_KEY`. No structured outputs in the cloud: prompt for JSON, validate with
+- LLM: development uses the local signed-in Ollama daemon with no API key. The default Ollama Cloud model
+  `deepseek-v4.1-flash:1017` is requested as `deepseek-v4.1-flash:1017-cloud` through the daemon. The optional
+  direct transport uses `https://ollama.com/api/chat` with `Authorization: Bearer $OLLAMA_API_KEY`.
+  No structured outputs in the cloud: prompt for JSON, validate with
   Pydantic, one repair retry, then a per-prompt fallback. Modes: `live`, `replay` (committed fixtures), `offline`.
   The LLM only proposes structure and words; every confidence number and decision comes from deterministic code.
 - Embeddings: **local** Ollama (`/api/embed`, model `nomic-embed-text:v1.5`) or the hashing fallback. Never cloud embeddings.

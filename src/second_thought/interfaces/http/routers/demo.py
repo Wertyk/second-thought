@@ -3,14 +3,10 @@
 from fastapi import APIRouter
 
 from second_thought.application import dto
-from second_thought.interfaces.http.deps import EngineDep
+from second_thought.interfaces.http.deps import ENGINE_ERRORS, EngineDep
 
-router = APIRouter(prefix="/api", responses={503: {"model": dto.ErrorResponse}})
+router = APIRouter(prefix="/api", responses=ENGINE_ERRORS)
 NOT_FOUND: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {404: {"model": dto.ErrorResponse}}
-ACTION_ERRORS: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {
-    **NOT_FOUND,
-    409: {"model": dto.ErrorResponse},
-}
 
 
 @router.get("/meta", response_model=dto.MetaResponse)
@@ -23,9 +19,7 @@ async def reset_session(engine: EngineDep) -> dto.ResetResponse:
     return engine.reset()
 
 
-@router.post(
-    "/clock", response_model=dto.ClockResponse, responses={409: {"model": dto.ErrorResponse}}
-)
+@router.post("/clock", response_model=dto.ClockResponse)
 async def clock(body: dto.ClockRequest, engine: EngineDep) -> dto.ClockResponse:
     return engine.clock(body)
 
@@ -45,12 +39,12 @@ async def chat_turn(body: dto.ChatTurnRequest, engine: EngineDep) -> dto.ChatTur
     return engine.chat_turn(body)
 
 
-@router.post("/actions/{id}/resume", response_model=dto.Action, responses=ACTION_ERRORS)
+@router.post("/actions/{id}/resume", response_model=dto.Action, responses=NOT_FOUND)
 async def resume_action(id: str, engine: EngineDep) -> dto.Action:
     return engine.resume(id)
 
 
-@router.post("/actions/{id}/cancel", response_model=dto.Action, responses=ACTION_ERRORS)
+@router.post("/actions/{id}/cancel", response_model=dto.Action, responses=NOT_FOUND)
 async def cancel_action(id: str, engine: EngineDep) -> dto.Action:
     return engine.cancel(id)
 

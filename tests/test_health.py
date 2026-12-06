@@ -1,10 +1,13 @@
 import asyncio
+from base64 import b64encode
 from importlib.metadata import version
 from pathlib import Path
+from secrets import token_bytes
 
 import httpx
 import pytest
 
+from second_thought.bootstrap import EngineMode
 from second_thought.interfaces.http.app import create_app
 
 
@@ -28,3 +31,41 @@ def test_healthz_uses_dotenv_and_reports_runtime_status(
         "llm_mode": "replay",
         "embedder": "unconfigured",
     }
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("fake", (200, "fake", "fake")),
+        ("real", (200, "unconfigured", "offline")),
+        ("unconfigured", (503, "unconfigured", "replay")),
+    ],
+)
+def test_runtime_reports_engine_and_embedder_modes_over_http(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: EngineMode,
+    expected: tuple[int, str, str],
+) -> None:
+    status, embedder, llm_mode = expected
+    monkeypatch.setenv("ENGINE", mode)
+    monkeypatch.setenv("EMBED_PROBE", "0")
+    monkeypatch.setenv("LLM_MODE", "replay")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ST_MASTER_KEY", b64encode(token_bytes(32)).decode())
+
+    async def verify() -> None:
+        transport = httpx.ASGITransport(app=create_app())
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            ready = await client.get("/readyz")
+            health = await client.get("/healthz")
+        assert ready.status_code == status
+        assert ready.json() == {"ready": mode != "unconfigured", "engine": mode}
+        assert health.status_code == 200
+        assert health.json() == {
+            "version": version("second-thought"),
+            "llm_mode": llm_mode,
+            "embedder": embedder,
+        }
+
+    asyncio.run(verify())

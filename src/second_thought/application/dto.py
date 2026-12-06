@@ -9,6 +9,7 @@ type Probability = Annotated[float, Field(ge=0, le=1)]
 type Count = Annotated[int, Field(ge=0)]
 type NonEmpty = Annotated[str, Field(min_length=1)]
 type LlmMode = Literal["live", "replay", "offline"]
+type LlmTraceMode = Literal["live", "replay", "offline", "synthetic"]
 type HealthLlmMode = Literal["live", "replay", "offline", "fake"]
 
 
@@ -72,7 +73,7 @@ class _RuntimeStatus(Contract):
 
 class HealthResponse(_RuntimeStatus):
     embedder_dimension: int | None = Field(
-        default=None, ge=1, exclude_if=lambda value: value is None
+        default=None, ge=0, exclude_if=lambda value: value is None
     )
 
 
@@ -213,7 +214,7 @@ class Excluded(Contract):
 class LlmCall(Contract):
     prompt: str
     hash: str
-    mode: LlmMode
+    mode: LlmTraceMode
     fallback: bool
     latency_ms: Count
     cost_usd: float = Field(ge=0)

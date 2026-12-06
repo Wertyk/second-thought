@@ -112,6 +112,17 @@ def test_committed_openapi_matches_current_schema() -> None:
     assert (ROOT / "openapi.json").read_text(encoding="utf-8") == expected, "Run make openapi"
 
 
+def test_all_engine_routes_declare_typed_operation_conflicts() -> None:
+    paths = create_app(engine_mode="unconfigured").openapi()["paths"]
+    # Every engine operation can raise OperationConflict in the ledger slice.
+    for path in paths.keys() - {"/healthz", "/readyz"}:
+        for operation in paths[path].values():
+            conflict = operation["responses"]["409"]
+            assert conflict["content"]["application/json"]["schema"] == {
+                "$ref": "#/components/schemas/ErrorResponse"
+            }
+
+
 def test_installed_cli_exports_identical_openapi(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -39,6 +39,7 @@ class _RuntimeSettings(Settings):
 class Runtime:
     version: str
     llm_mode: dto.HealthLlmMode
+    engine_mode: EngineMode
     engine: Engine | None
     embed_probe: OllamaEmbeddingProbe | None
 
@@ -55,7 +56,7 @@ class Runtime:
         return dto.HealthResponse(
             version=self.version,
             llm_mode=self.llm_mode,
-            embedder="unconfigured" if self.engine is None else "fake",
+            embedder="fake" if self.engine_mode == "fake" else "unconfigured",
         )
 
 
@@ -80,10 +81,18 @@ def build_runtime(engine_mode: EngineMode | None = None) -> Runtime:
 
     embed_probe = None
     if settings.embed_probe:
-        embed_probe = OllamaEmbeddingProbe(settings.ollama_host, settings.embed_model)
+        embed_probe = OllamaEmbeddingProbe(
+            settings.ollama_host, settings.embed_model, expected_dimension=settings.embed_dim
+        )
         embed_probe.start()
 
-    return Runtime(version=app_version, llm_mode=llm_mode, engine=engine, embed_probe=embed_probe)
+    return Runtime(
+        version=app_version,
+        llm_mode=llm_mode,
+        engine_mode=mode,
+        engine=engine,
+        embed_probe=embed_probe,
+    )
 
 
 def _ledger_engine(settings: Settings) -> LedgerEngine:

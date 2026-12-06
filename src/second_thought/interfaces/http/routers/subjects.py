@@ -5,12 +5,12 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from second_thought.application import dto
-from second_thought.interfaces.http.deps import EngineDep
+from second_thought.interfaces.http.deps import ENGINE_ERRORS, EngineDep
 
 router = APIRouter(
     prefix="/api/subjects/{id}",
     tags=["subjects"],
-    responses={404: {"model": dto.ErrorResponse}, 503: {"model": dto.ErrorResponse}},
+    responses={**ENGINE_ERRORS, 404: {"model": dto.ErrorResponse}},
 )
 
 
@@ -26,22 +26,14 @@ async def belief(id: str, attr: str, engine: EngineDep) -> dto.BeliefResponse:
     return engine.belief(id, attr)
 
 
-@router.post(
-    "/beliefs/{attr}/confirm",
-    response_model=dto.FeedbackResponse,
-    responses={409: {"model": dto.ErrorResponse}},
-)
+@router.post("/beliefs/{attr}/confirm", response_model=dto.FeedbackResponse)
 async def confirm(
     id: str, attr: str, engine: EngineDep, body: dto.ConfirmRequest | None = None
 ) -> dto.FeedbackResponse:
     return engine.confirm(id, attr, body if body is not None else dto.ConfirmRequest())
 
 
-@router.post(
-    "/beliefs/{attr}/correct",
-    response_model=dto.FeedbackResponse,
-    responses={409: {"model": dto.ErrorResponse}},
-)
+@router.post("/beliefs/{attr}/correct", response_model=dto.FeedbackResponse)
 async def correct(
     id: str, attr: str, body: dto.CorrectRequest, engine: EngineDep
 ) -> dto.FeedbackResponse:

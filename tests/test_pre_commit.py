@@ -89,6 +89,34 @@ def test_pre_commit_blocks_a_staged_synthetic_key_in_linked_worktree(linked_chec
     _assert_synthetic_key_is_blocked(linked_checkout)
 
 
+@pytest.mark.parametrize("legacy_symlink", [False, True])
+def test_linked_installation_survives_removal_of_installing_worktree(
+    checkout: Path, linked_checkout: Path, legacy_symlink: bool
+) -> None:
+    hook = checkout.parent / ".git/hooks/pre-commit"
+    hook.unlink()
+    if legacy_symlink:
+        hook.symlink_to(linked_checkout / "scripts/pre-commit")
+    subprocess.run(["make", "hooks"], cwd=linked_checkout, check=True)
+    assert hook.is_file()
+    assert not hook.is_symlink()
+    subprocess.run(
+        ["git", "worktree", "remove", linked_checkout.parent], cwd=checkout.parent, check=True
+    )
+    assert not linked_checkout.exists()
+    _assert_synthetic_key_is_blocked(checkout)
+
+
+def test_pre_commit_fails_closed_when_committing_worktree_checker_is_missing(
+    checkout: Path,
+) -> None:
+    (checkout / "scripts/pre-commit").unlink()
+    result = _commit(checkout.parent, "Try committing without the checker", "--allow-empty")
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert "Second Thought pre-commit checker is missing or not executable" in output
+
+
 def test_pre_commit_checks_the_staged_python_snapshot(checkout: Path) -> None:
     _stage_project(checkout)
 

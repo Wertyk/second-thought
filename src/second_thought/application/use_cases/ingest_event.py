@@ -149,16 +149,19 @@ class IngestEvent:
     def _record(self, request: dto.EventRequest, *, imported_at: datetime | None) -> LedgerEvent:
         if request.subject == "":
             raise OperationConflict("A subject identifier cannot be empty")
+        previous = None
         if request.idempotency_key is not None:
             previous = self._store.by_idempotency_key(request.idempotency_key)
             if previous is not None:
                 if previous.subject != request.subject:
                     raise OperationConflict("Idempotency key is already in use")
                 _check_import_time(previous, imported_at)
-                return previous
+                # Preserve key-based retries after shredding removes the payload.
+                if previous.id != request.event_id or previous.request is None:
+                    return previous
 
         if request.event_id is not None:
-            previous = self._store.get(request.event_id)
+            previous = previous or self._store.get(request.event_id)
             if previous is not None:
                 if (
                     previous.request is None

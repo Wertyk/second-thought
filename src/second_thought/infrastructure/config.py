@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,11 +22,12 @@ class Settings(BaseSettings):
     llm_endpoint: Literal["local_daemon", "direct"] = "local_daemon"
     ollama_api_key: SecretStr | None = None
     llm_url: str = "https://ollama.com/api/chat"
-    llm_model: str = "deepseek-v4.1-flash"
+    llm_model: str = "deepseek-v4.1-flash:1017"
     llm_input_usd_per_million_tokens: Decimal = Decimal("0.30")
     llm_output_usd_per_million_tokens: Decimal = Decimal("1.20")
     ollama_host: str = "http://127.0.0.1:11434"
     embed_model: str = "nomic-embed-text:v1.5"
+    embed_dim: PositiveInt = 768
     data_dir: Path = Path("var/data")
     demo_now: datetime | None = None
     st_master_key: SecretStr | None = None
