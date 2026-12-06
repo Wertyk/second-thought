@@ -52,6 +52,8 @@ API types are generated from the backend OpenAPI schema; never hand-edit `fronte
 - Frontend: pnpm, Biome, `tsc --noEmit` (strict), Vitest, Playwright for end-to-end tests.
 - Use the latest stable versions available at the time of the change; read current package docs rather than
   relying on memory of older APIs.
+- Never override package-manager supply-chain policies (pnpm `minimumReleaseAge`, lockfile integrity, build or
+  skills approvals). When the newest release is inside the policy window, use the newest release the policy allows.
 
 ## Tests
 
