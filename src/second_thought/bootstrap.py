@@ -2,7 +2,7 @@
 
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import cached_property
@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, cast, override
+from weakref import WeakValueDictionary
 
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
 from pydantic import AliasChoices, Field, SecretStr
@@ -100,6 +101,7 @@ from second_thought.infrastructure.session.pool import (
     RateLimits,
     Session,
     SessionCapacity,
+    SessionEnded,
     SessionPool,
     new_session_id,
 )
@@ -120,6 +122,7 @@ __all__ = [
     "ModelAdapters",
     "Session",
     "SessionCapacity",
+    "SessionEnded",
     "build_model_adapters",
     "build_runtime",
     "check_sqlite",
@@ -157,6 +160,7 @@ class Runtime:
     embed_probe: OllamaEmbeddingProbe | None
     model_loop: ModelLoop | None = None
     sandbox: _PublicSandbox | None = None
+    _fake_reports: dict[str, dto.LeakProbeResponse] = field(default_factory=dict)
 
     @cached_property
     def engine(self) -> Engine | None:
@@ -173,6 +177,29 @@ class Runtime:
     def start(self) -> None:
         if self.sandbox is not None:
             self.sandbox.pool.start()
+
+    def probe_report(
+        self, engine: Engine, request: dto.LeakProbeRequest, *, run: bool = False
+    ) -> dto.LeakProbeResponse:
+        if isinstance(engine, _SandboxLedger):
+            return engine.probe_report(request, run=run)
+        if request.receipt_id is not None:
+            receipt = engine.receipt(request.receipt_id)
+            if isinstance(receipt, dto.ForgetReceipt) and receipt.subject == request.subject:
+                return receipt.leak_probe
+            raise ResourceNotFound("Forget receipt is unavailable for this subject")
+        if run:
+            self._fake_reports[request.subject] = engine.leak_probe(request)
+        if (report := self._fake_reports.get(request.subject)) is not None:
+            return report
+        raise ResourceNotFound("No stored leak probe report for this subject")
+
+    def forget_probe_report(self, receipt: dto.ForgetReceipt) -> None:
+        if self.engine_mode == "fake":
+            self._fake_reports[receipt.subject] = receipt.leak_probe
+
+    def clear_fake_reports(self) -> None:
+        self._fake_reports.clear()
 
     def reap_sessions(self) -> None:
         if self.sandbox is not None:
@@ -206,10 +233,15 @@ class Runtime:
             return dto.ReadyResponse(
                 ready=self.engine_mode != "unconfigured", engine=self.engine_mode
             )
+        self.start()
         self.sandbox.probe()
         budget = self.sandbox.budget.daily_remaining(now=self.sandbox.now())
         mode = self.llm_mode
-        if mode == "live" and (budget <= 0 or self.sandbox.settings.llm_session_calls == 0):
+        if mode == "live" and (
+            budget <= 0
+            or self.sandbox.settings.llm_session_calls == 0
+            or self.sandbox.settings.session_llm_budget_usd == 0
+        ):
             mode = "replay"
         health = self.health
         return dto.ReadyResponse(
@@ -335,6 +367,8 @@ def build_runtime(
     settings = _runtime_settings()
     app_version = version("second-thought")
     mode = engine_mode or settings.engine
+    if settings.fly_proxy_ingress and mode != "real":
+        raise ValueError("Fly ingress requires the real session engine")
     engine_factory: Callable[[], Engine] | None = None
     llm_mode: dto.HealthLlmMode = settings.llm_mode
     loop = None
@@ -412,6 +446,32 @@ class _Seed:
         return session_master_key(self.master, "")
 
 
+class _SandboxLedger(LedgerEngine):
+    def probe_report(self, request: dto.LeakProbeRequest, *, run: bool) -> dto.LeakProbeResponse:
+        store = self._privacy.store
+        if request.receipt_id is not None:
+            receipt = store.receipt(request.receipt_id)
+            if receipt is not None and receipt.subject == request.subject:
+                return receipt.leak_probe
+            raise ResourceNotFound("Forget receipt is unavailable for this subject")
+        if run:
+            report = self.leak_probe(request)
+            head = store.previous_receipt()
+            self._probe_reports[request.subject] = (head.id if head else None, report)
+            return report
+        head = store.previous_receipt()
+        cached = self._probe_reports.get(request.subject)
+        if cached is not None and cached[0] == (head.id if head else None):
+            return cached[1]
+        if receipt := store.latest_probe_receipt(request.subject):
+            return receipt.leak_probe
+        raise ResourceNotFound("No stored leak probe report for this subject")
+
+    @cached_property
+    def _probe_reports(self) -> dict[str, tuple[str | None, dto.LeakProbeResponse]]:
+        return {}
+
+
 class _PublicSandbox:
     def __init__(
         self,
@@ -428,6 +488,7 @@ class _PublicSandbox:
         self._version = app_version
         self._lock = Lock()
         self._budget: SQLiteBudget | None = None
+        self._session_budgets: WeakValueDictionary[str, SessionBudget] = WeakValueDictionary()
         self._probe_started = False
 
     @property
@@ -438,6 +499,7 @@ class _PublicSandbox:
                     SQLiteDatabase(self.settings.data_dir / "global.db"),
                     daily_usd=self.settings.llm_daily_budget_usd,
                     session_calls=self.settings.llm_session_calls,
+                    session_usd=self.settings.session_llm_budget_usd,
                 )
             return self._budget
 
@@ -446,6 +508,16 @@ class _PublicSandbox:
             if self._models.embed_probe is not None and not self._probe_started:
                 self._models.embed_probe.start()
                 self._probe_started = True
+
+    def _session_budget(self, sid: str) -> SessionBudget:
+        ledger = self.budget
+        with self._lock:
+            if budget := self._session_budgets.get(sid):
+                return budget
+            # Reset replaces the engine while keeping the visitor's admission state.
+            budget = SessionBudget(ledger, sid, self.now)
+            self._session_budgets[sid] = budget
+            return budget
 
     @cached_property
     def cookie_secret(self) -> bytes:
@@ -506,7 +578,7 @@ class _PublicSandbox:
             runtime=_ModelRuntime(
                 self.settings,
                 self._models.loop,
-                SessionBudget(self.budget, sid, self.now),
+                self._session_budget(sid),
                 embed_probe=self._models.embed_probe,
             ),
             seeded=True,
@@ -771,7 +843,8 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
             }
         )
 
-    engine = LedgerEngine(
+    engine_type = _SandboxLedger if seeded else LedgerEngine
+    engine = engine_type(
         ingest,
         clock,
         beliefs,

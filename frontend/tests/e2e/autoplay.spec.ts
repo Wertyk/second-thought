@@ -15,7 +15,11 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
 
   const response = await page.request.get("/video/timeline.json");
   expect(response.ok()).toBe(true);
+  expect(response.headers()["content-type"]).toMatch(/^application\/json\b/);
   const segments = parseTimeline(await response.json());
+  expect([...new Set(segments.map(({ step }) => step))]).toEqual([
+    1, 2, 3, 4, 5, 6,
+  ]);
   const last = segments.at(-1);
   if (!last) throw new Error("Missing the final presenter segment");
   const duration = last.start_ms + last.duration_ms;

@@ -25,6 +25,10 @@ class SessionCapacity(Exception):
     """All sandbox slots are currently in use."""
 
 
+class SessionEnded(Exception):
+    """A signed visitor identity no longer has a sandbox."""
+
+
 @dataclass(slots=True)
 class Session:
     id: str
@@ -50,13 +54,15 @@ class SessionPool:
         self._create = create
         self._now = now
         self._lock = RLock()
+        self._startup_lock = RLock()
         self._sessions: OrderedDict[str, Session] = OrderedDict()
+        self._pending: OrderedDict[str, float] = OrderedDict()
         self._directory: Path | None = None
         self._owner: BinaryIO | None = None
         self._closed = False
 
     def start(self) -> None:
-        with self._lock:
+        with self._startup_lock:
             if self._closed:
                 raise RuntimeError("The session pool is closed")
             if self._directory is None:
@@ -64,7 +70,7 @@ class SessionPool:
 
     @property
     def template_path(self) -> Path:
-        with self._lock:
+        with self._startup_lock:
             self.start()
             assert self._directory is not None  # noqa: S101
             return self._directory / "template" / "ledger.st.db"
@@ -88,8 +94,9 @@ class SessionPool:
         self._directory, self._owner = directory, owner
 
     def _new_pair(self, sid: str) -> tuple[Path, Engine]:
-        template = self.template_path
-        directory = Path(mkdtemp(prefix=f"session-{sid}-", dir=template.parent.parent))
+        assert self._directory is not None  # noqa: S101
+        template = self._directory / "template" / "ledger.st.db"
+        directory = Path(mkdtemp(prefix=f"session-{sid}-", dir=self._directory))
         path = directory / "ledger.st.db"
         try:
             return path, self._create(template, path, sid)
@@ -97,19 +104,38 @@ class SessionPool:
             rmtree(directory)
             raise
 
-    def _get(self, sid: str) -> Session:
+    def page_identity(self, sid: str | None) -> str:
+        """Reserve an identity for a page's concurrent API requests without opening a DB."""
+        with self._lock:
+            now = self._now()
+            if sid is not None:
+                session = self._sessions.get(sid)
+                if session is not None and (session.requests or session.last_used > now - self.ttl):
+                    return sid
+                if self._pending.get(sid, 0) > now:
+                    return sid
+            while len(self._pending) >= self._cap:
+                self._pending.popitem(last=False)
+            sid = new_session_id()
+            self._pending[sid] = now + self.ttl
+            return sid
+
+    def _get(self, sid: str, *, issued: bool = False) -> Session:
         if _SESSION_ID.fullmatch(sid) is None:
             raise ValueError("Invalid session ID")
         with self._lock:
             now = self._now()
             self.reap()
             if (session := self._sessions.get(sid)) is None:
+                if issued and sid not in self._pending:
+                    raise SessionEnded
                 if len(self._sessions) >= self._cap:
                     oldest = next((s for s in self._sessions.values() if s.requests == 0), None)
                     if oldest is None:
                         raise SessionCapacity
                     self._drop(oldest)
                 path, engine = self._new_pair(sid)
+                self._pending.pop(sid, None)
                 session = self._sessions[sid] = Session(sid, path, engine, now)
             self._touch(session)
             return session
@@ -119,9 +145,10 @@ class SessionPool:
         self._sessions.move_to_end(session.id)
 
     @contextmanager
-    def lease(self, sid: str) -> Generator[Session]:
+    def lease(self, sid: str, *, issued: bool = False) -> Generator[Session]:
+        self.start()
         with self._lock:
-            session = self._get(sid)
+            session = self._get(sid, issued=issued)
             session.requests += 1
         try:
             yield session
@@ -131,6 +158,7 @@ class SessionPool:
                 self._touch(session)
 
     def engine_for_session(self, sid: str) -> Engine:
+        self.start()
         return self._get(sid).engine
 
     def reset(self, session: Session) -> Engine:
@@ -151,6 +179,8 @@ class SessionPool:
     def reap(self) -> None:
         with self._lock:
             cutoff = self._now() - self.ttl
+            while self._pending and next(iter(self._pending.values())) <= cutoff + self.ttl:
+                self._pending.popitem(last=False)
             for session in list(self._sessions.values()):
                 if session.requests == 0 and session.last_used <= cutoff:
                     self._drop(session)
@@ -162,9 +192,10 @@ class SessionPool:
             return len(self._sessions)
 
     def close(self) -> None:
-        with self._lock:
+        with self._startup_lock, self._lock:
             self._closed = True
             self._sessions.clear()
+            self._pending.clear()
             if self._directory is not None:
                 rmtree(self._directory)
                 self._directory = None

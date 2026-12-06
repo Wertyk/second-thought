@@ -4,14 +4,18 @@ import asyncio
 import sqlite3
 from base64 import b64encode
 from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from fcntl import LOCK_EX, LOCK_UN, flock
 from pathlib import Path
 from secrets import token_bytes
 from stat import S_IMODE
 from threading import Event
 from time import monotonic, sleep
+from tomllib import loads
 
 import httpx
 import pytest
@@ -24,6 +28,7 @@ from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault, session_master_key
 from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.sqlite.budget import SQLiteBudget
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 from second_thought.interfaces.http.app import create_app
 
@@ -77,6 +82,14 @@ def runtime(master: bytes, wall: FakeWall) -> Iterator[Runtime]:
         current.close()
 
 
+@pytest.fixture
+def spa_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    dist = tmp_path / "frontend" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text('<body><div id="root"></div></body>')
+
+
 def _sid(client: TestClient | httpx.AsyncClient | httpx.Response) -> str:
     return str(client.cookies[_COOKIE]).split(".")[0]
 
@@ -92,6 +105,7 @@ def _ok(response: httpx.Response) -> httpx.Response:
     return response
 
 
+@pytest.mark.usefixtures("spa_index")
 def test_signed_cookie_slides_and_rejects_tampering(runtime: Runtime, wall: FakeWall) -> None:
     with TestClient(create_app(runtime=runtime), base_url="https://testserver") as client:
         response = _ok(client.get("/api/meta"))
@@ -109,28 +123,47 @@ def test_signed_cookie_slides_and_rejects_tampering(runtime: Runtime, wall: Fake
 
         last = client.cookies[_COOKIE]
         tampered = last[:-1] + ("0" if last[-1] != "0" else "1")
-        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={tampered}"}))
+        denied = client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={tampered}"})
+        assert denied.status_code == 409
+        response = _ok(client.get("/", headers={"Cookie": f"{_COOKIE}={tampered}"}))
         assert _sid(response) != original
 
         wall.advance(timedelta(minutes=121))
-        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={last}"}))
+        denied = client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={last}"})
+        assert denied.status_code == 409
+        response = _ok(client.get("/", headers={"Cookie": f"{_COOKIE}={last}"}))
         assert _sid(response) != original
+        assert "Your previous demo session ended" in response.text
 
 
-def test_development_cookie_key_is_private_and_reused(
+@pytest.mark.usefixtures("spa_index")
+def test_return_after_restart_requires_new_identity_and_announces_restored_seed(
     master: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("SESSION_SECRET")
     key = Path("var/dev_session.key")
-    with TestClient(create_app(engine_mode="real")) as client:
+    with TestClient(create_app(engine_mode="real"), base_url="https://demo.test") as client:
         response = _ok(client.get("/api/meta"))
-        signed_cookie = response.cookies[_COOKIE]
+        original = _sid(response)
+        _ok(client.post(f"{_SUBJECT}/forget", json={"target": "health_condition"}))
+        assert "diabet" not in _ok(client.get(f"{_SUBJECT}/inspector")).text.lower()
+        signed_cookie = client.cookies[_COOKIE]
         assert S_IMODE(key.stat().st_mode) == 0o600
+        original_key = key.read_bytes()
 
-    with TestClient(create_app(engine_mode="real")) as client:
-        response = _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={signed_cookie}"}))
-        assert _sid(response) == signed_cookie.split(".")[0]
+    with TestClient(create_app(engine_mode="real"), base_url="https://demo.test") as client:
+        client.cookies.set(_COOKIE, signed_cookie, domain="demo.test")
+        stale = client.get(f"{_SUBJECT}/inspector")
+        assert stale.status_code == 409
+        assert "Reload the page" in stale.json()["detail"]
+        assert "Set-Cookie" not in stale.headers
+        page = _ok(client.get("/"))
+        assert "Your previous demo session ended" in page.text
+        assert "original sample data" in page.text
+        assert _sid(page) != original
+        assert "diabet" in _ok(client.get(f"{_SUBJECT}/inspector")).text.lower()
+        assert key.read_bytes() == original_key
 
 
 def _seed_envelope(path: Path) -> tuple[str, bytes]:
@@ -254,6 +287,7 @@ def test_reset_recreates_both_files_and_resets_clock(runtime: Runtime) -> None:
         assert _ok(client.get(f"{_SUBJECT}/inspector")).json() == before
 
 
+@pytest.mark.usefixtures("spa_index")
 def test_on_demand_janitor_evicts_lru_and_expires_idle_pairs(
     master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -272,6 +306,11 @@ def test_on_demand_janitor_evicts_lru_and_expires_idle_pairs(
         assert not path_b.parent.exists()
         assert path_a.exists()
         assert _ok(client.get("/readyz")).json()["active_sessions"] == 2
+        returning = {"Cookie": f"{_COOKIE}={b.cookies[_COOKIE]}"}
+        assert client.get("/api/meta", headers=returning).status_code == 409
+        renewed = _ok(client.get("/", headers=returning))
+        assert _sid(renewed) != _sid(b)
+        assert "Your previous demo session ended" in renewed.text
 
         path_c = _path(runtime, c)
         wall.advance(timedelta(minutes=2))
@@ -290,7 +329,7 @@ def test_lifespan_janitor_expires_pairs_without_a_request(
         path = _path(runtime, client)
         wall.advance(timedelta(hours=2))
         deadline = monotonic() + 2
-        while path.exists() and monotonic() < deadline:
+        while path.parent.exists() and monotonic() < deadline:
             sleep(0.01)
         assert not path.parent.exists()
 
@@ -353,6 +392,69 @@ def test_rate_limits_chat_and_writes_per_session_and_ip(
         runtime.close()
 
 
+def test_fly_config_declares_real_replay_and_secure_ingress() -> None:
+    config = loads(Path("fly.toml").read_text())
+    assert config["env"]["ENGINE"] == "real"
+    assert config["env"]["LLM_MODE"] == "replay"
+    assert config["env"]["SESSION_COOKIE_SECURE"] == "true"
+    assert config["env"]["FLY_PROXY_INGRESS"] == "true"
+    assert config["http_service"]["force_https"] is True
+
+
+def test_fly_ingress_uses_visitor_ip_and_requires_secure_session_cookies(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FLY_PROXY_INGRESS", "true")
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
+    monkeypatch.setenv("WRITE_RATE_PER_IP", "1")
+    runtime = build_runtime("real", now=wall.now)
+    app = create_app(runtime=runtime)
+
+    async def verify() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("172.19.0.2", 9000)),
+            base_url="http://testserver",
+        ) as client:
+            redirect = await client.get(
+                "/api/meta/",
+                headers={"Fly-Client-IP": "192.0.2.1", "X-Forwarded-Proto": "https"},
+            )
+            assert redirect.status_code == 307
+            assert redirect.headers["Location"] == "https://testserver/api/meta"
+            for visitor in ("192.0.2.1", "2001:db8::2"):
+                allowed = _ok(
+                    await client.post(
+                        "/api/session/reset",
+                        headers={"Fly-Client-IP": visitor, "X-Forwarded-Proto": "https"},
+                    )
+                )
+                assert {"Secure", "HttpOnly", "SameSite=lax", "Max-Age=7200"} <= set(
+                    allowed.headers["Set-Cookie"].split("; ")
+                )
+            blocked = await client.post(
+                "/api/session/reset",
+                headers={"Fly-Client-IP": "192.0.2.1", "X-Forwarded-For": "192.0.2.3"},
+            )
+            assert blocked.status_code == 429
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("fdaa::5", 9000)),
+            base_url="http://testserver",
+        ) as client:
+            first = _ok(await client.post("/api/session/reset"))
+            assert "Secure" in first.headers["Set-Cookie"].split("; ")
+            forged = await client.post(
+                "/api/session/reset",
+                headers={"Fly-Client-IP": "192.0.2.3", "X-Forwarded-Proto": "https"},
+            )
+            assert forged.status_code == 429
+
+    try:
+        asyncio.run(verify())
+    finally:
+        runtime.close()
+
+
 def test_length_limits_reject_oversized_chat_events_and_bodies(
     master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -394,6 +496,32 @@ def test_healthz_is_io_free_and_readyz_counts_sessions(runtime: Runtime, tmp_pat
     asyncio.run(verify())
 
 
+@pytest.mark.usefixtures("spa_index")
+def test_landing_and_health_serve_while_template_is_preparing(
+    runtime: Runtime, tmp_path: Path
+) -> None:
+    sandboxes = tmp_path / "sandboxes"
+    sandboxes.mkdir()
+    served: Future[tuple[httpx.Response, httpx.Response]] = Future()
+
+    def visit() -> None:
+        with TestClient(create_app(runtime=runtime)) as client:
+            served.set_result((client.get("/"), client.get("/healthz")))
+
+    with (sandboxes / ".startup.lock").open("a+b") as lock, ThreadPoolExecutor() as workers:
+        flock(lock, LOCK_EX)
+        visit_done = workers.submit(visit)
+        try:
+            page, health = served.result(timeout=3)
+            assert 'id="root"' in _ok(page).text
+            assert _COOKIE in page.cookies
+            _ok(health)
+            assert not list(sandboxes.glob("runtime-*"))
+        finally:
+            flock(lock, LOCK_UN)
+        visit_done.result(timeout=5)
+
+
 @pytest.fixture
 def live_model(master: bytes, monkeypatch: pytest.MonkeyPatch) -> Callable[[int], list[bytes]]:
     monkeypatch.setenv("LLM_MODE", "live")
@@ -425,6 +553,75 @@ def _extraction_response(output_tokens: int = 5) -> httpx.Response:
     )
 
 
+def test_probe_get_only_reads_completed_reports_and_post_leaves_other_visitors_responsive(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.01")
+    monkeypatch.setenv("WRITE_RATE_PER_SESSION", "1")
+    entered, release = Event(), Event()
+    attempts: list[str] = []
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.url.path)
+        if not entered.is_set():
+            entered.set()
+            assert await asyncio.to_thread(release.wait, 8)
+        return _extraction_response()
+
+    monkeypatch.setattr(
+        "httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream)
+    )
+    runtime = build_runtime("real", now=wall.now)
+    transport = httpx.ASGITransport(app=create_app(runtime=runtime))
+    payload = {"subject": "C-1001"}
+
+    async def verify() -> None:
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as first,
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as second,
+            asyncio.TaskGroup() as group,
+        ):
+            _ok(await first.get("/api/meta"))
+            _ok(await second.get("/api/meta"))
+
+            async def missing_report() -> None:
+                missing = await second.get("/api/leak-probe", params=payload)
+                assert missing.status_code == 404
+
+            pending = group.create_task(first.post("/api/leak-probe", json=payload))
+            try:
+                assert await asyncio.to_thread(entered.wait, 4)
+                async with asyncio.timeout(3):
+                    _ok(await second.get("/healthz"))
+                    await missing_report()
+                    _ok(await second.post("/api/clock", json={"advance_seconds": 1}))
+                assert not pending.done()
+                assert (await first.post("/api/leak-probe", json=payload)).status_code == 429
+            finally:
+                release.set()
+        completed = _ok(pending.result())
+        assert dto.LeakProbeResponse.model_validate(completed.json()).total == 12
+        assert attempts
+        # A fresh connection with the same signed cookie can only read the stored report.
+        count = len(attempts)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={_COOKIE: first.cookies[_COOKIE]},
+        ) as returning:
+            assert (
+                _ok(await returning.get("/api/leak-probe", params=payload)).json()
+                == completed.json()
+            )
+        assert len(attempts) == count
+
+    try:
+        asyncio.run(verify())
+    finally:
+        runtime.close()
+
+
 def test_visitor_call_cap_uses_replay_after_reset_without_affecting_another_visitor(
     live_model: Callable[[int], list[bytes]], wall: FakeWall, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -453,6 +650,60 @@ def test_visitor_call_cap_uses_replay_after_reset_without_affecting_another_visi
         assert len(requests) == 2
 
 
+def test_visitor_dollar_cap_pauses_model_without_consuming_another_visitors_allowance(
+    live_model: Callable[[int], list[bytes]], wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_INPUT_USD_PER_MILLION_TOKENS", "0")
+    monkeypatch.setenv("LLM_OUTPUT_USD_PER_MILLION_TOKENS", "1")
+    monkeypatch.setenv("SESSION_LLM_BUDGET_USD", "0.0014")
+    requests = live_model(900)
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        _ok(client.post("/api/events", json=_NOTE))
+        assert len(requests) == 1
+        paused_turn = _ok(client.post("/api/events", json=_NOTE))
+        assert dto.EventResponse.model_validate(paused_turn.json())
+        assert len(requests) == 1
+        paused = _ok(client.get("/api/meta")).json()
+        assert paused["live_model_paused"]
+        assert paused["llm_mode"] == "replay"
+        assert paused["daily_budget_remaining_usd"] > 0
+        _ok(client.post("/api/session/reset"))
+        assert _ok(client.get("/api/meta")).json()["live_model_paused"]
+        other = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        assert not other.json()["live_model_paused"]
+        _ok(
+            client.post(
+                "/api/events",
+                headers={"Cookie": f"{_COOKIE}={other.cookies[_COOKIE]}"},
+                json=_NOTE,
+            )
+        )
+        assert len(requests) == 2
+
+
+def test_session_budget_counts_concurrent_reservations_and_settled_cost_across_days(
+    tmp_path: Path, wall: FakeWall
+) -> None:
+    path = tmp_path / "global.db"
+    ledgers = [
+        SQLiteBudget(
+            SQLiteDatabase(path), daily_usd=Decimal("3"), session_calls=5, session_usd=Decimal("1")
+        )
+        for _ in range(2)
+    ]
+
+    def reserve(ledger: SQLiteBudget) -> str | None:
+        return ledger.reserve("visitor", Decimal("0.75"), now=wall.now())
+
+    with ThreadPoolExecutor() as workers:
+        (reservation,) = [row for row in workers.map(reserve, ledgers) if row is not None]
+    ledgers[0].settle(reservation, Decimal("0.6"))
+    wall.advance(timedelta(days=1))
+    assert ledgers[1].remaining("visitor", now=wall.now()) == Decimal("0.4")
+    assert reserve(ledgers[1]) is None
+    assert ledgers[0].remaining("other", now=wall.now()) == Decimal("1")
+
+
 def test_daily_budget_persists_in_global_db_and_rolls_over_at_server_midnight(
     live_model: Callable[[int], list[bytes]],
     wall: FakeWall,
@@ -462,6 +713,7 @@ def test_daily_budget_persists_in_global_db_and_rolls_over_at_server_midnight(
     monkeypatch.setenv("LLM_INPUT_USD_PER_MILLION_TOKENS", "0")
     monkeypatch.setenv("LLM_OUTPUT_USD_PER_MILLION_TOKENS", "1")
     monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.0009")
+    monkeypatch.setenv("SESSION_TTL_MINUTES", "1440")
     requests = live_model(900)
     with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
         _ok(client.post("/api/events", json=_NOTE))

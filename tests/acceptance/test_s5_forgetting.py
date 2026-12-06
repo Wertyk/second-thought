@@ -79,6 +79,10 @@ async def test_http_preview_is_byte_read_only_and_receipt_verifies(
     assert executed.status_code == 200
     receipt = dto.ForgetResponse.model_validate(executed.json()).receipt
     assert receipt.erased == preview.counts.model_copy(update={"fts_rebuilt": True})
+    assert receipt.leak_probe.status == "passed"
+    assert receipt.leak_probe.total == 12
+    assert receipt.leak_probe.leaked == 0
+    assert receipt.leak_probe.positive_control == 8
     assert receipt.id
     assert (await client.get(f"/api/receipts/{receipt.id}")).json() == executed.json()["receipt"]
     assert (

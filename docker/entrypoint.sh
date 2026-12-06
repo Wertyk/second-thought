@@ -22,27 +22,16 @@ stop_children() {
 trap stop_children EXIT
 trap 'exit 0' TERM INT
 
-ollama serve &
-ollama_pid=$!
-if ! timeout 20s curl --noproxy '*' -fs --retry 20 --retry-connrefused --retry-delay 1 \
-    --max-time 1 --output /dev/null "$OLLAMA_HOST/api/version"; then
-    echo "Ollama did not become ready within 20 seconds." >&2
-    exit 1
-fi
+case "${EMBED_PROBE:-0}:${LLM_MODE:-replay}" in
+    1:*|true:*|True:*|*:live)
+        ollama serve &
+        ollama_pid=$!
+        ;;
+esac
 
-# Empty input loads the model. The API startup probe checks a real vector.
-if ! curl --noproxy '*' -fs --max-time 8 --output /dev/null \
-    --variable '%EMBED_MODEL' --expand-json '{"model":{{EMBED_MODEL:json}},"input":""}' \
-    "$OLLAMA_HOST/api/embed"; then
-    echo "Ollama model warmup failed; starting the API." >&2
-fi
-
+# Fly's HTTP service reaches this IPv4 listener. Binding to IPv6 would expose it to 6PN.
 uvicorn second_thought.interfaces.http.app:create_app --factory \
-    --host 0.0.0.0 --port 8080 --workers 1 --proxy-headers &
+    --host 0.0.0.0 --port 8080 --workers 1 --no-proxy-headers &
 uvicorn_pid=$!
 
-if kill -0 "$ollama_pid" 2>/dev/null && kill -0 "$uvicorn_pid" 2>/dev/null; then
-    wait -n "$ollama_pid" "$uvicorn_pid" || true
-fi
-echo "Ollama or uvicorn exited." >&2
-exit 1
+wait "$uvicorn_pid"

@@ -29,21 +29,27 @@ async def _janitor(runtime: Runtime) -> None:
             _LOG.warning("Could not remove expired visitor sandboxes. Will retry.")
 
 
+async def _prepare_sandbox(runtime: Runtime) -> None:
+    try:
+        await run_in_threadpool(runtime.start)
+    except Exception:
+        _LOG.error("Could not prepare the visitor template. The next API request will retry.")
+
+
 def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None = None) -> FastAPI:
     runtime = runtime or build_runtime(engine_mode)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        prepare = asyncio.create_task(_prepare_sandbox(runtime))
+        janitor = asyncio.create_task(_janitor(runtime))
         try:
-            await run_in_threadpool(runtime.start)
-            janitor = asyncio.create_task(_janitor(runtime))
-            try:
-                yield
-            finally:
-                janitor.cancel()
-                with suppress(asyncio.CancelledError):
-                    await janitor
+            yield
         finally:
+            janitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await janitor
+            await prepare
             await run_in_threadpool(runtime.close)
 
     app = FastAPI(

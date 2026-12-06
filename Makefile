@@ -93,12 +93,15 @@ hooks:
 llm-smoke:
 	$(UV_RUN) second-thought llm-smoke
 
-.PHONY: docker-build docker-run deploy
+.PHONY: docker-build docker-run docker-smoke deploy
 docker-build:
 	docker build -t second-thought .
 
 docker-run:
 	docker run --rm -p 8080:8080 second-thought
+
+docker-smoke: docker-build
+	$(UV_RUN) --offline --no-env-file python -m tests.docker_smoke
 
 deploy:
 	fly deploy --ha=false

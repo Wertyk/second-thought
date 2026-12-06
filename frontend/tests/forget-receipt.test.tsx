@@ -212,8 +212,10 @@ test.each([
     hygiene: { ...receipt.hygiene, storage_hits: null },
     leak_probe: { ...receipt.leak_probe, status },
   });
+  const section = within(screen.getByRole("region", { name: "Leak probes" }));
+  expect(section.queryByText("Passed", { exact: true })).toBeNull();
   const table = within(
-    screen.getByRole("table", { name: "Leak-probe results" }),
+    section.getByRole("table", { name: "Leak-probe results" }),
   );
   expect(
     table.getByRole("row", { name: /Synthetic probe 1\?/ }).textContent,

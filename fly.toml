@@ -3,9 +3,12 @@ primary_region = "fra"
 swap_size_mb = 512
 
 [env]
-  ENGINE = "fake"
+  ENGINE = "real"
+  FLY_PROXY_INGRESS = "true"
+  SESSION_COOKIE_SECURE = "true"
   DATA_DIR = "/data"
   EMBED_MODEL = "nomic-embed-text:v1.5"
+  EMBED_PROBE = "0"
   LLM_MODE = "replay"
   DEMO_NOW = "2026-12-06T09:00:00+03:00"
 

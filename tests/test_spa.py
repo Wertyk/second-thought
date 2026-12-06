@@ -31,12 +31,14 @@ async def test_spa_serves_assets_and_falls_back_to_index(
             response = await client.get(path)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/html")
-            assert response.text == index
+            assert response.text.startswith(index)
+            assert "Synthetic data · Development fake engine" in response.text
 
         asset = await client.get("/assets/app.js")
         assert asset.status_code == 200
         assert asset.text == javascript
         assert (await client.get("/assets/missing.js")).status_code == 404
+        assert (await client.get("/video/timeline.json")).status_code == 404
         assert (await client.get("/api/meta")).json()["engine"] == "fake"
         assert (await client.get("/healthz")).status_code == 200
         assert (await client.get("/readyz")).json()["ready"] is True

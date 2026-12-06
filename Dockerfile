@@ -5,6 +5,7 @@ COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml 
 RUN pnpm install --frozen-lockfile
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src ./src
+COPY frontend/public ./public
 RUN pnpm build
 
 FROM ollama/ollama:0.40.21 AS ollama
@@ -50,10 +51,10 @@ ENV UV_PYTHON_PREFERENCE=only-managed \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_NO_CACHE=1 \
     PATH="/opt/venv/bin:${PATH}" \
-    ENGINE=fake \
+    ENGINE=real \
     DATA_DIR=/data \
     EMBED_MODEL=nomic-embed-text:v1.5 \
-    EMBED_PROBE=1 \
+    EMBED_PROBE=0 \
     LLM_MODE=replay \
     DEMO_NOW=2026-12-06T09:00:00+03:00
 WORKDIR /app
@@ -64,6 +65,7 @@ RUN uv python install 3.15 \
     && second-thought selfcheck --build \
     && mkdir -p /data
 COPY data ./data
+COPY eval/results ./eval/results
 COPY --from=frontend /frontend/dist ./frontend/dist
 COPY --from=models /opt/ollama/models /opt/ollama/models
 COPY --chmod=755 docker/entrypoint.sh ./docker/entrypoint.sh

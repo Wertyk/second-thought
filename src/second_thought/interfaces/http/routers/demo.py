@@ -30,7 +30,9 @@ def reset_session(request: Request, engine: EngineDep) -> dto.ResetResponse:
     if sandbox is not None and session is not None:
         meta = sandbox.pool.reset(session).meta()
         return dto.ResetResponse(now=meta.now, customers=meta.customers)
-    return engine.reset()
+    result = engine.reset()
+    request_runtime(request).clear_fake_reports()
+    return result
 
 
 @router.post("/clock", response_model=dto.ClockResponse, responses=WRITE_ERRORS)

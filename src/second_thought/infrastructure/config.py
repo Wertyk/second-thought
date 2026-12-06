@@ -36,12 +36,14 @@ class Settings(BaseSettings):
     st_master_key: SecretStr | None = None
     st_signing_key: SecretStr | None = None
     session_secret: SecretStr | None = None
+    session_cookie_secure: bool = False
+    fly_proxy_ingress: bool = False
     llm_daily_budget_usd: Annotated[Decimal, Field(ge=0)] = Field(
         default=Decimal("0"),
         validation_alias=AliasChoices("llm_daily_budget_usd", "daily_llm_budget_usd"),
     )
     llm_session_calls: NonNegativeInt = 40
-    session_llm_budget_usd: Decimal = Decimal("0")
+    session_llm_budget_usd: Annotated[Decimal, Field(ge=0)] = Decimal("0.10")
     session_cap: PositiveInt = 150
     session_ttl_minutes: PositiveInt = 120
     rate_window_seconds: PositiveInt = 600

@@ -2,10 +2,15 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from second_thought.application import dto
-from second_thought.interfaces.http.deps import ENGINE_ERRORS, WRITE_ERRORS, EngineDep
+from second_thought.interfaces.http.deps import (
+    ENGINE_ERRORS,
+    WRITE_ERRORS,
+    EngineDep,
+    request_runtime,
+)
 
 router = APIRouter(
     prefix="/api/subjects/{id}",
@@ -46,8 +51,12 @@ def forget_preview(id: str, body: dto.ForgetRequest, engine: EngineDep) -> dto.F
 
 
 @router.post("/forget", response_model=dto.ForgetResponse, responses=WRITE_ERRORS)
-def forget(id: str, body: dto.ForgetRequest, engine: EngineDep) -> dto.ForgetResponse:
-    return engine.forget(id, body)
+def forget(
+    id: str, body: dto.ForgetRequest, engine: EngineDep, request: Request
+) -> dto.ForgetResponse:
+    result = engine.forget(id, body)
+    request_runtime(request).forget_probe_report(result.receipt)
+    return result
 
 
 @router.post("/restrict", response_model=dto.RestrictionResponse, responses=WRITE_ERRORS)

@@ -11,10 +11,18 @@ from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 
 
 class SQLiteBudget(BudgetGuard):
-    def __init__(self, database: SQLiteDatabase, *, daily_usd: Decimal, session_calls: int) -> None:
+    def __init__(
+        self,
+        database: SQLiteDatabase,
+        *,
+        daily_usd: Decimal,
+        session_calls: int,
+        session_usd: Decimal | None = None,
+    ) -> None:
         self._db = database
         self._daily_usd = daily_usd
         self._session_calls = session_calls
+        self._session_usd = session_usd
 
     @override
     def reserve(self, session_id: str, estimated_usd: Decimal, *, now: datetime) -> str | None:
@@ -43,7 +51,7 @@ class SQLiteBudget(BudgetGuard):
 
     @override
     def remaining(self, session_id: str, *, now: datetime) -> Decimal:
-        with self._db.connection() as conn:
+        with self._db.snapshot() as conn:
             return self._remaining(conn, session_id, now.astimezone(UTC).date().isoformat())
 
     def daily_remaining(self, *, now: datetime) -> Decimal:
@@ -51,12 +59,17 @@ class SQLiteBudget(BudgetGuard):
             return self._daily_remaining(conn, now.astimezone(UTC).date().isoformat())
 
     def _remaining(self, conn: Connection, session_id: str, day: str) -> Decimal:
-        calls = conn.execute(
-            "SELECT count(*) FROM budget_ledger WHERE session_id = ?", (session_id,)
-        ).fetchone()[0]
-        if calls >= self._session_calls:
+        costs = conn.execute(
+            "SELECT coalesce(actual_usd, reserved_usd) FROM budget_ledger WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+        if len(costs) >= self._session_calls:
             return Decimal(0)
-        return self._daily_remaining(conn, day)
+        daily = self._daily_remaining(conn, day)
+        if self._session_usd is None:
+            return daily
+        session = self._session_usd - sum(Decimal(row[0]) for row in costs)
+        return max(Decimal(0), min(daily, session))
 
     def _daily_remaining(self, conn: Connection, day: str) -> Decimal:
         reserved = conn.execute(

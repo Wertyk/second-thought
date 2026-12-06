@@ -64,3 +64,57 @@ test("shows the recorded-response banner when the live model is paused", async (
     page.getByText("Live model paused — showing recorded responses"),
   ).toBeVisible();
 });
+
+test("labels synthetic data on direct visits and across navigation in fake mode", async ({
+  page,
+}) => {
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  test.skip(
+    (await response.json()).engine !== "fake",
+    "The development fake engine is not active.",
+  );
+
+  await page.goto("/about");
+  const label = page.getByRole("status").filter({ hasText: "Synthetic data" });
+  await expect(label).toBeVisible();
+  await page.getByRole("link", { name: "Calibration" }).click();
+  await expect(label).toBeVisible();
+});
+
+test("starts a visibly new demo when the browser returns with an ended session", async ({
+  page,
+  context,
+}) => {
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  test.skip(
+    (await response.json()).engine !== "real",
+    "This demo has no visitor sandboxes.",
+  );
+
+  const original = (await context.cookies()).find(
+    ({ name }) => name === "st_sid",
+  );
+  if (!original) throw new Error("Missing the visitor cookie");
+  const [id, , signature] = original.value.split(".");
+  // The browser presents an obsolete cookie on a fresh page request.
+  await context.addCookies([{ ...original, value: `${id}.1.${signature}` }]);
+
+  const refused = await page.request.get("/api/meta");
+  expect(refused.status()).toBe(409);
+  await page.goto("/");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Your previous demo session ended" }),
+  ).toContainText("original sample data");
+  await expect(
+    page.getByRole("button", { name: "Start the 2-minute tour" }),
+  ).toBeEnabled();
+  const renewed = (await context.cookies()).find(
+    ({ name }) => name === "st_sid",
+  );
+  expect(renewed?.value.split(".")[0]).toBeTruthy();
+  expect(renewed?.value.split(".")[0]).not.toBe(id);
+});
