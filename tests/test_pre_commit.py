@@ -7,6 +7,7 @@ from shutil import copy2, copytree, ignore_patterns
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
+DOMAIN_INIT = Path("src/second_thought/domain/__init__.py")
 
 
 @pytest.fixture
@@ -23,14 +24,30 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return project
 
 
-def test_pre_commit_blocks_a_staged_synthetic_key(checkout: Path) -> None:
-    synthetic_key = "ghp_" + hashlib.sha256(b"second-thought-hook-fixture").hexdigest()[:36]
-    notes = checkout / "notes.md"
-    notes.write_text(f"GITHUB_TOKEN={synthetic_key}\n", encoding="utf-8")
-    subprocess.run(["git", "add", "--", notes.name], cwd=checkout, check=True)
-    notes.write_text("Clean working copy\n", encoding="utf-8")
+@pytest.fixture
+def linked_checkout(checkout: Path, tmp_path: Path) -> Path:
+    _stage_project(checkout)
+    baseline = _commit(checkout.parent, "Test baseline", "--no-verify")
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
 
-    result = subprocess.run(
+    linked_root = tmp_path / "linked checkout"
+    subprocess.run(
+        ["git", "worktree", "add", "--quiet", "--detach", linked_root],
+        cwd=checkout.parent,
+        check=True,
+    )
+    return linked_root / checkout.name
+
+
+def _stage_project(checkout: Path) -> None:
+    for filename in (".python-version", "LICENSE", "README.md", "pyproject.toml", "uv.lock"):
+        copy2(PROJECT / filename, checkout)
+    copytree(PROJECT / "src", checkout / "src", ignore=ignore_patterns("__pycache__"))
+    subprocess.run(["git", "add", "--", "."], cwd=checkout, check=True)
+
+
+def _commit(root: Path, message: str, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         [
             "git",
             "-c",
@@ -38,15 +55,25 @@ def test_pre_commit_blocks_a_staged_synthetic_key(checkout: Path) -> None:
             "-c",
             "user.email=test@example.test",
             "commit",
+            *options,
             "-m",
-            "test",
+            message,
         ],
-        cwd=checkout.parent,
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
 
+
+def _assert_synthetic_key_is_blocked(checkout: Path) -> None:
+    synthetic_key = "ghp_" + hashlib.sha256(b"second-thought-hook-fixture").hexdigest()[:36]
+    notes = checkout / "notes.md"
+    notes.write_text(f"GITHUB_TOKEN={synthetic_key}\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", notes.name], cwd=checkout, check=True)
+    notes.write_text("Clean working copy\n", encoding="utf-8")
+
+    result = _commit(checkout.parent, "Try committing a synthetic key")
     output = result.stdout + result.stderr
     if synthetic_key in output:
         pytest.fail("Gitleaks printed the unredacted synthetic key", pytrace=False)
@@ -54,13 +81,18 @@ def test_pre_commit_blocks_a_staged_synthetic_key(checkout: Path) -> None:
     assert "leaks found: 1" in output, output
 
 
-def test_pre_commit_checks_the_staged_python_snapshot(checkout: Path) -> None:
-    for filename in (".python-version", "LICENSE", "README.md", "pyproject.toml", "uv.lock"):
-        copy2(PROJECT / filename, checkout)
-    copytree(PROJECT / "src", checkout / "src", ignore=ignore_patterns("__pycache__"))
-    subprocess.run(["git", "add", "--", "."], cwd=checkout, check=True)
+def test_pre_commit_blocks_a_staged_synthetic_key(checkout: Path) -> None:
+    _assert_synthetic_key_is_blocked(checkout)
 
-    source = checkout / "src/second_thought/domain/__init__.py"
+
+def test_pre_commit_blocks_a_staged_synthetic_key_in_linked_worktree(linked_checkout: Path) -> None:
+    _assert_synthetic_key_is_blocked(linked_checkout)
+
+
+def test_pre_commit_checks_the_staged_python_snapshot(checkout: Path) -> None:
+    _stage_project(checkout)
+
+    source = checkout / DOMAIN_INIT
     source.write_text("def broken(\n", encoding="utf-8")
     hook = checkout.parent / ".git/hooks/pre-commit"
     clean_index = subprocess.run(
@@ -76,4 +108,46 @@ def test_pre_commit_checks_the_staged_python_snapshot(checkout: Path) -> None:
     )
     output = broken_index.stdout + broken_index.stderr
     assert broken_index.returncode != 0, output
-    assert "src/second_thought/domain/__init__.py" in output, output
+    assert DOMAIN_INIT.as_posix() in output, output
+
+
+def test_pre_commit_uses_the_linked_worktree_index(checkout: Path, linked_checkout: Path) -> None:
+    (checkout / DOMAIN_INIT).write_text("def broken_in_main(\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", DOMAIN_INIT], cwd=checkout, check=True)
+
+    source = linked_checkout / DOMAIN_INIT
+    staged_source = '"""A clean change in the linked worktree."""\n'
+    source.write_text(staged_source, encoding="utf-8")
+    subprocess.run(["git", "add", "--", DOMAIN_INIT], cwd=linked_checkout, check=True)
+    source.write_text("def broken_unstaged(\n", encoding="utf-8")
+
+    result = _commit(linked_checkout.parent, "Commit the linked worktree change")
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "ruff format --check" in output
+    assert "Contracts: 3 kept, 0 broken" in output
+
+    committed = subprocess.check_output(
+        ["git", "show", f"HEAD:{linked_checkout.name}/{DOMAIN_INIT.as_posix()}"],
+        cwd=linked_checkout.parent,
+        text=True,
+    )
+    assert committed == staged_source
+
+
+def test_pre_commit_runs_directly_from_standalone_checkout(checkout: Path) -> None:
+    subprocess.run(["git", "init", "--quiet", "--template="], cwd=checkout, check=True)
+    _stage_project(checkout)
+
+    result = subprocess.run(
+        [checkout / "scripts/pre-commit"],
+        cwd=checkout / "src",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "ruff format --check" in output
+    assert "Contracts: 3 kept, 0 broken" in output

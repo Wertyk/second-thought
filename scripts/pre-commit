@@ -5,15 +5,21 @@ script=$0
 if [ -L "$script" ]; then
     script=$(readlink "$script")
 fi
-project=$(cd "$(dirname "$script")/.." && pwd -P)
+script_project=$(cd "$(dirname "$script")/.." && pwd -P)
+project_prefix=$(
+    # Discover the script's checkout without inheriting the committing worktree's Git variables.
+    unset $(git rev-parse --local-env-vars)
+    git -C "$script_project" rev-parse --show-prefix
+)
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
 gitleaks git --staged --redact=100 --no-banner .
 
-set -- "$project/src" "$project/tests" "$project/scripts" "$project/pyproject.toml" \
-    "$project/uv.lock" "$project/.python-version" "$project/Makefile" \
-    "$project/README.md" "$project/LICENSE"
+set -- "${project_prefix}src" "${project_prefix}tests" "${project_prefix}scripts" \
+    "${project_prefix}pyproject.toml" "${project_prefix}uv.lock" \
+    "${project_prefix}.python-version" "${project_prefix}Makefile" \
+    "${project_prefix}README.md" "${project_prefix}LICENSE"
 if git diff --cached --quiet -- "$@"; then
     exit 0
 else
@@ -28,7 +34,7 @@ git ls-files -z -- "$@" > "$scratch/paths"
 [ -s "$scratch/paths" ] || exit 0
 git checkout-index -z --stdin --prefix="$scratch/index/" < "$scratch/paths"
 
-staged_project="$scratch/index${project#"$root"}"
+staged_project="$scratch/index/$project_prefix"
 unset VIRTUAL_ENV
 export UV_PROJECT_ENVIRONMENT="$staged_project/.venv"
 make -C "$staged_project" check-fast
