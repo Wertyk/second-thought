@@ -7,6 +7,7 @@ from second_thought.application import dto
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.bootstrap import EngineMode, build_runtime
 from second_thought.interfaces.http.routers import demo, receipts, subjects
+from second_thought.interfaces.http.spa import mount_spa
 
 
 def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
@@ -38,4 +39,5 @@ def create_app(*, engine_mode: EngineMode | None = None) -> FastAPI:
     app.include_router(demo.router)
     app.include_router(subjects.router)
     app.include_router(receipts.router)
+    mount_spa(app)
     return app

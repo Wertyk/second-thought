@@ -13,4 +13,6 @@ to install the local pre-commit hook in your checkout. The `second-thought`
 CLI reports SQLite capabilities with `uv run second-thought selfcheck` and
 enforces them in builds with `uv run second-thought selfcheck --build`.
 
+For the SPA, run `pnpm -C frontend install --frozen-lockfile`, `make frontend-build`, and `make dev-fake`, then open `http://127.0.0.1:8000`.
+
 The full demo quickstart will be added with the demo.

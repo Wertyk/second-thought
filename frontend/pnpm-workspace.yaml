@@ -1,0 +1,7 @@
+# The OpenAPI generator requires the TypeScript 5 compiler API at runtime.
+packageExtensions:
+  openapi-typescript@*:
+    dependencies:
+      typescript: ^5.9.3
+overrides:
+  "openapi-typescript>typescript:peer": "-"

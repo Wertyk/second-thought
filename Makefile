@@ -1,8 +1,8 @@
 UV_RUN = uv run --locked
 
-.PHONY: check check-fast fmt test run dev-fake openapi hooks
+.PHONY: check check-fast check-frontend fmt test run dev-fake openapi api-types frontend-build e2e hooks
 
-check: check-fast test
+check: check-fast test check-frontend
 
 check-fast:
 	$(UV_RUN) ruff format --check
@@ -24,6 +24,31 @@ dev-fake:
 
 openapi:
 	$(UV_RUN) second-thought export-openapi
+
+check-frontend:
+	@set -eu; \
+	if [ ! -d frontend/node_modules ]; then \
+		printf 'Skipping frontend checks: frontend/node_modules is missing. Run pnpm -C frontend install.\n'; \
+		exit 0; \
+	fi; \
+	tmp_dir=$$(mktemp -d); \
+	trap 'rm -f "$$tmp_dir/schema.d.ts"; rmdir "$$tmp_dir"' EXIT; \
+	pnpm -C frontend exec openapi-typescript ../openapi.json --output "$$tmp_dir/schema.d.ts"; \
+	diff -u frontend/src/shared/api/schema.d.ts "$$tmp_dir/schema.d.ts" || { \
+		printf 'Generated API types are out of date. Run make api-types.\n' >&2; exit 1; \
+	}; \
+	pnpm -C frontend biome ci; \
+	pnpm -C frontend tsc --noEmit; \
+	pnpm -C frontend vitest run
+
+api-types: openapi
+	pnpm -C frontend gen:api
+
+frontend-build:
+	pnpm -C frontend build
+
+e2e:
+	pnpm -C frontend exec playwright test
 
 hooks:
 	@set -eu; \
