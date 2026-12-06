@@ -9,6 +9,7 @@ import {
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { routeTree } from "@/app/routeTree.gen";
+import { receiptByIdQuery } from "@/shared/api/memory-queries";
 import type { components } from "@/shared/api/schema";
 
 type Agent = components["schemas"]["Agent"];
@@ -46,7 +47,11 @@ function renderRoute(
     restrictions: [],
     events: [],
   });
-  client.setQueryData(["calibration"], { sources: [] });
+  client.setQueryData(["calibration"], {
+    series: [],
+    sources: [],
+    synthetic: true,
+  });
   client.setQueryData(
     ["actions", "C-1001", "baseline"],
     actions.baseline ?? [],
@@ -60,6 +65,7 @@ function renderRoute(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 test.each([
@@ -74,6 +80,27 @@ test.each([
 ])("renders the route for %s", async (path, name) => {
   renderRoute(path);
   expect(await screen.findByRole("heading", { name })).toBeDefined();
+});
+
+test("renders a standalone turn receipt with the existing reliance card", async () => {
+  const receipt: components["schemas"]["RelianceReceipt"] = {
+    id: "T-synthetic",
+    type: "reliance",
+    decision: { kind: "ASK", reason_code: "needs_confirmation", action: null },
+    relied_on: [],
+    premise_checks: [],
+    branches: [],
+    verification: { chosen: null, cost: null, rejected: [] },
+    outcome_invariant: false,
+    excluded: { revoked: 0, restricted: 0 },
+    llm: [],
+  };
+  const client = renderRoute(`/receipts/${receipt.id}`);
+  client.setQueryData(receiptByIdQuery(receipt.id).queryKey, receipt);
+  const card = within(
+    await screen.findByRole("region", { name: "Reliance receipt" }),
+  );
+  expect(card.getByTestId("gate-decision-line").textContent).toBe("ASK");
 });
 
 test("renders each agent's logged actions and reasons in its own column", async () => {

@@ -11,6 +11,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.108.5",
     "@tanstack/react-router": "^1.170.46",
+    "chart.js": "^4.6.2",
     "lucide-react": "^1.88.0",
     "motion": "^15.0.1",
     "openapi-fetch": "^0.17.0",

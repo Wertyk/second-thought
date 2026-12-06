@@ -25,9 +25,9 @@ export const beliefQuery = (customer: string, attribute: string) =>
     },
   });
 
-export const receiptQuery = (customer: string, id: string) =>
+export const receiptByIdQuery = (id: string) =>
   queryOptions({
-    queryKey: [...memoryKeys.receipts(customer), id],
+    queryKey: ["receipt", id],
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET("/api/receipts/{id}", {
         params: { path: { id } },
@@ -36,6 +36,12 @@ export const receiptQuery = (customer: string, id: string) =>
       if (!data) throw apiError(error?.detail, "Could not load the receipt.");
       return data;
     },
+  });
+
+export const receiptQuery = (customer: string, id: string) =>
+  queryOptions({
+    ...receiptByIdQuery(id),
+    queryKey: [...memoryKeys.receipts(customer), id],
   });
 
 export const calibrationQuery = queryOptions({

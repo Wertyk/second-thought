@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import { EvaluationResults } from "@/features/evaluation/evaluation-results";
+import type { components } from "@/shared/api/schema";
+
+type Schema = components["schemas"];
+const metric: Schema["EvalMetric"] = {
+  category: "overall",
+  name: "leak_rate",
+  policy: "second-thought",
+  numerator: 1,
+  denominator: 8,
+};
+const data: Schema["EvalResultsResponse"] = {
+  synthetic: true,
+  config: {
+    model: "synthetic-model",
+    embedder: "synthetic-embedder",
+    mode: "offline",
+    git_sha: "abcdef",
+    seed: 42,
+    recorded_at: "2026-12-06T06:00:00Z",
+  },
+  suites: [
+    {
+      name: "own",
+      split: "dev",
+      metrics: [
+        metric,
+        { ...metric, policy: "naive", numerator: 0, denominator: 0 },
+      ],
+      measurements: [
+        {
+          name: "brier",
+          category: "overall",
+          policy: "second-thought",
+          numerator: 0.75,
+          denominator: 6,
+          value: 0.125,
+        },
+      ],
+      limitations: ["naive has 3 pending probes · pending checkpoint (3)."],
+      failing_case_ids: ["synthetic-case-01"],
+    },
+    {
+      name: "own",
+      split: "heldout",
+      metrics: [{ ...metric, numerator: 0, denominator: 2 }],
+      limitations: [],
+      failing_case_ids: [],
+    },
+  ],
+};
+
+afterEach(cleanup);
+
+test("shows evaluation ratios, measurements, pending probes and held-out results separately", () => {
+  render(<EvaluationResults data={data} />);
+  const dev = within(
+    screen.getByRole("table", { name: "Development metrics" }),
+  );
+  for (const value of ["12.5%", "1 / 8", "0 / 0", "0.125", "0.75 / 6"]) {
+    expect(dev.getByText(value, { exact: true })).toBeDefined();
+  }
+  const heldOut = within(
+    screen.getByRole("table", { name: "Held-out metrics" }),
+  );
+  expect(heldOut.getByText("0 / 2")).toBeDefined();
+  expect(screen.getByText(/3 pending probes/)).toBeDefined();
+  expect(screen.getByText("synthetic-case-01")).toBeDefined();
+  const config = within(
+    screen.getByRole("region", { name: "Run configuration" }),
+  );
+  for (const value of [
+    "abcdef",
+    "offline",
+    "synthetic-model",
+    "synthetic-embedder",
+    "2026-12-06T06:00:00Z",
+  ]) {
+    expect(config.getByText(value)).toBeDefined();
+  }
+});
+
+test("switches suites and calls out preliminary or missing runs", () => {
+  render(<EvaluationResults data={data} />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "ForgetEval" }), {
+    button: 0,
+  });
+  expect(screen.getByText("Results are preliminary.")).toBeDefined();
+  expect(screen.getByText("Held-out evaluation not run yet.")).toBeDefined();
+  expect(
+    screen.queryByRole("table", { name: "Development metrics" }),
+  ).toBeNull();
+});

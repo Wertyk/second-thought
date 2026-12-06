@@ -4,7 +4,7 @@ import type { components } from "@/shared/api/schema";
 
 type Schema = components["schemas"];
 
-test("reviews memory, corrects a belief, restricts chat use, previews forgetting, and exports the remaining provenance", async ({
+test("refreshes calibration after Confirm and Correct, then reviews forgetting and exports provenance", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -94,11 +94,15 @@ test("reviews memory, corrects a belief, restricts chat use, previews forgetting
   await Promise.all([
     waitForResponse(`${subjectPath}/beliefs/preferred_name/confirm`, "POST"),
     waitForResponse(inspectorPath, "GET"),
+    waitForResponse("/api/calibration", "GET"),
     name.getByRole("button", { name: "Confirm", exact: true }).click(),
   ]);
   await expect(name.getByText("Confirmed.")).toBeVisible();
   await openCalibration();
   await expect(observations("Whatsapp")).toHaveText(String(whatsappBefore + 1));
+  await expect(
+    page.getByRole("img", { name: /Reliability diagram/ }),
+  ).toBeVisible();
   await page.goBack();
 
   const loyalty = page.getByRole("article", { name: "Loyalty tier" });
@@ -110,6 +114,7 @@ test("reviews memory, corrects a belief, restricts chat use, previews forgetting
   await Promise.all([
     waitForResponse(`${subjectPath}/beliefs/loyalty_tier/correct`, "POST"),
     waitForResponse(inspectorPath, "GET"),
+    waitForResponse("/api/calibration", "GET"),
     correct.getByRole("button", { name: "Save correction" }).click(),
   ]);
   await expect(loyalty.getByText("Silver", { exact: true })).toBeVisible();
@@ -216,4 +221,7 @@ test("reviews memory, corrects a belief, restricts chat use, previews forgetting
   await receiptLink.click();
   await expect(page).toHaveURL(new RegExp(`/receipts/${receipt.id}$`));
   await expect(page).toHaveTitle(/Second Thought/);
+  await expect(
+    page.getByRole("heading", { name: "Forget receipt" }),
+  ).toBeVisible();
 });

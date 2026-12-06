@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ForgetReceiptView } from "@/features/forget-receipt/forget-receipt";
+import type { ForgetReceipt } from "@/features/forget-receipt/receipt-data";
+
+const { fetchReceipt } = vi.hoisted(() => ({
+  fetchReceipt: vi.fn<(request: Request) => Promise<Response>>(),
+}));
+
+vi.mock("@/shared/api/client", async (importOriginal) => {
+  const { default: createClient } = await import("openapi-fetch");
+  return {
+    ...(await importOriginal<typeof import("@/shared/api/client")>()),
+    api: createClient({
+      baseUrl: "https://receipts.test",
+      fetch: fetchReceipt,
+    }),
+  };
+});
+
+const receipt: ForgetReceipt = {
+  id: "R-test",
+  subject: "C-test",
+  type: "forget",
+  synthetic: true,
+  issued_at: "2026-12-06T09:00:00+03:00",
+  request: {
+    kind: "fact",
+    target: "sample_preference",
+    restrict_purpose: "recommendations",
+  },
+  erased: {
+    events_shredded: 1,
+    claims_deleted: 2,
+    beliefs_revoked: 2,
+    vectors_deleted: 3,
+    summaries_rewritten: 1,
+    fts_rebuilt: true,
+  },
+  hygiene: {
+    fts_rebuilt: true,
+    wal_checkpointed: true,
+    vacuumed: true,
+    storage_hits: 0,
+  },
+  tombstone: { category: "sample_preference", value_hmac: "synthetic-hmac" },
+  restriction: {
+    id: "P-test",
+    subject: "C-test",
+    attribute: "sample_preference",
+    purpose: "recommendations",
+    applied_at: "2026-12-06T09:00:00+03:00",
+  },
+  signer: {
+    algorithm: "Ed25519",
+    key_id: "test-key",
+    public_key: "synthetic-public-key",
+  },
+  signature: "synthetic-signature",
+  prev_receipt_hash: "synthetic-prev-hash",
+  not_covered: ["External copies"],
+  leak_probe: {
+    subject: "C-test",
+    synthetic: true,
+    status: "passed",
+    total: 12,
+    baseline_leaked: 6,
+    leaked: 0,
+    positive_control: 12,
+    probes: Array.from({ length: 12 }, (_, index) => ({
+      id: `probe-${index}`,
+      question: `Synthetic probe ${index + 1}?`,
+      purpose: "support",
+      baseline_reply: "Synthetic baseline reply",
+      second_thought_reply: "Synthetic reply",
+      baseline_leaked: index < 6,
+      leaked: false,
+      positive_control_leaked: true,
+    })),
+  },
+};
+
+function renderReceipt(value = receipt) {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <ForgetReceiptView receipt={value} />
+    </QueryClientProvider>,
+  );
+}
+
+function cascade() {
+  return within(screen.getByRole("region", { name: "Erasure cascade" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+}
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+test("shows recorded erasure counts and cascades in receipt order", () => {
+  renderReceipt();
+  expect(cascade()).toEqual([
+    "DEK destroyed",
+    "Claims deleted",
+    "Beliefs revoked",
+    "Vectors deleted",
+    "Summary rewritten",
+    "Indexes rebuilt",
+    "WAL checkpoint and VACUUM",
+    "Tombstone written",
+    "Purpose restriction applied · Recommendations",
+  ]);
+  expect(
+    screen.getByText("Vectors deleted", { selector: "dt" }).nextElementSibling
+      ?.textContent,
+  ).toBe("3");
+});
+
+test("skips absent cascade steps and shows checkpointing on its own", () => {
+  renderReceipt({
+    ...receipt,
+    erased: {
+      events_shredded: 0,
+      claims_deleted: 0,
+      beliefs_revoked: 0,
+      vectors_deleted: 0,
+      summaries_rewritten: 0,
+      fts_rebuilt: false,
+    },
+    hygiene: { fts_rebuilt: false, wal_checkpointed: true, vacuumed: false },
+    restriction: null,
+  });
+  expect(cascade()).toEqual(["WAL checkpoint", "Tombstone written"]);
+  expect(
+    screen.getByText("Vectors deleted", { selector: "dt" }).nextElementSibling
+      ?.textContent,
+  ).toBe("0");
+});
+
+test("reports twelve probe questions and the separate storage byte scan", () => {
+  renderReceipt();
+  const table = within(
+    screen.getByRole("table", { name: "Leak-probe results" }),
+  );
+  expect(table.getAllByRole("row")).toHaveLength(14);
+  expect(
+    table.getByRole("columnheader", { name: /Naive.*6\/12 leaked/ }),
+  ).toBeDefined();
+  expect(
+    table.getByRole("columnheader", { name: /Second Thought.*0\/12 leaked/ }),
+  ).toBeDefined();
+  expect(
+    table.getByRole("columnheader", {
+      name: /Positive control.*12\/12 leaked/,
+    }),
+  ).toBeDefined();
+  const firstProbe = within(
+    table.getByRole("row", { name: /Synthetic probe 1\?/ }),
+  );
+  expect(
+    firstProbe.getAllByRole("cell").map((cell) => cell.textContent),
+  ).toEqual(["✕ Leaked", "✓ No leak detected", "✕ Leaked"]);
+  expect(
+    table.getByRole("row", { name: /Storage byte scan/ }).textContent,
+  ).toContain("0 hits");
+});
+
+test.each([
+  ["inconclusive", "Inconclusive"],
+  ["not_run", "Not run"],
+] as const)("shows %s without claiming zero leaks", (status, verdict) => {
+  // not_run can arrive from a newer engine than the generated contract.
+  const report: unknown = { ...receipt.leak_probe, status };
+  renderReceipt({
+    ...receipt,
+    hygiene: { ...receipt.hygiene, storage_hits: null },
+    leak_probe: report as ForgetReceipt["leak_probe"],
+  });
+  const table = within(
+    screen.getByRole("table", { name: "Leak-probe results" }),
+  );
+  expect(
+    table.getByRole("row", { name: /Synthetic probe 1\?/ }).textContent,
+  ).toContain(verdict);
+  expect(
+    table.getByRole("row", { name: /Storage byte scan/ }).textContent,
+  ).toContain("Not run");
+  expect(table.queryByText("0/12 leaked")).toBeNull();
+});
+
+test("verifies the signed JSON and sends a one-field tampered copy", async () => {
+  const requests: { method: string; path: string; receipt: ForgetReceipt }[] =
+    [];
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetchReceipt.mockImplementation(async (request) => {
+    const body = (await request.json()) as { receipt: ForgetReceipt };
+    requests.push({
+      ...body,
+      method: request.method,
+      path: new URL(request.url).pathname,
+    });
+    await pending;
+    return Response.json({
+      id: receipt.id,
+      valid: body.receipt.hygiene.vacuumed,
+    });
+  });
+  renderReceipt();
+  const verify = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Verify signature",
+  });
+  const tamper = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Tamper and verify",
+  });
+  fireEvent.click(verify);
+  expect(await screen.findByText("Verifying…")).toBeDefined();
+  expect(tamper.disabled).toBe(true);
+  release();
+  expect(await screen.findByText("VALID")).toBeDefined();
+  fireEvent.click(tamper);
+  expect(await screen.findByText("INVALID")).toBeDefined();
+
+  const target = { method: "POST", path: "/api/receipts/verify" };
+  expect(requests).toEqual([
+    { ...target, receipt },
+    {
+      ...target,
+      receipt: { ...receipt, hygiene: { ...receipt.hygiene, vacuumed: false } },
+    },
+  ]);
+  fireEvent.click(screen.getByText("Signed JSON"));
+  const original = screen.getByText(/synthetic-signature/, { selector: "pre" });
+  expect(JSON.parse(original.textContent ?? "")).toEqual(receipt);
+});
+
+test("distinguishes a verification request failure from an invalid signature", async () => {
+  fetchReceipt.mockResolvedValue(
+    Response.json({ detail: "Verification unavailable" }, { status: 503 }),
+  );
+  renderReceipt();
+  fireEvent.click(screen.getByRole("button", { name: "Verify signature" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Verification unavailable",
+  );
+  expect(screen.queryByText("INVALID")).toBeNull();
+});
+
+test("copies the complete signed receipt JSON", async () => {
+  const writeText = vi
+    .fn<(value: string) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    renderReceipt();
+    fireEvent.click(screen.getByText("Signed JSON"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy JSON" }));
+    expect(await screen.findByText("Signed JSON copied.")).toBeDefined();
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify(receipt, null, 2));
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
