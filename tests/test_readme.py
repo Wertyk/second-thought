@@ -1,4 +1,4 @@
-"""Keep the README's executable examples in sync with the real CLI."""
+"""Verify the README's executable examples and thesis word limit."""
 
 import json
 import re
@@ -8,6 +8,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "docs" / "samples"
+
+
+def test_readme_two_year_thesis_fits_word_limit() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = re.search(r"^## Two-year thesis\n(.*?)(?=^#{1,2} |\Z)", readme, re.M | re.S)
+    assert section is not None, "Missing Two-year thesis section"
+
+    result = subprocess.run(
+        ["wc", "-w"], input=section[1], capture_output=True, text=True, timeout=5, check=True
+    )
+    words = int(result.stdout)
+    assert 0 < words <= 300, f"Two-year thesis has {words} words (limit 300)"
 
 
 def test_readme_failure_transcript_matches_replay() -> None:

@@ -293,6 +293,20 @@ For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/3
 - **Sessions and rate windows are worker-local.** A limit triggered on one worker would leave a second worker's counters untouched. The Docker entrypoint starts a single worker. [Rate-limit test](tests/test_public_sessions.py#L298) · [Entrypoint](docker/entrypoint.sh)
 - **DeepSeek can miss open-world facts or dependencies in MEME.** A turn can supply a fact using a paraphrase or context that never becomes a usable slot. The headline run uses raw transcripts and the oracle ablation supplies gold annotations to both policies. The result traces expose the gap in extraction and reasoning inputs, with an exact-recall miss in episode `sw_005` in the transcript run. [Transcript trace](eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json) · [MEME adapter](eval/meme/README.md#matched-input-comparisons)
 
+## Two-year thesis
+
+Agent memory should be a ledger of evidence. A stored belief is a conclusion the agent draws from that evidence at a particular time.
+
+**Evidence comes first.** Second Thought records when evidence was observed and when it entered the ledger, and derives beliefs from the claims it supports. That lets us reconstruct an as-of view, recompute beliefs after a correction, and trace which derived records to remove when evidence is erased.
+
+**Confidence counts independent sources.** In FT-2, 5 mentions of Gold trace back to 1 independent root, giving `P=0.43` against the naive baseline’s `0.97`.
+
+**Memory is part of authorization.** The move makes the old address stale, so `D-1042` pauses and the stakes gate asks for the new address before shipping can proceed.
+
+**Privacy is about permitted use.** Second Thought can restrict recommendations while keeping evidence for other permitted purposes. For erasure, FT-3 runs the same probes before and after the forget request and records both results in a signed receipt. The positive control found 8/12 leaks, and the post-erasure run found 0/12.
+
+By December 2028, enterprise buyers of agent platforms will ask vendors for provenance exports, forgetting-benchmark results and calibration numbers in procurement questionnaires, as they ask for SOC 2 reports today. The prediction fails if any of the three is still absent from standard enterprise questionnaires at that point.
+
 ## What forget means here
 
 A forget request destroys record keys and removes dependent claims, raw payloads, summaries, decisions and model judgments from the live session. It rebuilds search indexes, checkpoints SQLite's write-ahead log (WAL) and vacuums the database. The storage and leak scans are smoke tests. Destroyed keys and rebuilt indexes provide structural checks. A tombstone blocks re-import and re-inference. An explicit re-telling requires consent. A restriction limits use for one purpose while leaving the evidence available for other allowed purposes.
