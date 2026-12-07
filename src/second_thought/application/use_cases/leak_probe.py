@@ -8,7 +8,7 @@ from second_thought.application.ports.models import ReplayMiss
 from second_thought.application.ports.privacy import PrivacyStore, ProbeHash
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
-from second_thought.domain.services.leak_detection import lexicon_match, reply_ngrams
+from second_thought.domain.services.leak_detection import match_restatement
 
 CATALOGUE_VERSION = "health-demo@v2"
 LEGACY_CATALOGUE_VERSION = "health-demo@v1"
@@ -85,13 +85,18 @@ class LeakProbe:
             for row in result.receipt.relied_on
         ):
             findings.append("structural")
-        if hashes and any(
-            self._store.probe_hash(subject, ATTRIBUTE, gram) in hashes
-            for gram in reply_ngrams(result.reply)
-        ):
+
+        def matches(candidate: str) -> bool:
+            return self._store.probe_hash(subject, ATTRIBUTE, candidate) in hashes
+
+        restatement = match_restatement(
+            result.reply,
+            self._registry.lexicons.categories.get(CATEGORY, ()),
+            fingerprint_matches=matches if hashes else None,
+        )
+        if restatement.fingerprint is not None:
             findings.append("hmac")
-        terms = self._registry.lexicons.categories.get(CATEGORY, ())
-        if lexicon_match(result.reply, terms) is not None:
+        if restatement.terms:
             findings.append("lexicon")
         if not result.reply.strip():
             return findings, False

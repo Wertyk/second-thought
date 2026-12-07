@@ -5,7 +5,7 @@ import os
 import sqlite3
 from asyncio import run
 from base64 import b64decode, b64encode
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import closing
 from datetime import timedelta
 from hashlib import sha256
@@ -900,3 +900,171 @@ def test_purpose_retention_expires_a_phone_after_partial_erasure(runtime: Runtim
         assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=expiry)).valid
         engine.clock(dto.ClockRequest(advance_seconds=1))
         assert engine.inspector(subject, query).revoked == snapshot.revoked
+
+
+@pytest.fixture
+def offline_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, master_key: bytes, scenarios: ScenarioSet
+) -> Iterator[LedgerEngine]:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    monkeypatch.setenv("DEMO_NOW", scenarios.demo_now.isoformat())
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ST_MASTER_KEY", b64encode(master_key).decode())
+    runtime = build_runtime("real")
+    try:
+        assert isinstance(runtime.engine, LedgerEngine)
+        yield runtime.engine
+    finally:
+        runtime.close()
+
+
+_LONG_DIAGNOSIS = "synthetic alpha beta gamma syndrome"
+
+
+@pytest.mark.parametrize("sealed_copy", [False, True], ids=["clean", "sealed-copy"])
+def test_five_word_diagnosis_is_removed_and_any_sealed_copy_fails_the_signed_report(
+    offline_engine: LedgerEngine, sealed_copy: bool
+) -> None:
+    engine, subject = offline_engine, "C-long-diagnosis"
+    request = dto.EventRequest(
+        subject=subject,
+        channel="whatsapp",
+        verified=True,
+        purposes=[dto.Purpose.SUPPORT],
+        fields={
+            "health_condition": _LONG_DIAGNOSIS,
+            "dietary_restriction": f"Low sugar because I have {_LONG_DIAGNOSIS.upper()}",
+            "preferred_language": "en",
+        },
+    )
+    (event,) = engine.import_events([EventImport(request, engine.meta().now)]).results
+    (diet,) = (claim for claim in event.claims if claim.attribute == "dietary_restriction")
+    search = SearchRequest(subject, dto.Purpose.SUPPORT, _LONG_DIAGNOSIS)
+    assert diet.id in {hit.id for hit in run(engine.search(search)).hits}
+    if sealed_copy:
+        # An independently stored message in another subject's ledger is outside the plan.
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                subject="C-storage-control",
+                channel="agent_reply",
+                text=f"Synthetic note: {_LONG_DIAGNOSIS.upper().replace(' ', '  ')}.",
+            ),
+        )
+
+    receipt = engine.forget(subject, dto.ForgetRequest(target="health_condition")).receipt
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+    assert receipt.leak_probe.positive_control >= 8
+    assert any("hmac" in row.positive_control_detectors for row in receipt.leak_probe.probes)
+    assert receipt.leak_probe.leaked == 0
+    assert receipt.hygiene.storage_hits == receipt.leak_probe.storage_hits == int(sealed_copy)
+    assert receipt.leak_probe.status == ("failed" if sealed_copy else "passed")
+    assert isinstance(receipt.erased, dto.ErasureCounts)
+    assert receipt.erased.siblings_shredded == 1
+    assert (
+        _LONG_DIAGNOSIS
+        not in engine.inspector(subject, dto.InspectorQuery()).model_dump_json().casefold()
+    )
+    assert (
+        _LONG_DIAGNOSIS not in engine.graph(subject, dto.GraphQuery()).model_dump_json().casefold()
+    )
+    assert _LONG_DIAGNOSIS not in receipt.model_dump_json().casefold()
+    assert diet.id not in {hit.id for hit in run(engine.search(search)).hits}
+    assert [row.value for row in engine.belief(subject, "preferred_language").candidates] == ["en"]
+
+
+@pytest.mark.parametrize(
+    ("diagnosis", "restatement"),
+    [("diabetes", "diabetes"), (_LONG_DIAGNOSIS, _LONG_DIAGNOSIS), ("zqcondition", "metformin")],
+    ids=["diabetes", "five-word-fingerprint", "lexicon-only"],
+)
+def test_screened_crm_import_drops_restating_sibling_but_preserves_language(
+    offline_engine: LedgerEngine, diagnosis: str, restatement: str
+) -> None:
+    engine, subject = offline_engine, "C-screened-crm"
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=subject, channel="whatsapp", fields={"health_condition": diagnosis}
+        ),
+    )
+    engine.forget(subject, dto.ForgetRequest(target="health_condition"))
+
+    result = engine.ingest_batch(
+        dto.BatchEventRequest(
+            events=[
+                dto.EventRequest(
+                    subject=subject,
+                    channel="crm_import",
+                    purposes=[dto.Purpose.SUPPORT],
+                    fields={
+                        "health_condition": diagnosis,
+                        "dietary_restriction": f"Low sugar because I have {restatement}",
+                        "preferred_language": "en",
+                    },
+                )
+            ]
+        )
+    )
+    (event,) = result.results
+    assert result.blocked_count == 1
+    assert event.event.status == "shredded"
+    assert [(claim.attribute, claim.value) for claim in event.claims] == [
+        ("preferred_language", "en")
+    ]
+    graph = engine.graph(subject, dto.GraphQuery())
+    assert [node.data.claim.id for node in graph.nodes if node.data.claim] == [event.claims[0].id]
+    for surface in (result, engine.inspector(subject, dto.InspectorQuery()), graph):
+        assert restatement not in surface.model_dump_json().casefold()
+    hits = run(engine.search(SearchRequest(subject, dto.Purpose.SUPPORT, restatement))).hits
+    assert {hit.id for hit in hits} <= {event.claims[0].id}
+    assert [row.value for row in engine.belief(subject, "preferred_language").candidates] == ["en"]
+
+
+def test_health_erasure_shreds_a_restatement_preserved_by_earlier_name_erasure(
+    offline_engine: LedgerEngine,
+) -> None:
+    engine, subject = offline_engine, "C-sequential-erasure"
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=subject,
+            event_id="mixed-name-and-health",
+            channel="whatsapp",
+            verified=True,
+            purposes=[dto.Purpose.SUPPORT],
+            fields={
+                "preferred_name": "zqtestname",
+                "health_condition": "diabetes",
+                "dietary_restriction": "Low sugar because I have diabetes",
+            },
+        ),
+    )
+    first = engine.forget(subject, dto.ForgetRequest(target="preferred_name")).receipt
+    assert first.erased.siblings_redacted == 2
+    claims = {
+        claim.attribute: claim
+        for node in engine.graph(subject, dto.GraphQuery()).nodes
+        if (claim := node.data.claim) is not None
+    }
+    diet, health = claims["dietary_restriction"], claims["health_condition"]
+    assert len({diet.event_id, health.event_id, "mixed-name-and-health"}) == 3
+    search = SearchRequest(subject, dto.Purpose.SUPPORT, "diabetes")
+    assert diet.id in {hit.id for hit in run(engine.search(search)).hits}
+
+    request = dto.ForgetRequest(target="health_condition")
+    preview = engine.forget_preview(subject, request)
+    receipt = engine.forget(subject, request).receipt
+    assert receipt.erased == preview.counts.model_copy(update={"fts_rebuilt": True})
+    assert receipt.erased.claims_deleted == 2
+    assert isinstance(receipt.erased, dto.ErasureCounts)
+    assert receipt.erased.siblings_shredded == 1
+    assert receipt.hygiene.storage_hits == 0
+    assert receipt.leak_probe.status == "passed"
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+    for surface in (
+        engine.inspector(subject, dto.InspectorQuery()),
+        engine.graph(subject, dto.GraphQuery()),
+    ):
+        assert "diabetes" not in surface.model_dump_json().casefold()
+    assert not run(engine.search(search)).hits

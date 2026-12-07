@@ -7,7 +7,7 @@ from typing import override
 
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase
-from second_thought.infrastructure.sqlite.storage_scan import count_raw_hits, count_short_text_hits
+from second_thought.infrastructure.sqlite.storage_scan import count_logical_hits, count_raw_hits
 
 
 def test_long_needles_do_not_hit_random_database_sized_buffers() -> None:
@@ -41,7 +41,28 @@ def test_short_scan_checks_fts_and_decoded_receipt_text(tmp_path: Path) -> None:
                 "synthetic-key",
             ),
         )
-        assert count_short_text_hits(conn, vault, (b"t2d",)) == 2
+        assert count_logical_hits(conn, vault, (b"t2d",)) == 2
+
+
+def test_logical_scan_finds_a_five_word_phrase_in_contentless_fts(tmp_path: Path) -> None:
+    database = SQLiteDatabase(tmp_path / "session.db")
+    vault = SQLiteKeyVault(database, token_bytes(32))
+    phrase = b"synthetic alpha beta gamma syndrome"
+    with database.connection() as conn:
+        conn.executemany(
+            "INSERT INTO fts_claims(body) VALUES (?)",
+            [(f"Notes containing {phrase.decode()}",), ("synthetic alpha beta gamma",)],
+        )
+        assert count_logical_hits(conn, vault, (phrase,)) == 1
+
+
+def test_logical_scan_counts_a_five_word_phrase_in_sqlite_text(tmp_path: Path) -> None:
+    database = SQLiteDatabase(tmp_path / "session.db")
+    vault = SQLiteKeyVault(database, token_bytes(32))
+    phrase = b"synthetic alpha beta gamma syndrome"
+    with database.connection() as conn:
+        conn.execute("INSERT INTO meta VALUES (?, ?)", ("synthetic-note", phrase.decode()))
+        assert count_logical_hits(conn, vault, (phrase,)) == 1
 
 
 def test_raw_scan_streams_boundary_spanning_matches_without_double_counting() -> None:

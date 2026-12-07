@@ -1,7 +1,6 @@
 """Scan persisted bytes and logical text for terms from an erasure request."""
 
 import json
-import re
 from base64 import b64decode
 from collections.abc import Iterator, Sequence
 from io import BytesIO
@@ -9,7 +8,7 @@ from sqlite3 import Connection
 from typing import BinaryIO
 
 from second_thought.application.ports.storage import KeyVault
-from second_thought.domain.services.normalization import normalized_key
+from second_thought.domain.services.leak_detection import match_restatement
 
 _MIN_RAW_BYTES = 6
 _SCAN_CHUNK_BYTES = 1024 * 1024
@@ -57,17 +56,16 @@ def count_raw_hits(data: bytes | BinaryIO, tokens: Sequence[bytes]) -> int:
         tail = window[limit:]
 
 
-def count_short_text_hits(conn: Connection, vault: KeyVault, tokens: Sequence[bytes]) -> int:
-    """Count short whole-term matches in persisted text and per FTS document."""
-    terms = [token.decode() for token in tokens if len(token) < _MIN_RAW_BYTES]
-    if not terms:
+def count_logical_hits(conn: Connection, vault: KeyVault, tokens: Sequence[bytes]) -> int:
+    """Scan decrypted and decoded text in addition to the file-level byte scan."""
+    if not tokens:
         return 0
-    patterns = [re.compile(rf"(?<!\w){re.escape(term)}(?!\w)") for term in terms]
-    hits = 0
-    for texts in (_sqlite_text(conn), _sealed_text(conn, vault)):
-        for text in texts:
-            normalized = normalized_key(text)
-            hits += sum(len(pattern.findall(normalized)) for pattern in patterns)
+    terms = [token.decode() for token in tokens]
+    hits = sum(
+        len(match_restatement(text, terms).terms)
+        for texts in (_sqlite_text(conn), _sealed_text(conn, vault))
+        for text in texts
+    )
     for term in terms:
         # FTS is contentless, so ask the index which documents contain each term or phrase.
         phrase = '"' + term.replace('"', '""') + '"'

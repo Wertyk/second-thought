@@ -22,7 +22,7 @@ from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
 from second_thought.domain.services.forget_plan import in_category
-from second_thought.domain.services.leak_detection import lexicon_match
+from second_thought.domain.services.leak_detection import lexicon_match, match_restatement
 from second_thought.domain.services.normalization import normalize_text
 from second_thought.domain.services.provenance import basis_for
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault
@@ -61,9 +61,6 @@ def _text_values(text: str, kind: str) -> Iterator[JsonValue]:
             if kind == "object" and last.group() != "}":
                 continue
             snippet = text[first.start() : last.end()]
-            if kind == "string":
-                yield snippet
-                continue
             try:
                 value = json.loads(snippet)
             except ValueError, RecursionError:
@@ -82,14 +79,13 @@ def text_fingerprint_match(  # noqa: PLR0913
     digests: set[bytes],
 ) -> JsonValue:
     kind = registry.attributes[attribute].value_type
-    return next(
-        (
-            value
-            for value in _text_values(text, kind)
-            if value_hmac(vault, value_key(vault, registry, subject, attribute, value)) in digests
-        ),
-        None,
-    )
+
+    def matches(value: JsonValue) -> bool:
+        return value_hmac(vault, value_key(vault, registry, subject, attribute, value)) in digests
+
+    if kind == "string":
+        return match_restatement(text, fingerprint_matches=matches).fingerprint
+    return next((value for value in _text_values(text, kind) if matches(value)), None)
 
 
 @dataclass(frozen=True)
@@ -171,15 +167,15 @@ def _target_attributes(registry: Registry, target: str) -> set[str]:
     }
 
 
-def _payload_parts(value: JsonValue) -> Iterator[JsonValue]:
+def payload_parts(value: JsonValue) -> Iterator[JsonValue]:
     yield value
     if isinstance(value, dict):
         for key, child in value.items():
             yield key
-            yield from _payload_parts(child)
+            yield from payload_parts(child)
     elif isinstance(value, list):
         for child in value:
-            yield from _payload_parts(child)
+            yield from payload_parts(child)
 
 
 def restriction_dto(row: Row) -> dto.Restriction:
@@ -223,36 +219,55 @@ class SQLitePrivacyPolicy:
             attribute, self.registry.attributes[attribute].category, self.value_hmac(key)
         )
 
+    def _protected_attributes(self, tombstones: Tombstones) -> set[str]:
+        return {
+            attribute
+            for row in tombstones.rows
+            if row["scope"] != "subject"
+            for attribute in self.target_attributes(row["attribute"] or row["category"] or "")
+        }
+
     def _payload_matches(
         self, request: dto.EventRequest, tombstones: Tombstones
     ) -> dict[str, tuple[Row, JsonValue]]:
         subject = request.subject
         if subject is None or not tombstones.rows:
             return {}
-        attrs = set()
         matches: dict[str, tuple[Row, JsonValue]] = {}
         for row in tombstones.rows:
             if row["scope"] == "subject":
                 matches.setdefault("*", (row, None))
-            else:
-                attrs.update(self.target_attributes(row["attribute"] or row["category"] or ""))
-        other_payload = list(_payload_parts([request.fields, request.meta]))
-        combined = json.dumps([request.text, request.fields, request.meta], ensure_ascii=False)
-        for attribute in sorted(attrs):
-            match = self._payload_match(request, attribute, tombstones, other_payload, combined)
+        other_payload = list(payload_parts([request.fields, request.meta]))
+        for attribute in sorted(self._protected_attributes(tombstones)):
+            match = self._payload_match(
+                subject,
+                attribute,
+                tombstones,
+                (request.fields.get(attribute), request.text or ""),
+                other_payload,
+            )
             if match is not None:
                 matches[attribute] = match
         return matches
 
     def _payload_match(
         self,
-        request: dto.EventRequest,
+        subject: str,
         attribute: str,
         tombstones: Tombstones,
+        explicit: tuple[JsonValue, str],
         other_payload: Sequence[JsonValue],
-        combined: str,
     ) -> tuple[Row, JsonValue] | None:
-        subject = cast("str", request.subject)
+        provided, text = explicit
+        if (
+            provided is not None
+            and (
+                match := self._match(tombstones, attribute, self._key(subject, attribute, provided))
+            )
+            is not None
+        ):
+            return match, provided
+
         spec = self.registry.attributes[attribute]
         lexicon = self.registry.lexicons.categories.get(spec.lexicon or "", ())
         digests = {
@@ -262,50 +277,28 @@ class SQLitePrivacyPolicy:
             and row["value_hmac"] is not None
             and tombstones.applies(row, attribute, row["value_hmac"])
         }
-        text = request.text or ""
-        candidates = [request.fields.get(attribute), lexicon_match(text, lexicon)]
-        if digests:
-            candidates.append(
+        for index, part in enumerate((text, *other_payload)):
+            if isinstance(part, str):
+                for term in dict.fromkeys(match_restatement(part, lexicon).terms):
+                    key = self._key(subject, attribute, term)
+                    if (match := self._match(tombstones, attribute, key)) is not None:
+                        return match, term if index == 0 else None
+            if not digests:
+                continue
+            value = (
                 text_fingerprint_match(
-                    self.vault, self.registry, subject, attribute, text, digests=digests
+                    self.vault, self.registry, subject, attribute, part, digests=digests
                 )
+                if isinstance(part, str)
+                else part
             )
-        for value in candidates:
-            if (
-                value is not None
-                and (
-                    match := self._match(
-                        tombstones, attribute, self._key(subject, attribute, value)
-                    )
-                )
-                is not None
-            ):
-                return match, value
-
-        copied = lexicon_match(combined, lexicon)
-        if (
-            copied is not None
-            and (match := self._match(tombstones, attribute, self._key(subject, attribute, copied)))
-            is not None
-        ):
-            return match, None
-
-        if digests:
-            for part in other_payload:
-                value = (
-                    text_fingerprint_match(
-                        self.vault, self.registry, subject, attribute, part, digests=digests
-                    )
-                    if isinstance(part, str)
-                    else part
-                )
-                if value is not None:
-                    key = self._key(subject, attribute, value)
-                    if (
-                        self.value_hmac(key) in digests
-                        and (match := self._match(tombstones, attribute, key)) is not None
-                    ):
-                        return match, None
+            if value is not None:
+                key = self._key(subject, attribute, value)
+                if (
+                    self.value_hmac(key) in digests
+                    and (match := self._match(tombstones, attribute, key)) is not None
+                ):
+                    return match, value if index == 0 else None
         return None
 
     def preflight(self, event: LedgerEvent) -> bool:
@@ -428,12 +421,16 @@ class SQLitePrivacyPolicy:
 
         if not (handled or matches or tainted):
             return event, claims
+        kept = [
+            replace(claim, quote=None)
+            for claim in active
+            if not self._claim_restates(event.subject, claim, tombstones)
+        ]
         with self.db.connection() as conn:
             conn.execute("DELETE FROM event_links WHERE child_event_id = ?", (event.id,))
             self.ledger.clear_payload(
                 event.id, receipt_id="privacy-screen", shredded_at=event.recorded_at
             )
-            kept = [replace(claim, quote=None) for claim in active]
             self.ledger.append_claims(kept)
             conn.executemany(
                 "INSERT INTO redacted_evidence VALUES (?)",
@@ -441,6 +438,13 @@ class SQLitePrivacyPolicy:
             )
         self.beliefs.refresh(event.recorded_at)
         return replace(event, request=None, status="shredded"), ()
+
+    def _claim_restates(self, subject: str, claim: LedgerClaim, tombstones: Tombstones) -> bool:
+        parts = list(payload_parts(claim.value))
+        return any(
+            self._payload_match(subject, attribute, tombstones, (None, ""), parts) is not None
+            for attribute in self._protected_attributes(tombstones)
+        )
 
     @staticmethod
     def _explicit(event: LedgerEvent, attribute: str) -> bool:

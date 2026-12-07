@@ -32,15 +32,15 @@ from second_thought.domain.services.forget_plan import (
     ForgetPlan,
     plan_forget,
 )
-from second_thought.domain.services.leak_detection import lexicon_match, reply_ngrams
+from second_thought.domain.services.leak_detection import match_restatement
 from second_thought.domain.services.normalization import normalized_key
 from second_thought.domain.services.provenance import SUMMARY_CHANNELS
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
 from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
 from second_thought.infrastructure.sqlite.operations import TERMINAL_ACTIONS, _canonical
-from second_thought.infrastructure.sqlite.privacy_policy import SQLitePrivacyPolicy
+from second_thought.infrastructure.sqlite.privacy_policy import SQLitePrivacyPolicy, payload_parts
 from second_thought.infrastructure.sqlite.retention import RetentionPolicy
-from second_thought.infrastructure.sqlite.storage_scan import count_raw_hits, count_short_text_hits
+from second_thought.infrastructure.sqlite.storage_scan import count_logical_hits, count_raw_hits
 
 _MIN_TOKEN_LENGTH = 3
 _QUESTION_REF = "sha256:"
@@ -200,14 +200,13 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 event_id
                 for event_id in events
                 if (event := self.ledger.get(event_id)) is not None and event.request is not None
-                if lexicon_match(
-                    json.dumps(
-                        [event.request.text, event.request.fields, event.request.meta],
-                        ensure_ascii=False,
-                    ),
-                    terms,
+                if any(
+                    match_restatement(part, terms)
+                    for part in payload_parts(
+                        [event.request.text, event.request.fields, event.request.meta]
+                    )
+                    if isinstance(part, str)
                 )
-                is not None
             }
             if terms
             else set()
@@ -236,7 +235,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
     def _restating_siblings(
         self,
         subject: str,
-        siblings: frozenset[str],
+        siblings: Iterable[str],
         claims: dict[str, Row],
         lexicon: Sequence[str],
         hashes: set[ProbeHash],
@@ -244,14 +243,17 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         if not (lexicon or hashes):
             return set()
         attributes = {probe.attribute for probe in hashes}
+
+        def matches(candidate: str) -> bool:
+            return any(self.probe_hash(subject, attr, candidate) in hashes for attr in attributes)
+
         shredded = set()
         for key in siblings:
             value = self.ledger.read_claim(claims[key]).value
-            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            if lexicon_match(text, lexicon) is not None or any(
-                self.probe_hash(subject, attr, gram) in hashes
-                for gram in reply_ngrams(text)
-                for attr in attributes
+            if any(
+                match_restatement(part, lexicon, fingerprint_matches=matches if hashes else None)
+                for part in payload_parts(value)
+                if isinstance(part, str)
             ):
                 shredded.add(key)
         return shredded
@@ -294,6 +296,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             for row in erased_values
             if self.registry.attributes[row["attribute"]].value_type == "string"
         }
+        previously_redacted = {key for key, row in claims.items() if row["event_id"] not in events}
         shredded_siblings: set[str] = set()
         while True:
             plan = plan_forget(
@@ -302,7 +305,11 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 direct_claims=frozenset(targets | shredded_siblings),
             )
             restatements = self._restating_siblings(
-                subject, plan.redacted_siblings, claims, lexicon, hashes
+                subject,
+                plan.redacted_siblings | (previously_redacted - plan.claims),
+                claims,
+                lexicon,
+                hashes,
             )
             if not restatements:
                 break
@@ -866,9 +873,11 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         storage_hits = None
         if tokens:
             with self.path.open("rb") as stream:
-                storage_hits = count_raw_hits(stream, tokens) + wal_hits
+                byte_hits = count_raw_hits(stream, tokens) + wal_hits
             with self.db.snapshot() as conn:
-                storage_hits += count_short_text_hits(conn, self.vault, tokens)
+                logical_hits = count_logical_hits(conn, self.vault, tokens)
+            # The byte and logical scans can observe the same persisted text.
+            storage_hits = max(byte_hits, logical_hits)
         return dto.Hygiene(
             fts_rebuilt=True,
             vec_rebuilt=vec_rebuilt,
