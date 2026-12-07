@@ -431,3 +431,66 @@ test("supports a keyboard turn and keeps the two columns readable at 1920 × 108
     1920,
   );
 });
+
+test("uses the chosen account for a clarified refund", async ({ page }, {
+  project,
+}) => {
+  test.skip(
+    project.metadata.engine !== "real",
+    "requires scoped ledger evidence",
+  );
+  const meta: Schema["MetaResponse"] = await (
+    await page.request.get("/api/meta")
+  ).json();
+  const refund = meta.suggestions?.find(({ id }) => id === "T2");
+  if (!refund) throw new Error("Missing the refund demo turn");
+
+  for (const [ref, tier] of [
+    ["north", "gold"],
+    ["south", "silver"],
+  ]) {
+    const event = await page.request.post("/api/events", {
+      data: {
+        subject: refund.subject,
+        channel: "lookup_loyalty",
+        who: "system:loyalty",
+        verified: true,
+        fields: { loyalty_tier: tier },
+        purposes: ["support"],
+        meta: { scope: { kind: "account", ref } },
+      },
+    });
+    expect(event.ok()).toBe(true);
+  }
+
+  await page.goto(`/c/${refund.subject}`);
+  await page.getByRole("button", { name: refund.text, exact: true }).click();
+  const choice = page.getByRole("combobox", { name: "Choose account" });
+  await expect(choice).toBeVisible();
+  await choice.selectOption("north");
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        new URL(res.url()).pathname === "/api/chat/turn" &&
+        res.request().method() === "POST",
+    ),
+    page.getByRole("button", { name: "Use reference" }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({
+    text: refund.text,
+    account_ref: "north",
+  });
+  const result: Schema["ChatTurnResponse"] = await response.json();
+  expect(result.second_thought?.receipt).toMatchObject({
+    account_ref: "north",
+    relied_on: [
+      expect.objectContaining({
+        scope_kind: "account",
+        scope_ref: "north",
+        value: "gold",
+      }),
+    ],
+  });
+  await expect(choice).toHaveCount(0);
+});

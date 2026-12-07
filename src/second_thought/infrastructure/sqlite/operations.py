@@ -165,8 +165,17 @@ class SQLiteOperations:
                     """INSERT INTO action_uses(action_id, belief_id, value_key,
                     p_at_use, state_at_use)
                     SELECT ?, belief_id, value_key, p, state FROM beliefs
-                    WHERE subject_id = ? AND attribute = ? AND value_key = ?""",
-                    (action.id, action.subject, attr, key),
+                    WHERE subject_id = ? AND attribute = ? AND value_key = ?
+                        AND (? IS NULL OR scope_kind != ? OR scope_ref IS ?)""",
+                    (
+                        action.id,
+                        action.subject,
+                        attr,
+                        key,
+                        action.scope_kind,
+                        action.scope_kind,
+                        action.scope_ref,
+                    ),
                 )
 
     def save_receipt(
@@ -285,6 +294,8 @@ class SQLiteOperations:
                     "relied_on": [],
                     "premise_checks": [],
                     "branches": [],
+                    "account_ref": None,
+                    "household_ref": None,
                     "outcome_invariant": False,
                     "verification": dto.VerificationChoice(chosen=None, cost=None, rejected=[]),
                     "decision": dto.Decision(

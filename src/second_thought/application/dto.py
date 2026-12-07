@@ -270,6 +270,13 @@ class RelianceReceipt(Contract):
     excluded: Excluded
     llm: list[LlmCall]
     transcript: TurnTranscript | None = Field(default=None, exclude_if=lambda value: value is None)
+    account_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    household_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ActionVerification(Contract):
+    tool: LookupTool
+    attribute: NonEmpty
 
 
 class Action(Contract):
@@ -282,6 +289,11 @@ class Action(Contract):
     scheduled_at: AwareDatetime | None = None
     uses: list[str]
     cause_event_id: str | None = None
+    scope_kind: ScopeKind | None = Field(default=None, exclude_if=lambda value: value is None)
+    scope_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    verification_target: ActionVerification | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ActionsResponse(Contract):
@@ -391,6 +403,7 @@ class TurnResult(Contract):
     receipt: RelianceReceipt
     graph_delta: GraphDelta
     forget_preview: ForgetPreview | None = None
+    scope_options: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     verification_requested: bool | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -465,11 +478,15 @@ class BeliefResponse(Contract):
     evidence: list[Event]
 
 
-class ConfirmRequest(Contract):
+class FeedbackTarget(Contract):
+    belief_id: NonEmpty | None = None
+
+
+class ConfirmRequest(FeedbackTarget):
     value: JsonValue = None
 
 
-class CorrectRequest(Contract):
+class CorrectRequest(FeedbackTarget):
     value: JsonValue
 
 
@@ -722,6 +739,7 @@ class AsOfResponse(Contract):
 class VerifyRequest(Contract):
     subject: NonEmpty
     attribute: NonEmpty | None = None
+    account_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SoRRecord(Contract):
@@ -730,6 +748,7 @@ class SoRRecord(Contract):
     attribute: NonEmpty
     value: JsonValue
     timeout: bool = False
+    account_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SoRResponse(Contract):

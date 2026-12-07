@@ -178,7 +178,7 @@ class LedgerEngine:
         attribute: str,
         request: dto.ConfirmRequest,
     ) -> dto.FeedbackResponse:
-        return self._resolve.feedback(subject, attribute, request.value, confirmation=True)
+        return self._resolve.feedback(subject, attribute, request)
 
     def correct(
         self,
@@ -187,7 +187,7 @@ class LedgerEngine:
         request: dto.CorrectRequest,
     ) -> dto.FeedbackResponse:
         self._beliefs.require_subject(subject)
-        return self._resolve.feedback(subject, attribute, request.value, confirmation=False)
+        return self._resolve.feedback(subject, attribute, request)
 
     def receipt(self, receipt_id: str, *, include_transcript: bool = False) -> dto.Receipt:
         self._privacy.recover()

@@ -13,15 +13,22 @@ from second_thought.application.ports.turns import (
     RecordSimulator,
     RecordSnapshot,
 )
-from second_thought.application.use_cases.decide_action import DecideAction, GateRequest, factual
+from second_thought.application.use_cases.decide_action import (
+    DecideAction,
+    GateRequest,
+    active,
+    factual,
+    lookup_snapshot,
+)
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
-from second_thought.domain.model.registry import Registry
+from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.stakes import Confidence, passes
 
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
+_LOYALTY_TARGET = dto.ActionVerification(tool=dto.LookupTool.LOYALTY, attribute="loyalty_tier")
 _CITY_DETAILS = {
     "dubai": {
         "home_city": "Dubai",
@@ -70,7 +77,7 @@ class ResolveEvidence:
 
     def _verify(self, tool: dto.LookupTool, request: dto.VerifyRequest) -> dto.VerifyResponse:
         now = self._clock.now()
-        snapshot = self._simulator.lookup(tool, request.subject, request.attribute, now)
+        snapshot = lookup_snapshot(self._simulator, tool, request, now)
         if snapshot is None:
             return dto.VerifyResponse(status="not_found", graph_delta=dto.GraphDelta())
         record = snapshot.record
@@ -102,13 +109,16 @@ class ResolveEvidence:
                 fields={record.attribute: record.value},
                 purposes=[dto.Purpose(purpose) for purpose in spec.allowed_purposes],
                 idempotency_key=key,
+                meta=_scope_meta("account", record.account_ref),
             )
         )
         if result.blocked_count or result.event.status == "shredded" or result.pending_consents:
             return dto.VerifyResponse(status="not_found", graph_delta=dto.GraphDelta())
-        belief = self._beliefs.belief(record.subject, record.attribute).candidates[0]
-        if tool == dto.LookupTool.LOYALTY and record.attribute == "loyalty_tier":
-            self._settle_refunds(record.subject, result.event.id, now)
+        scope = (spec.scope_kinds[0], record.account_ref)
+        candidates = self._slot(record.subject, record.attribute, now, scope)
+        belief = next(iter(candidates), None)
+        if (tool, record.attribute) == (_LOYALTY_TARGET.tool, _LOYALTY_TARGET.attribute):
+            self._settle_refunds(record, candidates, result.event.id, now)
         return dto.VerifyResponse(
             status="verified",
             record=record,
@@ -127,46 +137,60 @@ class ResolveEvidence:
             for row in factual(candidates)[:1]
         )
 
-    def _settle_refunds(self, subject: str, event_id: str, now: datetime) -> None:
-        attribute = "loyalty_tier"
-        candidates = [
-            row
-            for row in self._beliefs.projection.current(subject, now, attribute)
-            if dto.Purpose.SUPPORT in row.purposes
-        ]
-        if not candidates:
+    def _settle_refunds(
+        self, record: dto.SoRRecord, slot: list[dto.Belief], event_id: str, now: datetime
+    ) -> None:
+        attribute = record.attribute
+        candidates = [row for row in slot if dto.Purpose.SUPPORT in row.purposes]
+        deciding = next(iter(factual(active(candidates))), None)
+        if deciding is None or self._beliefs.restricted(
+            record.subject, attribute, dto.Purpose.SUPPORT
+        ):
             return
         result = self._gate.run(
             GateRequest(
                 _REFUND,
                 dto.Purpose.SUPPORT,
                 {attribute: candidates},
-                subject,
+                record.subject,
                 now,
                 blocked={"lookup_loyalty": "The verification has already run"},
+                scope_refs={"account": record.account_ref}
+                if record.account_ref is not None
+                else {},
             )
         )
         if result.decision.kind not in {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}:
             return
-        if not candidates or result.outcome not in {_REFUND, _STANDARD}:
+        if result.outcome not in {_REFUND, _STANDARD}:
             return
         state = dto.ActionState.EXECUTED if result.outcome == _REFUND else dto.ActionState.CANCELLED
         for row in self._operations.actions(
-            subject,
+            record.subject,
             dto.Agent.SECOND_THOUGHT,
             valid_at=now,
             tx_at=now,
         ):
-            if row.action.kind != _REFUND or row.action.state != dto.ActionState.HELD:
+            action = row.action
+            # Older held refunds could only target the default account and loyalty lookup.
+            if (
+                action.kind != _REFUND
+                or action.state != dto.ActionState.HELD
+                or action.scope_ref != record.account_ref
+                or (action.verification_target or _LOYALTY_TARGET) != _LOYALTY_TARGET
+            ):
                 continue
-            revised = row.action.model_copy(
+            revised = action.model_copy(
                 update={
                     "state": state,
-                    "reason": f"Loyalty verified as {candidates[0].value}",
+                    "reason": f"Loyalty verified as {deciding.value}",
                     "cause_event_id": event_id,
+                    "scope_kind": "account",
+                    "verification_target": _LOYALTY_TARGET,
+                    "uses": [attribute],
                 }
             )
-            values = {attribute: candidates[0].value}
+            values = {attribute: deciding.value}
             self._operations.save_action(
                 ActionRevision(revised, row.agent, values),
                 observed_at=now,
@@ -175,7 +199,7 @@ class ResolveEvidence:
             if result.outcome == _STANDARD:
                 standard = revised.model_copy(
                     update={
-                        "id": uuid5(NAMESPACE_URL, f"{row.action.id}/standard").hex,
+                        "id": uuid5(NAMESPACE_URL, f"{action.id}/standard").hex,
                         "kind": _STANDARD,
                         "state": dto.ActionState.ACTIVE,
                         "reason": "Standard refund started. A photo is required.",
@@ -191,38 +215,53 @@ class ResolveEvidence:
         self,
         subject: str,
         attribute: str,
-        value: JsonValue,
+        request: dto.ConfirmRequest | dto.CorrectRequest,
         *,
-        confirmation: bool,
         turn_id: str | None = None,
     ) -> dto.FeedbackResponse:
         with self._uow.transaction():
-            return self._feedback(
-                subject, attribute, value, confirmation=confirmation, turn_id=turn_id
-            )
+            return self._feedback(subject, attribute, request, turn_id=turn_id)
 
     def _feedback(
         self,
         subject: str,
         attribute: str,
-        value: JsonValue,
+        request: dto.ConfirmRequest | dto.CorrectRequest,
         *,
-        confirmation: bool,
         turn_id: str | None,
     ) -> dto.FeedbackResponse:
         spec = self._registry.attributes.get(attribute)
         if spec is None:
             raise ResourceNotFound(f"Unknown attribute {attribute}")
         now = self._clock.now()
-        current = self._beliefs.projection.current(subject, now, attribute)
-        if current and current[0].state == dto.BeliefState.REVOKED:
+        scope = (spec.scope_kinds[0], None)
+        selected = None
+        if (belief_id := request.belief_id) is not None:
+            selected = next(
+                (
+                    row
+                    for row in self._beliefs.projection.current(subject, now, attribute)
+                    if row.id == belief_id
+                ),
+                None,
+            )
+            if selected is None or selected.scope_kind is None:
+                raise ResourceNotFound(f"Unknown belief {belief_id} for {subject}")
+            scope = (selected.scope_kind, selected.scope_ref)
+        current = self._slot(subject, attribute, now, scope)
+        confirmation = isinstance(request, dto.ConfirmRequest)
+        value = request.value
+        target = selected or next(iter(current), None)
+        if target is not None and target.state == dto.BeliefState.REVOKED:
             raise OperationConflict("Forgotten beliefs require consent before recording")
+        if selected is not None and selected.state == dto.BeliefState.SUPERSEDED:
+            raise OperationConflict("Select a current belief before recording feedback")
         if confirmation and turn_id is None:
-            if not current:
+            if target is None:
                 raise ResourceNotFound(f"Unknown belief {attribute} for {subject}")
-            if value is not None and current[0].value != value:
+            if value is not None and target.value != value:
                 raise OperationConflict("Use correct to replace the current value")
-            value = current[0].value
+            value = target.value
         purposes = [dto.Purpose(purpose) for purpose in spec.allowed_purposes]
         fields: dict[str, JsonValue] = {attribute: value}
         details = self._city_details(value) if attribute == "delivery_address" else {}
@@ -237,6 +276,7 @@ class ResolveEvidence:
                 fields=fields,
                 purposes=purposes,
                 derived_from=[turn_id] if turn_id is not None else [],
+                meta=_scope_meta(*scope),
             )
         )
         delta = result.cascade
@@ -264,10 +304,27 @@ class ResolveEvidence:
                     set(delta.paused_actions) | set(derived.cascade.paused_actions)
                 ),
             )
-        belief = self._beliefs.belief(subject, attribute).candidates[0]
+        updated = self._slot(subject, attribute, now, scope)
+        if not updated:
+            raise ResourceNotFound(f"Unknown belief {attribute} for {subject}")
+        resolved = next((claim for claim in result.claims if claim.attribute == attribute), None)
+        belief = (
+            next((row for row in updated if row.value == resolved.value), updated[0])
+            if resolved is not None
+            else updated[0]
+        )
         if attribute == "delivery_address" and result.event.status == "recorded":
             self._replan(subject, now, belief, result.event.id)
         return dto.FeedbackResponse(belief=belief, graph_delta=delta)
+
+    def _slot(
+        self, subject: str, attribute: str, now: datetime, scope: tuple[ScopeKind, str | None]
+    ) -> list[dto.Belief]:
+        return [
+            row
+            for row in self._beliefs.projection.current(subject, now, attribute)
+            if (row.scope_kind, row.scope_ref) == scope
+        ]
 
     @staticmethod
     def _city_details(address: JsonValue) -> dict[str, str]:
@@ -343,6 +400,7 @@ class ResolveEvidence:
             channel=record.tool,
             who=f"system:{record.tool}",
             fields={record.attribute: record.value},
+            meta=_scope_meta("account", record.account_ref),
         )
 
     def sor(self) -> dto.SoRResponse:
@@ -358,6 +416,8 @@ class ResolveEvidence:
         tool = self._registry.verifications[record.tool]
         if tool.resolves != "all" and record.attribute not in tool.resolves:
             raise OperationConflict("The tool does not resolve that attribute")
+        if record.account_ref is not None and record.tool != dto.LookupTool.LOYALTY:
+            raise OperationConflict("Account references are supported by the loyalty lookup")
         with self._uow.transaction():
             event = self._record_event(record)
             blocked = self._ingest.would_quarantine(event)
@@ -369,3 +429,7 @@ class ResolveEvidence:
         if blocked:
             raise OperationConflict("A forgetting tombstone blocks this record")
         return record
+
+
+def _scope_meta(kind: ScopeKind, ref: str | None) -> dict[str, JsonValue]:
+    return {"scope": {"kind": kind, "ref": ref}} if ref is not None else {}

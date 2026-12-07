@@ -43,23 +43,30 @@ class SQLiteRecordSimulator:
     ) -> RecordSnapshot | None:
         when = to_millis(now)
         with self._db.connection() as connection:
-            row = connection.execute(
+            rows = connection.execute(
                 """SELECT * FROM sor_snapshots
                 WHERE subject_id = ? AND tool = ? AND (? IS NULL OR attribute = ?)
                     AND observed_at <= ? AND effective_at <= ?
-                ORDER BY observed_at DESC, effective_at DESC, rowid DESC LIMIT 1""",
+                ORDER BY observed_at DESC, effective_at DESC, rowid DESC""",
                 (subject, tool, attribute, attribute, when, when),
-            ).fetchone()
-            return self._snapshot(row) if row is not None else None
+            )
+            return next(
+                (
+                    snapshot
+                    for row in rows
+                    if (snapshot := self._snapshot(row)).record.account_ref is None
+                ),
+                None,
+            )
 
     def upsert(self, snapshot: RecordSnapshot) -> None:
         record = snapshot.record
         observed = to_millis(snapshot.observed_at)
         effective = to_millis(snapshot.effective_at)
-        key = uuid5(
-            NAMESPACE_URL,
-            f"{record.tool}/{record.subject}/{record.attribute}/{observed}/{effective}",
-        ).hex
+        identity = f"{record.tool}/{record.subject}/{record.attribute}/{observed}/{effective}"
+        if record.account_ref is not None:
+            identity += f"/account/{record.account_ref}"
+        key = uuid5(NAMESPACE_URL, identity).hex
         with self._db.transaction(), self._db.connection() as connection:
             prior = connection.execute(
                 "SELECT * FROM sor_snapshots WHERE snapshot_id = ?", (key,)

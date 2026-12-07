@@ -1,6 +1,7 @@
 import { ArrowUp, LoaderCircle, MessageCircle } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import type { components } from "@/shared/api/schema";
+import type { ScopePrompt, ScopeRefs } from "./chat-data";
 
 export function Composer({
   customerName,
@@ -8,6 +9,7 @@ export function Composer({
   customerNavigation,
   suggestions,
   pending,
+  scopePrompt,
   send,
 }: {
   customerName: string;
@@ -15,18 +17,22 @@ export function Composer({
   customerNavigation?: ReactNode;
   suggestions: components["schemas"]["ChatSuggestion"][];
   pending: boolean;
-  send: (text: string, channel: string) => Promise<void>;
+  scopePrompt?: ScopePrompt;
+  send: (text: string, channel: string, refs?: ScopeRefs) => Promise<void>;
 }) {
   const [message, setMessage] = useState("");
+  const [reference, setReference] = useState("");
   const inputId = useId();
+  const scopeId = useId();
 
-  async function submit(text: string, channel: string) {
+  async function submit(text: string, channel: string, refs?: ScopeRefs) {
     if (pending) return;
     try {
-      await send(text, channel);
-      setMessage("");
+      await send(text, channel, refs);
+      setReference("");
+      if (!refs) setMessage("");
     } catch {
-      setMessage(text);
+      if (!refs) setMessage(text);
     }
   }
 
@@ -78,6 +84,40 @@ export function Composer({
           {pending ? "Updating the comparison…" : ""}
         </span>
       </div>
+      {scopePrompt && (
+        <div className="flex flex-wrap items-center gap-2 text-sm lg:col-start-2">
+          <label htmlFor={scopeId}>Choose {scopePrompt.kind}</label>
+          <select
+            id={scopeId}
+            className="min-w-0 border border-rule-strong bg-ground px-2 py-1"
+            value={scopePrompt.refs.includes(reference) ? reference : ""}
+            disabled={pending}
+            onChange={(event) => setReference(event.target.value)}
+          >
+            <option value="" disabled>
+              Select a reference
+            </option>
+            {scopePrompt.refs.map((ref) => (
+              <option key={ref} value={ref}>
+                {ref}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="chat-control"
+            disabled={pending || !scopePrompt.refs.includes(reference)}
+            onClick={() =>
+              void submit(scopePrompt.text, scopePrompt.channel, {
+                ...scopePrompt.priorRefs,
+                [`${scopePrompt.kind}_ref`]: reference,
+              })
+            }
+          >
+            Use reference
+          </button>
+        </div>
+      )}
       {suggestions.length > 0 && (
         <ul
           aria-label="Suggested messages"

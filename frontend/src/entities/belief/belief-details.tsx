@@ -47,6 +47,12 @@ export function BeliefDetails({
           <strong className="font-semibold">
             {valueLabel(belief.value, belief.attribute)}
           </strong>
+          {belief.scope_kind && belief.scope_ref && (
+            <span className="text-muted">
+              {" · "}
+              {label(belief.scope_kind)} {belief.scope_ref}
+            </span>
+          )}
         </h4>
         <BeliefState state={belief.state} />
       </div>

@@ -521,12 +521,12 @@ test("confirms and corrects memory, refreshes the inspector, receipts and calibr
     {
       path: `${path}/beliefs/preferred_name/confirm`,
       method: "POST",
-      body: { value: "Sample A" },
+      body: { belief_id: belief.id, value: "Sample A" },
     },
     {
       path: `${path}/beliefs/preferred_name/correct`,
       method: "POST",
-      body: { value: "Sample B" },
+      body: { belief_id: belief.id, value: "Sample B" },
     },
   ]);
   expect(

@@ -512,3 +512,76 @@ def test_cascade_orders_writes_sharing_the_same_clock_tick(engine: Engine) -> No
     belief = engine.belief(subject, slot).candidates[0]
     assert belief.state == dto.BeliefState.KNOWN
     assert belief.value == "Dubai Building 4"
+
+
+def test_silver_verification_uses_the_held_account_evidence(
+    engine: Engine,
+    layla: str,
+    run_turn: Callable[[str], dto.ChatTurnResponse],
+    scenarios: ScenarioSet,
+) -> None:
+    turn = run_turn("T2").second_thought
+    assert turn is not None
+    assert turn.decision.kind == dto.DecisionKind.VERIFY
+
+    engine.set_sor(
+        dto.SoRRecord(
+            tool=dto.LookupTool.LOYALTY,
+            subject=layla,
+            attribute="loyalty_tier",
+            value="Gold",
+            account_ref="north",
+        )
+    )
+    request = next(turn.request for turn in scenarios.turns if turn.id == "T2")
+    north_turn = engine.chat_turn(
+        request.model_copy(update={"account_ref": "north"})
+    ).second_thought
+    assert north_turn is not None
+    assert north_turn.decision.kind == dto.DecisionKind.VERIFY
+    held = [
+        action for action in engine.actions(layla).actions if action.state == dto.ActionState.HELD
+    ]
+    assert {action.scope_ref for action in held} == {None, "north"}
+    target = dto.ActionVerification(tool=dto.LookupTool.LOYALTY, attribute="loyalty_tier")
+    assert all(action.verification_target == target for action in held)
+    north = next(action for action in held if action.scope_ref == "north")
+    default = next(action for action in held if action.scope_ref is None)
+
+    engine.ingest(
+        dto.EventRequest(
+            subject=layla,
+            channel="lookup_loyalty",
+            verified=True,
+            fields={"loyalty_tier": "gold"},
+            purposes=[dto.Purpose.SUPPORT],
+            meta={"scope": {"kind": "account", "ref": "north"}},
+        )
+    )
+    missing = engine.verify(
+        dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla, account_ref="unknown")
+    )
+    assert missing.status == "not_found"
+
+    verified = engine.verify(dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla))
+    assert verified.record is not None
+    assert verified.record.value == "Silver"
+    assert verified.belief is not None
+    assert verified.belief.scope_ref is None
+    actions = {action.id: action for action in engine.actions(layla).actions}
+    assert actions[default.id].state == dto.ActionState.CANCELLED
+    assert actions[default.id].reason == "Loyalty verified as silver"
+    assert actions[north.id] == north
+    (standard,) = [row for row in actions.values() if row.kind == "refund.standard"]
+    assert standard.state == dto.ActionState.ACTIVE
+    assert standard.scope_ref is None
+
+    verified_north = engine.verify(
+        dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla, account_ref="north")
+    )
+    assert verified_north.belief is not None
+    assert verified_north.belief.scope_ref == "north"
+    actions = {action.id: action for action in engine.actions(layla).actions}
+    assert actions[north.id].state == dto.ActionState.EXECUTED
+    assert actions[north.id].reason == "Loyalty verified as gold"
+    assert actions[standard.id] == standard

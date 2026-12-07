@@ -98,6 +98,9 @@ export function BeliefRow({
         <div className="min-w-0 space-y-1.5">
           <h3 id={headingId} className="eyebrow">
             {label(belief.attribute)}
+            {belief.scope_kind &&
+              belief.scope_ref &&
+              ` · ${label(belief.scope_kind)} ${belief.scope_ref}`}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             {belief.state === "SUPERSEDED" ? (
@@ -153,6 +156,7 @@ export function BeliefRow({
               feedback.mutate({
                 kind: "confirm",
                 attribute: belief.attribute,
+                beliefId: belief.id,
                 value: belief.value,
               })
             }

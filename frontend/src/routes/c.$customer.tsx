@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight, Layers2, ScanLine } from "lucide-react";
 import { ActionsPanel } from "@/features/actions-panel/actions-panel";
 import { AgentReply } from "@/features/chat/agent-reply";
-import { useChat, whySearch } from "@/features/chat/chat-data";
+import { scopePrompt, useChat, whySearch } from "@/features/chat/chat-data";
 import { Composer } from "@/features/chat/composer";
 import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
 import { BlastRadius } from "@/features/forget-dialog/forget-dialog";
@@ -167,8 +167,9 @@ function Chat({ customer }: { customer: string }) {
           }
           suggestions={suggestions}
           pending={pending}
-          send={async (text, channel) => {
-            await command.mutateAsync({ kind: "turn", text, channel });
+          scopePrompt={scopePrompt(latest)}
+          send={async (text, channel, refs) => {
+            await command.mutateAsync({ kind: "turn", text, channel, refs });
           }}
         />
       )}

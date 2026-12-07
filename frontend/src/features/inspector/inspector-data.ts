@@ -9,10 +9,12 @@ export function useFeedback(customer: string) {
     mutationFn: async ({
       kind,
       attribute,
+      beliefId,
       value,
     }: {
       kind: "confirm" | "correct";
       attribute: string;
+      beliefId: string;
       value: components["schemas"]["JsonValue"];
     }) => {
       const path =
@@ -21,7 +23,7 @@ export function useFeedback(customer: string) {
           : "/api/subjects/{id}/beliefs/{attr}/correct";
       const { data, error } = await api.POST(path, {
         params: { path: { id: customer, attr: attribute } },
-        body: { value },
+        body: { belief_id: beliefId, value },
       });
       if (!data) throw apiError(error?.detail, "Could not save your feedback.");
       return data;

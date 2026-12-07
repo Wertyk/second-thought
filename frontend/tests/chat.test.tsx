@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AgentReply } from "@/features/chat/agent-reply";
+import { Composer } from "@/features/chat/composer";
 import { LoyaltyEvidence } from "@/features/chat/loyalty-evidence";
 import type { components } from "@/shared/api/schema";
 
@@ -185,3 +186,34 @@ test("shows at most one doubt phrase and skips banners for ACT, known evidence a
     remove();
   }
 });
+
+test.each(["account", "household"] as const)(
+  "sends the chosen %s reference on the original request",
+  async (kind) => {
+    const send = vi.fn(async () => {});
+    render(
+      <Composer
+        customerName="Synthetic"
+        suggestions={[]}
+        pending={false}
+        send={send}
+        scopePrompt={{
+          kind,
+          refs: ["north", "south"],
+          text: "Use my saved details.",
+          channel: "whatsapp",
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("combobox", { name: `Choose ${kind}` }), {
+      target: { value: "north" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use reference" }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      "Use my saved details.",
+      "whatsapp",
+      { [`${kind}_ref`]: "north" },
+    );
+  },
+);

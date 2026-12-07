@@ -29,6 +29,8 @@ from second_thought.application.use_cases.decide_action import (
     DecideAction,
     GateRequest,
     GateResult,
+    account_ref,
+    active,
     factual,
 )
 from second_thought.application.use_cases.engine import OperationConflict
@@ -39,6 +41,7 @@ from second_thought.application.use_cases.resolve_evidence import ResolveEvidenc
 from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.leak_detection import lexicon_match
 from second_thought.domain.services.normalization import normalized_key
+from second_thought.domain.services.scopes import scope_matches
 
 _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
@@ -320,12 +323,15 @@ class ChatTurn:
                 continue
             if baseline:
                 row = self._baseline_row(context, attribute)
-                rows[attribute] = [] if row is None else [row]
+                rows[attribute] = (
+                    [row] if row is not None and _conversation_scope_matches(context, row) else []
+                )
             else:
                 available = [
                     belief
                     for belief in self._current(context, context.subject, attribute)
                     if factual([belief])
+                    and _conversation_scope_matches(context, belief)
                     and purpose in belief.purposes
                     and (
                         self._models is None
@@ -377,7 +383,13 @@ class ChatTurn:
         if self._search is None or not context.intent.attributes:
             return None
         found = self._search(
-            SearchRequest(context.subject, context.purpose, context.request.text),
+            SearchRequest(
+                context.subject,
+                context.purpose,
+                context.request.text,
+                account_ref=context.request.account_ref,
+                household_ref=context.request.household_ref,
+            ),
             context.intent.attributes,
         )
         ranks: dict[str, int] = {}
@@ -509,11 +521,15 @@ class ChatTurn:
                 requests_clarification=True,
             )
         value = context.intent.premises[_ADDRESS]
+        request = (
+            dto.ConfirmRequest(value=value)
+            if context.intent.confirmation
+            else dto.CorrectRequest(value=value)
+        )
         response = self._resolve.feedback(
             context.subject,
             _ADDRESS,
-            value,
-            confirmation=context.intent.confirmation,
+            request,
             turn_id=context.turn.id,
         )
         plans = self._operations.actions(
@@ -600,6 +616,11 @@ class ChatTurn:
                 dto.VerifyRequest(
                     subject=context.scope,
                     attribute=gate.lookup_attribute,
+                    account_ref=(
+                        account_ref(rows.get(gate.lookup_attribute, ()), context.scope_refs)
+                        if tool == dto.LookupTool.LOYALTY
+                        else None
+                    ),
                 ),
             )
             blocked[tool] = f"Lookup already attempted ({verification.status})"
@@ -1028,6 +1049,32 @@ class ChatTurn:
             for slot, options in rows.items()
             if (available := factual(options))
         }
+        scoped_row = next(
+            (
+                row
+                for options in rows.values()
+                for row in active(options)
+                if row.scope_kind in ACTION_SCOPE_KINDS
+            ),
+            None,
+        )
+        scope_kind = "account" if hold else scoped_row.scope_kind if scoped_row else None
+        scope_ref = (
+            account_ref(rows.get("loyalty_tier", ()), context.scope_refs)
+            if hold
+            else scoped_row.scope_ref
+            if scoped_row
+            else None
+        )
+        target = (
+            dto.ActionVerification(
+                tool=dto.LookupTool(decision_tool), attribute=gate.lookup_attribute
+            )
+            if hold
+            and (decision_tool := gate.verification.chosen) is not None
+            and gate.lookup_attribute is not None
+            else None
+        )
         scheduled = None
         state = dto.ActionState.HELD if hold else dto.ActionState.EXECUTED
         reason = "Awaiting loyalty verification" if hold else gate.outcome
@@ -1064,6 +1111,9 @@ class ChatTurn:
             scheduled_at=scheduled,
             uses=list(values),
             cause_event_id=context.turn.id,
+            scope_kind=scope_kind,
+            scope_ref=scope_ref,
+            verification_target=target,
         )
         self._operations.save_action(
             ActionRevision(record, agent, values),
@@ -1092,6 +1142,8 @@ class ChatTurn:
             id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
             decision=gate.decision,
             purpose=purpose,
+            account_ref=context.request.account_ref,
+            household_ref=context.request.household_ref,
             verification=gate.verification,
             branches=gate.branches,
             outcome_invariant=gate.invariant,
@@ -1103,6 +1155,7 @@ class ChatTurn:
         if (
             phrase
             and gate.scope_required is None
+            and not context.scope_refs
             and self._models is not None
             and (agent == dto.Agent.SECOND_THOUGHT or self._phrase_baseline)
             and context.turn.status != "shredded"
@@ -1127,6 +1180,9 @@ class ChatTurn:
             decision=gate.decision,
             receipt=receipt,
             graph_delta=turn.delta,
+            scope_options=(
+                self._scope_options(context, gate) if agent == dto.Agent.SECOND_THOUGHT else []
+            ),
             verification_requested=turn.requests_clarification
             or gate.verification.chosen is not None,
         )
@@ -1150,6 +1206,35 @@ class ChatTurn:
                 [row.id for row in turn.relied_on if isinstance(row, dto.Belief)],
             )
         return result
+
+    def _scope_options(self, context: _Context, gate: GateResult) -> list[str]:
+        kind, action = gate.scope_required, gate.decision.action
+        if kind is None or action is None:
+            return []
+        return sorted(
+            {
+                row.scope_ref
+                for slot, rows in self._slots(context, action).items()
+                if not self._beliefs.restricted(context.scope, slot, context.purpose)
+                for row in active(rows)
+                if row.scope_kind == kind
+                and row.scope_ref is not None
+                and context.purpose in row.purposes
+                and (
+                    self._models is None or self._models.allows(context.scope, context.purpose, row)
+                )
+            }
+        )
+
+
+def _conversation_scope_matches(context: _Context, row: dto.ReliedOn) -> bool:
+    kind = row.scope_kind
+    return kind not in ACTION_SCOPE_KINDS or (
+        kind is not None
+        and scope_matches(
+            kind, row.scope_ref, subject=context.subject, requested_ref=context.scope_refs.get(kind)
+        )
+    )
 
 
 def _intent_action(intent: TurnIntent) -> str | None:

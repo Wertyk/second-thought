@@ -550,17 +550,26 @@ export interface components {
             reason: string;
             /** Scheduled At */
             scheduled_at?: string | null;
+            scope_kind?: components["schemas"]["ScopeKind"] | null;
+            /** Scope Ref */
+            scope_ref?: string | null;
             state: components["schemas"]["ActionState"];
             /** Subject */
             subject: string;
             /** Uses */
             uses: string[];
+            verification_target?: components["schemas"]["ActionVerification"] | null;
         };
         /**
          * ActionState
          * @enum {string}
          */
         ActionState: "ACTIVE" | "HELD" | "PAUSED" | "EXECUTED" | "CANCELLED";
+        /** ActionVerification */
+        ActionVerification: {
+            attribute: components["schemas"]["NonEmpty"];
+            tool: components["schemas"]["LookupTool"];
+        };
         /** ActionsResponse */
         ActionsResponse: {
             /** Actions */
@@ -784,6 +793,7 @@ export interface components {
         };
         /** ConfirmRequest */
         ConfirmRequest: {
+            belief_id?: components["schemas"]["NonEmpty"] | null;
             value?: components["schemas"]["JsonValue"];
         };
         /** Conflict */
@@ -814,6 +824,7 @@ export interface components {
         };
         /** CorrectRequest */
         CorrectRequest: {
+            belief_id?: components["schemas"]["NonEmpty"] | null;
             value: components["schemas"]["JsonValue"];
         };
         Count: number;
@@ -1562,10 +1573,14 @@ export interface components {
         };
         /** RelianceReceipt */
         RelianceReceipt: {
+            /** Account Ref */
+            account_ref?: string | null;
             /** Branches */
             branches: components["schemas"]["Branch"][];
             decision: components["schemas"]["Decision"];
             excluded: components["schemas"]["Excluded"];
+            /** Household Ref */
+            household_ref?: string | null;
             /** Id */
             id: string;
             /** Llm */
@@ -1683,6 +1698,7 @@ export interface components {
         };
         /** SoRRecord */
         SoRRecord: {
+            account_ref?: components["schemas"]["NonEmpty"] | null;
             attribute: components["schemas"]["NonEmpty"];
             subject: components["schemas"]["NonEmpty"];
             /**
@@ -1739,6 +1755,8 @@ export interface components {
             receipt: components["schemas"]["RelianceReceipt"];
             /** Reply */
             reply: string;
+            /** Scope Options */
+            scope_options?: string[];
             /** Verification Requested */
             verification_requested?: boolean | null;
         };
@@ -1794,6 +1812,7 @@ export interface components {
         };
         /** VerifyRequest */
         VerifyRequest: {
+            account_ref?: components["schemas"]["NonEmpty"] | null;
             attribute?: components["schemas"]["NonEmpty"] | null;
             subject: components["schemas"]["NonEmpty"];
         };

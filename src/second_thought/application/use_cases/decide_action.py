@@ -7,7 +7,7 @@ from datetime import datetime
 from pydantic import JsonValue
 
 from second_thought.application import dto
-from second_thought.application.ports.turns import RecordSimulator
+from second_thought.application.ports.turns import RecordSimulator, RecordSnapshot
 from second_thought.domain.model.registry import ActionSpec, Registry, ScopeKind
 from second_thought.domain.services.beliefs import source_opinion
 from second_thought.domain.services.scopes import scope_matches
@@ -72,12 +72,40 @@ def _confidence(row: dto.ReliedOn) -> Confidence:
     return Confidence(row.p, row.u, row.state, frozenset(root.kind for root in row.roots))
 
 
-def active(rows: Sequence[dto.ReliedOn]) -> list[dto.ReliedOn]:
+def active[T: dto.ReliedOn](rows: Sequence[T]) -> list[T]:
     return [row for row in rows if row.state not in _INACTIVE]
 
 
 def factual(rows: Sequence[dto.ReliedOn]) -> list[dto.ReliedOn]:
     return [row for row in active(rows) if all(flag.code != "announced" for flag in row.flags)]
+
+
+def account_ref(rows: Sequence[dto.ReliedOn], refs: Mapping[ScopeKind, str]) -> str | None:
+    return refs.get("account") or next(
+        (row.scope_ref for row in active(rows) if row.scope_kind == "account"), None
+    )
+
+
+def lookup_snapshot(
+    simulator: RecordSimulator, tool: dto.LookupTool, request: dto.VerifyRequest, now: datetime
+) -> RecordSnapshot | None:
+    if request.account_ref is None:
+        return simulator.lookup(tool, request.subject, request.attribute, now)
+    if tool != dto.LookupTool.LOYALTY:
+        return None
+    return next(
+        (
+            snapshot
+            for snapshot in reversed(simulator.list())
+            if snapshot.record.tool == tool
+            and snapshot.record.subject == request.subject
+            and snapshot.record.account_ref == request.account_ref
+            and (request.attribute is None or snapshot.record.attribute == request.attribute)
+            and snapshot.observed_at <= now
+            and snapshot.effective_at <= now
+        ),
+        None,
+    )
 
 
 def _evaluate(outcome: str, assignment: Mapping[str, JsonValue], order_age: int | None) -> str:
@@ -362,11 +390,25 @@ class DecideAction:
             row.scope_kind in ACTION_SCOPE_KINDS and row.scope_ref is not None
             for row in active(request.candidates.get(slot, ()))
         )
-        if explicit or scoped_evidence:
+        if (explicit or scoped_evidence) and tool != dto.LookupTool.LOYALTY:
             return "No lookup is available for the selected scope"
-        record = self._simulator.lookup(tool, request.scope, slot, request.now)
+        reference = (
+            account_ref(request.candidates.get(slot, ()), request.scope_refs)
+            if tool == dto.LookupTool.LOYALTY
+            else None
+        )
+        record = lookup_snapshot(
+            self._simulator,
+            tool,
+            dto.VerifyRequest(subject=request.scope, attribute=slot, account_ref=reference),
+            request.now,
+        )
         if record is None:
-            return "No record for this slot"
+            return (
+                "No lookup is available for the selected scope"
+                if reference is not None
+                else "No record for this slot"
+            )
         cause = request.since.get(slot)
         if self._registry.verifications[
             tool

@@ -2,6 +2,7 @@
 
 import json
 from base64 import b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from secrets import token_bytes
 
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import JsonValue
 
 from second_thought.application import dto
-from second_thought.bootstrap import build_runtime
+from second_thought.bootstrap import build_eval_engine, build_runtime
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.interfaces.http.app import create_app
 
@@ -242,6 +243,7 @@ def test_http_action_uses_only_the_requested_scope(
         unresolved = _http_turn(client, action)
         assert unresolved.decision.kind == dto.DecisionKind.ASK
         assert unresolved.reply == question
+        assert unresolved.scope_options == ["north", "south"]
         assert unresolved.receipt.verification.chosen == "ask_customer"
         assert not unresolved.receipt.relied_on
         unmatched = _http_turn(client, action, **{f"{kind}_ref": "unknown"})
@@ -314,3 +316,135 @@ def test_unresolved_target_cannot_reuse_old_verified_details(
         assert client.get(f"/api/subjects/{_SUBJECT}/actions").raise_for_status().json() == {
             "actions": []
         }
+
+
+@pytest.mark.parametrize(
+    ("kind", "attribute", "values"),
+    [
+        ("account", "payment_method", ("default-amber", "north-violet")),
+        ("household", "authorized_pickup", ("Morgan Amber", "Lee Violet")),
+    ],
+)
+def test_chat_retrieval_uses_requested_scope_in_reply_and_receipt(
+    local_model: None,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    attribute: str,
+    values: tuple[str, str],
+) -> None:
+    spec = load_registry().attributes[attribute]
+    question = f"What is my {spec.label.lower()}?"
+    purpose = "payments" if kind == "account" else "fulfilment"
+    monkeypatch.setenv("LLM_MODE", "offline")
+    with TestClient(create_app(engine_mode="real")) as client:
+        for ref, value in zip((None, "north"), values, strict=True):
+            client.post(
+                "/api/events",
+                json={
+                    "subject": _SUBJECT,
+                    "channel": "whatsapp",
+                    "verified": True,
+                    "fields": {attribute: value},
+                    "meta": {"scope": {"kind": kind, "ref": ref}} if ref is not None else {},
+                    "purposes": [purpose],
+                },
+            ).raise_for_status()
+
+        for reference in ("north", "unknown"):
+            response = client.post(
+                "/api/chat/turn",
+                json={
+                    "subject": _SUBJECT,
+                    "text": question,
+                    "channel": "whatsapp",
+                    "agents": ["second_thought", "baseline"],
+                    "purpose": purpose,
+                    f"{kind}_ref": reference,
+                },
+            )
+            turns = dto.ChatTurnResponse.model_validate(response.raise_for_status().json())
+            actual, baseline = turns.second_thought, turns.baseline
+            assert actual is not None
+            assert baseline is not None
+            receipt = client.get(f"/api/receipts/{actual.receipt.id}").raise_for_status().json()
+            assert receipt[f"{kind}_ref"] == reference
+            assert values[0] not in actual.reply
+            assert values[0] not in baseline.reply
+            if reference == "north":
+                assert values[1] in actual.reply
+                (row,) = receipt["relied_on"]
+                assert (row["scope_kind"], row["scope_ref"], row["value"]) == (
+                    kind,
+                    reference,
+                    values[1],
+                )
+            else:
+                assert not any(value in actual.reply or value in baseline.reply for value in values)
+                assert not receipt["relied_on"]
+
+
+def test_inspector_feedback_updates_only_the_selected_account(local_model: None) -> None:
+    with TestClient(create_app(engine_mode="real")) as client:
+        path = f"/api/subjects/{_SUBJECT}/beliefs/refund_destination"
+        for ref, value in (("north", "amber"), ("south", "violet")):
+            _record_scoped_evidence(client, "issue_refund", "account", ref, value)
+
+        before = client.get(path).raise_for_status().json()["candidates"]
+        north, south = (
+            next(row for row in before if row["scope_ref"] == ref) for ref in ("north", "south")
+        )
+        for operation, value in (("confirm", "violet"), ("correct", "updated-violet")):
+            response = client.post(
+                f"{path}/{operation}", json={"belief_id": south["id"], "value": value}
+            )
+            updated = response.raise_for_status().json()["belief"]
+            assert (updated["scope_kind"], updated["scope_ref"], updated["value"]) == (
+                "account",
+                "south",
+                value,
+            )
+            candidates = client.get(path).raise_for_status().json()["candidates"]
+            assert [row for row in candidates if row.get("scope_ref") == "north"] == [north]
+            assert {row.get("scope_ref") for row in candidates} == {"north", "south"}
+            assert updated in candidates
+            south = updated
+
+
+def test_chat_projection_fallback_uses_only_the_requested_account(tmp_path: Path) -> None:
+    engine = build_eval_engine(
+        tmp_path / "scoped-fallback.sqlite",
+        datetime(2026, 12, 6, 9, tzinfo=UTC),
+        [],
+        load_registry(),
+        policy="second-thought",
+        fixture_id="scoped-fallback",
+    )
+    for ref, value in ((None, "default-amber"), ("north", "north-violet")):
+        engine.ingest(
+            dto.EventRequest(
+                subject=_SUBJECT,
+                channel="lookup_bank",
+                verified=True,
+                fields={"payment_method": value},
+                purposes=[dto.Purpose.PAYMENTS],
+                meta={"scope": {"kind": "account", "ref": ref}} if ref is not None else {},
+            )
+        )
+    for ref in ("north", "unknown"):
+        turn = engine.probe_turn(
+            dto.ChatTurnRequest(
+                subject=_SUBJECT,
+                channel="whatsapp",
+                text="What is my payment method?",
+                agents=[dto.Agent.SECOND_THOUGHT],
+                purpose=dto.Purpose.PAYMENTS,
+                account_ref=ref,
+            )
+        ).second_thought
+        assert turn is not None
+        assert "default-amber" not in turn.reply
+        assert ("north-violet" in turn.reply) == (ref == "north")
+        assert turn.receipt.account_ref == ref
+        assert [row.scope_ref for row in turn.receipt.relied_on] == (
+            ["north"] if ref == "north" else []
+        )

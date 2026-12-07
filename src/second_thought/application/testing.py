@@ -497,6 +497,8 @@ class FakeEngine:
         self, subject: str, attribute: str, request: dto.ConfirmRequest
     ) -> dto.FeedbackResponse:
         current = self.belief(subject, attribute).candidates[0]
+        if request.belief_id is not None and request.belief_id != current.id:
+            raise ResourceNotFound(f"Unknown current belief {request.belief_id} for {subject}")
         if "value" in request.model_fields_set and current.value != request.value:
             raise OperationConflict("Use correct to replace the current value")
         return self._record_feedback(subject, attribute, current.value, channel="confirmation")
@@ -504,7 +506,9 @@ class FakeEngine:
     def correct(
         self, subject: str, attribute: str, request: dto.CorrectRequest
     ) -> dto.FeedbackResponse:
-        self.belief(subject, attribute)
+        current = self.belief(subject, attribute).candidates[0]
+        if request.belief_id is not None and request.belief_id != current.id:
+            raise ResourceNotFound(f"Unknown current belief {request.belief_id} for {subject}")
         return self._record_feedback(subject, attribute, request.value, channel="correction")
 
     def actions(
@@ -610,11 +614,15 @@ class FakeEngine:
 
     def set_sor(self, record: dto.SoRRecord) -> dto.SoRRecord:
         self._customer(record.subject)
+        if record.account_ref is not None:
+            raise OperationConflict("The fake simulator has only default account records")
         self._records[(record.tool, record.subject, record.attribute)] = record
         return record
 
     def verify(self, tool: dto.LookupTool, request: dto.VerifyRequest) -> dto.VerifyResponse:
         self._customer(request.subject)
+        if request.account_ref is not None:
+            return dto.VerifyResponse(status="not_found", graph_delta=dto.GraphDelta())
         record = next(
             (
                 row
@@ -1066,6 +1074,13 @@ class FakeEngine:
         )
 
     def _plan_turn(self, request: dto.ChatTurnRequest, agent: dto.Agent) -> fx.TurnPlan:
+        if request.account_ref is not None or request.household_ref is not None:
+            return fx.TurnPlan(
+                reply="I don't have confirmed details for that reference.",
+                kind=dto.DecisionKind.ASK,
+                action=None,
+                reason="no_current_belief",
+            )
         subject, text = request.subject, request.text.casefold()
         baseline = agent == dto.Agent.BASELINE
         if subject == fx.LAYLA and "forget" in text:
@@ -1182,6 +1197,8 @@ class FakeEngine:
             id=receipt_id,
             decision=decision,
             purpose=purpose,
+            account_ref=request.account_ref,
+            household_ref=request.household_ref,
             relied_on=relied_on,
             premise_checks=plan.premise_checks,
             branches=plan.branches,

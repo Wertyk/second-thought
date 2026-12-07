@@ -42,6 +42,27 @@
             ],
             "title": "Scheduled At"
           },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Ref"
+          },
           "state": {
             "$ref": "#/components/schemas/ActionState"
           },
@@ -55,6 +76,16 @@
             },
             "title": "Uses",
             "type": "array"
+          },
+          "verification_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -79,6 +110,23 @@
         ],
         "title": "ActionState",
         "type": "string"
+      },
+      "ActionVerification": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/NonEmpty"
+          },
+          "tool": {
+            "$ref": "#/components/schemas/LookupTool"
+          }
+        },
+        "required": [
+          "tool",
+          "attribute"
+        ],
+        "title": "ActionVerification",
+        "type": "object"
       },
       "ActionsResponse": {
         "additionalProperties": false,
@@ -802,6 +850,16 @@
       "ConfirmRequest": {
         "additionalProperties": false,
         "properties": {
+          "belief_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "value": {
             "$ref": "#/components/schemas/JsonValue"
           }
@@ -890,6 +948,16 @@
       "CorrectRequest": {
         "additionalProperties": false,
         "properties": {
+          "belief_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "value": {
             "$ref": "#/components/schemas/JsonValue"
           }
@@ -3236,6 +3304,17 @@
       "RelianceReceipt": {
         "additionalProperties": false,
         "properties": {
+          "account_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Ref"
+          },
           "branches": {
             "items": {
               "$ref": "#/components/schemas/Branch"
@@ -3248,6 +3327,17 @@
           },
           "excluded": {
             "$ref": "#/components/schemas/Excluded"
+          },
+          "household_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Household Ref"
           },
           "id": {
             "title": "Id",
@@ -3607,6 +3697,16 @@
       "SoRRecord": {
         "additionalProperties": false,
         "properties": {
+          "account_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "attribute": {
             "$ref": "#/components/schemas/NonEmpty"
           },
@@ -3798,6 +3898,13 @@
             "title": "Reply",
             "type": "string"
           },
+          "scope_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope Options",
+            "type": "array"
+          },
           "verification_requested": {
             "anyOf": [
               {
@@ -3967,6 +4074,16 @@
       "VerifyRequest": {
         "additionalProperties": false,
         "properties": {
+          "account_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "attribute": {
             "anyOf": [
               {

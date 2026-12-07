@@ -20,11 +20,44 @@ import type { components } from "@/shared/api/schema";
 import { valueLabel } from "@/shared/lib/format";
 
 type Schema = components["schemas"];
+export type ScopeRefs = Pick<
+  Schema["ChatTurnRequest"],
+  "account_ref" | "household_ref"
+>;
+
 export type ChatTurn = {
   message: string;
   now: string | null;
   answers: Schema["ChatTurnResponse"];
+  channel?: string;
+  refs?: ScopeRefs;
 };
+
+export type ScopePrompt = {
+  kind: "account" | "household";
+  refs: string[];
+  text: string;
+  channel: string;
+  priorRefs?: ScopeRefs;
+};
+
+export function scopePrompt(turn?: ChatTurn): ScopePrompt | undefined {
+  const answer = turn?.answers.second_thought;
+  const reason = answer?.decision.reason_code;
+  if (!turn?.channel || !answer?.scope_options?.length) return;
+  if (
+    reason !== "account_scope_required" &&
+    reason !== "household_scope_required"
+  )
+    return;
+  return {
+    kind: reason === "account_scope_required" ? "account" : "household",
+    refs: answer.scope_options,
+    text: turn.message,
+    channel: turn.channel,
+    priorRefs: turn.refs,
+  };
+}
 
 export const loyaltyAttribute = "loyalty_tier";
 
@@ -50,7 +83,7 @@ export function goldEchoSource(
 }
 
 type ChatCommand =
-  | { kind: "turn"; text: string; channel: string }
+  | { kind: "turn"; text: string; channel: string; refs?: ScopeRefs }
   | { kind: "verify" }
   | ({ kind: "echo" } & EchoSource);
 
@@ -63,6 +96,7 @@ export async function sendChatTurn(
   text: string,
   channel: string,
   now: string | null,
+  refs?: ScopeRefs,
 ): Promise<ChatTurn> {
   const { data, error } = await api.POST("/api/chat/turn", {
     body: {
@@ -70,16 +104,24 @@ export async function sendChatTurn(
       text,
       channel,
       agents: ["baseline", "second_thought"],
+      ...refs,
     },
   });
   if (!data) throw apiError(error?.detail, "Could not send this message.");
-  return { message: text, answers: data, now };
+  return { message: text, answers: data, now, channel, refs };
 }
 
-export async function verifyLoyalty(customer: string) {
+export async function verifyLoyalty(
+  customer: string,
+  accountRef?: string | null,
+) {
   const { data, error } = await api.POST("/api/verify/{tool}", {
     params: { path: { tool: "lookup_loyalty" } },
-    body: { subject: customer, attribute: loyaltyAttribute },
+    body: {
+      subject: customer,
+      attribute: loyaltyAttribute,
+      ...(accountRef ? { account_ref: accountRef } : {}),
+    },
   });
   if (!data) throw apiError(error?.detail, "Could not verify loyalty.");
   return data;
@@ -122,10 +164,18 @@ export function useChat(customer: string) {
     initialData: emptyTurns,
   });
   const latest = turns.at(-1);
+  const loyaltyReceipt = latest?.answers.second_thought?.receipt;
   const usedLoyalty =
-    latest?.answers.second_thought?.receipt.relied_on.some(
+    loyaltyReceipt?.verification.chosen === "lookup_loyalty" ||
+    (loyaltyReceipt?.relied_on.some(
       ({ attribute }) => attribute === loyaltyAttribute,
-    ) ?? false;
+    ) ??
+      false);
+  const loyaltyAccount =
+    latest?.refs?.account_ref ??
+    latest?.answers.second_thought?.receipt.relied_on.find(
+      ({ attribute }) => attribute === loyaltyAttribute,
+    )?.scope_ref;
   const baselineActions = useQuery({
     ...actionsQuery(customer, "baseline"),
     enabled: knownCustomer,
@@ -136,7 +186,10 @@ export function useChat(customer: string) {
   });
   const loyalty = useQuery({
     ...beliefQuery(customer, loyaltyAttribute),
-    select: (data) => data.candidates,
+    select: (data) =>
+      data.candidates.filter(
+        ({ scope_ref }) => (scope_ref ?? null) === (loyaltyAccount ?? null),
+      ),
     enabled: knownCustomer && usedLoyalty,
   });
   const command = useMutation({
@@ -149,6 +202,7 @@ export function useChat(customer: string) {
             operation.text,
             operation.channel,
             meta.data?.now ?? null,
+            operation.refs,
           );
           if (version !== transcriptVersion(client, customer)) return null;
           client.setQueryData<ChatTurn[]>(transcriptKey, (previous = []) => [
@@ -158,7 +212,7 @@ export function useChat(customer: string) {
           return null;
         }
         case "verify": {
-          const data = await verifyLoyalty(customer);
+          const data = await verifyLoyalty(customer, loyaltyAccount);
           if (data.status === "timeout") return "The loyalty system timed out.";
           if (data.status === "not_found")
             return "The loyalty system found no record.";
@@ -181,6 +235,9 @@ export function useChat(customer: string) {
                   verification: "none",
                   verified: false,
                   fields: { [loyaltyAttribute]: value },
+                  ...(loyaltyAccount && {
+                    meta: { scope: { kind: "account", ref: loyaltyAccount } },
+                  }),
                   derived_from: [root.event_id],
                   purposes: ["support"],
                   idempotency_key: `${batchId}:${index}`,

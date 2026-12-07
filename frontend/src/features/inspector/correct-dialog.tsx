@@ -48,7 +48,12 @@ export function CorrectDialog({
             return;
           }
           feedback.mutate(
-            { kind: "correct", attribute: belief.attribute, value },
+            {
+              kind: "correct",
+              attribute: belief.attribute,
+              beliefId: belief.id,
+              value,
+            },
             { onSuccess: onCorrected },
           );
         }}
