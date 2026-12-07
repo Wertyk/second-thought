@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from threading import Lock
+from typing import Protocol, override
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import JsonValue
@@ -42,6 +43,13 @@ class EventImport:
 
     request: dto.EventRequest
     recorded_at: datetime
+
+
+class _TimedEventStore(EventStore, Protocol):
+    @override
+    def claims_for(
+        self, event_id: str, *, tx_at: datetime | None = None
+    ) -> Sequence[dto.Claim]: ...
 
 
 def _check_import_time(event: LedgerEvent, imported_at: datetime | None) -> None:
@@ -102,10 +110,30 @@ def explicit_scope(request: dto.EventRequest) -> tuple[ScopeKind, str] | None:
     raise OperationConflict("Scope requires a supported kind and a valid reference")
 
 
+def scoped_references(request: dto.EventRequest) -> dict[ScopeKind, str]:
+    refs: dict[ScopeKind, str] = {}
+    for kind in ("account", "household"):
+        ref = request.meta.get(f"{kind}_ref")
+        if isinstance(ref, str) and ref:
+            refs[kind] = ref
+    return refs
+
+
+def claim_scope(request: dto.EventRequest, spec: AttributeSpec) -> tuple[ScopeKind, str | None]:
+    scope = explicit_scope(request)
+    if scope is not None and scope[0] in spec.scope_kinds:
+        return scope
+    refs = scoped_references(request)
+    return next(
+        ((kind, refs[kind]) for kind in spec.scope_kinds if kind in refs),
+        (spec.scope_kinds[0], None),
+    )
+
+
 class IngestEvent:
     def __init__(  # noqa: PLR0913
         self,
-        store: EventStore,
+        store: _TimedEventStore,
         uow: UnitOfWork,
         vault: KeyVault,
         extractor: ClaimExtractor,
@@ -139,12 +167,17 @@ class IngestEvent:
         key = self._vault.value_key(
             request.subject, "chat_turn", request.model_dump_json().encode()
         )
+        meta: dict[str, JsonValue] = {"turn_retry_key": key.hex()}
+        if request.account_ref is not None:
+            meta["account_ref"] = request.account_ref
+        if request.household_ref is not None:
+            meta["household_ref"] = request.household_ref
         payload = dto.EventRequest(
             subject=request.subject,
             channel=request.channel,
             text=request.text,
             purposes=[purpose],
-            meta={"turn_retry_key": key.hex()},
+            meta=meta,
         )
         with self._uow.transaction():
             return next(
@@ -221,11 +254,13 @@ class IngestEvent:
         with self._uow.transaction():
             event = self._record(request, imported_at=imported_at)
             if event.status != "pending_extraction":
-                return self._response(event)
+                return self._response(event, tx_at=imported_at)
 
         models = self._models if extract and not resolution and bool(event.payload().text) else None
         if models is None:
-            return self._finish(event, resolution=resolution, learn=learn, extract=extract)
+            return self._finish(
+                event, resolution=resolution, learn=learn, extract=extract, tx_at=imported_at
+            )
 
         # Same-event retries share the pending extraction. Hold no SQLite write lock across I/O.
         with self._extractions[hash(event.id) % len(self._extractions)]:
@@ -233,8 +268,10 @@ class IngestEvent:
             if current is None:
                 raise ResourceNotFound("The recorded event is unavailable")
             if current.status != "pending_extraction":
-                return self._response(current)
-            return self._finish(current, models=models, model_extraction=imported_at is None)
+                return self._response(current, tx_at=imported_at)
+            return self._finish(
+                current, models=models, model_extraction=imported_at is None, tx_at=imported_at
+            )
 
     def _finish(  # noqa: PLR0913, PLR0912
         self,
@@ -247,6 +284,7 @@ class IngestEvent:
         traces: list[dto.LlmCall] | None = None,
         capture: bool = True,
         model_extraction: bool = True,
+        tx_at: datetime | None = None,
     ) -> dto.EventResponse:
         if self._privacy is not None and self._privacy.preflight(event):
             models = None
@@ -304,12 +342,12 @@ class IngestEvent:
                     models.apply(current, conflicts)
                 self._store.finish_extraction(event.id, succeeded=succeeded)
                 if current.request is None:
-                    return self._response(current)
+                    return self._response(current, tx_at=tx_at)
                 if self._projection is not None:
                     self._projection.record(
                         current, accepted, self._clock.now(), resolution=resolution, learn=learn
                     )
-            return self._response(current)
+            return self._response(current, tx_at=tx_at)
 
     def _record(self, request: dto.EventRequest, *, imported_at: datetime | None) -> LedgerEvent:
         if request.subject == "":
@@ -394,8 +432,7 @@ class IngestEvent:
             else json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         )
         key = self._vault.value_key(subject, attribute, canonical.encode())
-        scope = explicit_scope(event.payload())
-        kind, ref = scope if scope and scope[0] in spec.scope_kinds else (spec.scope_kinds[0], None)
+        kind, ref = claim_scope(event.payload(), spec)
         slot = ClaimSlot(attribute, key, kind, candidate.polarity, ref if kind != "self" else None)
         matches = [parent for parent in parents if parent.slot == slot]
         action_ref = event.payload().meta.get("crm_writeback_id")
@@ -452,12 +489,13 @@ class IngestEvent:
             tuple(p.claim_id for p in premises),
         )
 
-    def _response(self, event: LedgerEvent) -> dto.EventResponse:
+    def _response(self, event: LedgerEvent, *, tx_at: datetime | None) -> dto.EventResponse:
+        now = self._clock.now() if tx_at is None else tx_at
         return dto.EventResponse(
             event=event_dto(event),
-            claims=list(self._store.claims_for(event.id)),
+            claims=list(self._store.claims_for(event.id, tx_at=now)),
             conflicts=self._projection.conflicts(event.id) if self._projection is not None else [],
-            cascade=self._projection.delta(event, self._clock.now())
+            cascade=self._projection.delta(event, now)
             if self._projection is not None
             else dto.GraphDelta(),
             blocked_count=self._privacy.blocked_count(event.id) if self._privacy else 0,

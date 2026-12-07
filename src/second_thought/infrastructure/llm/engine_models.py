@@ -22,7 +22,11 @@ from second_thought.application.ports.storage import (
 )
 from second_thought.application.ports.turns import InterpretedTurn, TurnIntent
 from second_thought.application.use_cases.chat_turn import CHAT_ACTIONS
-from second_thought.application.use_cases.ingest_event import explicit_scope
+from second_thought.application.use_cases.ingest_event import (
+    claim_scope,
+    explicit_scope,
+    scoped_references,
+)
 from second_thought.application.use_cases.read_beliefs import Projection
 from second_thought.domain.model.registry import Registry
 from second_thought.infrastructure.llm.chat_model import deferred_judgments
@@ -266,7 +270,6 @@ class EngineModels:
         parsed = models.ExtractOutput.model_validate(result.output)
         structured = self._offline.extract(request.model_copy(update={"text": None}))
         owned = {claim.attribute for claim in structured}
-        scope = explicit_scope(request)
         claims = [
             ClaimCandidate(
                 row.attribute,
@@ -283,9 +286,9 @@ class EngineModels:
                 (_self(row) and row.scope.ref in (None, event.subject))
                 or (
                     row.third_party_label is None
-                    and scope == (row.scope.kind, row.scope.ref)
+                    and row.scope.ref is not None
                     and (spec := self._registry.attributes.get(row.attribute)) is not None
-                    and row.scope.kind in spec.scope_kinds
+                    and claim_scope(request, spec) == (row.scope.kind, row.scope.ref)
                 )
             )
             and row.attribute not in owned
@@ -303,9 +306,11 @@ class EngineModels:
     def judge(
         self, event: LedgerEvent, claims: Sequence[LedgerClaim]
     ) -> tuple[Sequence[ImplicitConflict], dto.LlmCall | None]:
-        if event.subject is None or explicit_scope(event.payload()) is not None:
+        if event.subject is None:
             return (), None
         payload = event.payload()
+        if explicit_scope(payload) is not None or scoped_references(payload):
+            return (), None
         text = payload.text or ""
         if not text:
             return (), None

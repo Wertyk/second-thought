@@ -38,6 +38,82 @@ _HOST = "http://127.0.0.1:11434"
 _MODEL = "deepseek-v4.1-flash:1017"
 
 
+def test_scoped_chat_statement_is_visible_only_in_its_account(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REPLAY_MISS", "offline")
+    request = dto.ChatTurnRequest(
+        subject="C-scoped-turn",
+        channel="whatsapp",
+        text="I am a VIP gold member",
+        agents=[dto.Agent.SECOND_THOUGHT],
+        account_ref="north",
+    )
+    with TestClient(create_app(engine_mode="real")) as client:
+
+        def turn(body: dto.ChatTurnRequest) -> dto.TurnResult:
+            response = client.post("/api/chat/turn", json=body.model_dump(mode="json"))
+            result = dto.ChatTurnResponse.model_validate(response.raise_for_status().json())
+            assert result.second_thought is not None
+            return result.second_thought
+
+        turn(request)
+        question = request.model_copy(update={"text": "What is my loyalty tier?"})
+        named = turn(question)
+        default = turn(question.model_copy(update={"account_ref": None}))
+        assert [(row.attribute, row.value, row.scope_ref) for row in named.receipt.relied_on] == [
+            ("loyalty_tier", "gold", "north")
+        ]
+        assert not default.receipt.relied_on
+        assert "gold" not in default.reply.casefold()
+
+
+def test_idempotent_retry_respects_consent_activation_time(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    subject, attribute = "C-consent-retry", "preferred_language"
+    fact = dto.EventRequest(subject=subject, channel="whatsapp", fields={attribute: "fr"})
+    retelling = fact.model_copy(update={"idempotency_key": "french-retelling"})
+    t1 = load_scenarios().demo_now + timedelta(minutes=1)
+    t2 = t1 + timedelta(minutes=1)
+    with TestClient(create_app(engine_mode="real")) as client:
+
+        def ingest(request: dto.EventRequest) -> dto.EventResponse:
+            response = client.post("/api/events", json=request.model_dump(mode="json"))
+            return dto.EventResponse.model_validate(response.raise_for_status().json())
+
+        def clock(now: datetime) -> None:
+            client.post("/api/clock", json={"now": now.isoformat()}).raise_for_status()
+
+        ingest(fact)
+        prefix = f"/api/subjects/{subject}"
+        client.post(f"{prefix}/forget", json={"target": attribute}).raise_for_status()
+        clock(t1)
+        before = ingest(retelling)
+        assert before.claims == []
+        (pending,) = before.pending_consents
+        clock(t2)
+        client.post(f"{prefix}/consent/{pending.id}", json={"allow": True}).raise_for_status()
+        granted = ingest(retelling)
+        assert granted.event.id == before.event.id
+        assert [claim.value for claim in granted.claims] == ["fr"]
+
+        clock(t1)
+        historical = ingest(retelling)
+        assert historical.event.id == before.event.id
+        assert historical.claims == []
+        assert _language_as_of(client, subject, t1) is None
+
+        clock(t2)
+        runtime = client.app.state.runtime
+        engine = runtime.engine_for_session(client.cookies["st_sid"].split(".")[0])
+        assert isinstance(engine, LedgerEngine)
+        (imported,) = engine.import_events([EventImport(retelling, t1)]).results
+        assert imported.event.id == before.event.id
+        assert imported.claims == []
+
+
 @pytest.mark.parametrize("surface", ["asof", "graph", "search", "legacy-asof"])
 def test_consent_grant_does_not_backdate_retelling(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch, surface: str
@@ -149,9 +225,10 @@ def _language_as_of(client: TestClient, subject: str, when: datetime) -> JsonVal
     return belief.value if belief is not None else None
 
 
+@pytest.mark.parametrize("upgrade", ["direct", "adc744a-backfill", "adc744a-native"])
 @pytest.mark.parametrize("overlap", [False, True], ids=["unique", "ambiguous"])
 def test_legacy_consent_migration_pairs_grants_by_request_chronology(
-    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, overlap: bool
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, overlap: bool, upgrade: str
 ) -> None:
     monkeypatch.setenv("LLM_MODE", "offline")
     subject, attribute = "C-legacy-consent-history", "preferred_language"
@@ -178,16 +255,47 @@ def test_legacy_consent_migration_pairs_grants_by_request_chronology(
             (second,) = engine.ingest(french).pending_consents
         engine.clock(dto.ClockRequest(now=t4))
         engine.consent(subject, second.id, allow)
-        times = (t1, t2, t3, t4)
+        # adc744a rounded migrated timestamps up to the nearest millisecond.
+        times = (t1, t2, t3, t4 + timedelta(milliseconds=1))
         before = [_language_as_of(client, subject, instant) for instant in times]
-        assert before[:3] == [None, "en", "en"]
+        assert before == [None, "en", "en", "fr"]
         path = engine.session_db_path()
         with closing(sqlite3.connect(path)) as connection, connection:
-            connection.execute("ALTER TABLE claims DROP COLUMN activated_at")
-        SQLiteDatabase(path)
+            connection.execute("ALTER TABLE tombstone_exceptions DROP COLUMN effective_at")
+            if upgrade != "adc744a-native":
+                connection.execute("ALTER TABLE claims DROP COLUMN activated_at")
+            if upgrade == "adc744a-backfill":
+                # Reproduce adc744a's backfill before opening the ledger with the new schema.
+                connection.execute("ALTER TABLE claims ADD COLUMN activated_at INTEGER")
+                connection.execute(
+                    """UPDATE claims AS c SET activated_at = coalesce((
+                        SELECT max(CAST(round(unixepoch(body_json ->> '$.issued_at', 'subsec')
+                            * 1000) AS INTEGER)) AS granted_at
+                        FROM receipts WHERE signature <> ''
+                        AND body_json ->> '$.operation' = 'consent'
+                        AND body_json ->> '$.erased.claims_deleted' = 0
+                        AND body_json ->> '$.subject' = c.subject_id
+                        AND body_json ->> '$.request.target' = c.attribute
+                        HAVING granted_at >= c.recorded_at
+                    ), 9223372036854775807)
+                    WHERE c.claim_id IN (
+                        SELECT claim_id FROM consent_requests WHERE status = 'allowed'
+                    )"""
+                )
 
-        after = [_language_as_of(client, subject, instant) for instant in times]
-        assert after == ([None, None, None, before[-1]] if overlap else before)
+        hidden = overlap and upgrade != "adc744a-native"
+        for _ in range(2):
+            SQLiteDatabase(path)
+            after = [_language_as_of(client, subject, instant) for instant in times]
+            assert after == ([None, None, None, "fr"] if hidden else before)
+        with closing(sqlite3.connect(path)) as connection:
+            assert connection.execute(
+                "SELECT value FROM meta WHERE key = 'consent_chronology_repaired'"
+            ).fetchone() == ("1",)
+
+        engine.clock(dto.ClockRequest(now=t2))
+        assert bool(engine.ingest(english).claims) is not hidden
+        assert not engine.ingest(french).claims
 
 
 @pytest.fixture
@@ -903,6 +1011,62 @@ def test_denial_cannot_supply_required_sor_root_or_capture_purpose(
             assert [(flag.code, flag.event_id) for flag in row.flags] == [
                 ("opposing_evidence", denied.id)
             ]
+
+
+@pytest.mark.usefixtures("live_model_env")
+def test_chat_extraction_matches_each_claim_to_its_requested_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = "I am a VIP gold member. I authorize Mira for pickup. My name is Noor."
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        inputs = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        if "channel" in inputs:
+            output = {
+                "claims": [
+                    {
+                        "attribute": attribute,
+                        "value": value,
+                        "evidence_quote": quote,
+                        "scope": {"kind": kind, "ref": ref},
+                    }
+                    for attribute, value, quote, kind, ref in (
+                        ("loyalty_tier", "gold", "VIP gold member", "account", "north"),
+                        ("authorized_pickup", "Mira", "authorize Mira", "household", "home"),
+                        ("authorized_pickup", "Eli", "authorize Mira", "household", "other"),
+                        ("preferred_name", "Noor", "My name is Noor", "self", None),
+                    )
+                ]
+            }
+        else:
+            output = {"intent": "smalltalk"}
+        return httpx.Response(200, json={"message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    subject = "C-mixed-scope-turn"
+    with closing(bootstrap.build_runtime("real")) as runtime:
+        engine = runtime.engine
+        assert isinstance(engine, LedgerEngine)
+        engine.chat_turn(
+            dto.ChatTurnRequest(
+                subject=subject,
+                channel="whatsapp",
+                text=text,
+                agents=[dto.Agent.SECOND_THOUGHT],
+                purpose=dto.Purpose.FULFILMENT,
+                account_ref="north",
+                household_ref="home",
+            )
+        )
+        for attribute, value, kind, ref in (
+            ("loyalty_tier", "gold", "account", "north"),
+            ("authorized_pickup", "Mira", "household", "home"),
+            ("preferred_name", "Noor", "self", None),
+        ):
+            (belief,) = engine.belief(subject, attribute).candidates
+            assert (belief.value, belief.scope_kind, belief.scope_ref) == (value, kind, ref)
 
 
 @pytest.mark.usefixtures("live_model_env")

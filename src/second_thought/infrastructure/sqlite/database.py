@@ -147,15 +147,21 @@ def _migrate_consent(connection: sqlite3.Connection) -> None:
     for times in grants.values():
         times.sort()
     if not has_activations:
-        _migrate_consent_activations(connection, grants)
+        connection.execute("ALTER TABLE claims ADD COLUMN activated_at INTEGER")
+    _migrate_consent_activations(connection, grants, unique_only=has_activations is not None)
     if not has_effective_times:
         _migrate_tombstone_exceptions(connection, grants)
+    connection.execute(
+        "INSERT INTO meta VALUES ('consent_chronology_repaired', '1') ON CONFLICT DO NOTHING"
+    )
 
 
 def _migrate_consent_activations(
-    connection: sqlite3.Connection, grants: dict[tuple[str, str], list[int]]
+    connection: sqlite3.Connection,
+    grants: dict[tuple[str, str], list[int]],
+    *,
+    unique_only: bool,
 ) -> None:
-    connection.execute("ALTER TABLE claims ADD COLUMN activated_at INTEGER")
     requests: dict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
     for subject, attribute, claim_id, requested_at in connection.execute(
         """SELECT c.subject_id, c.attribute, c.claim_id, q.recorded_at
@@ -166,12 +172,12 @@ def _migrate_consent_activations(
     for slot, entries in requests.items():
         connection.executemany(
             "UPDATE claims SET activated_at = ? WHERE claim_id = ?",
-            _legacy_activations(entries, grants.get(slot, [])),
+            _legacy_activations(entries, grants.get(slot, []), unique_only=unique_only),
         )
 
 
 def _legacy_activations(
-    requests: Sequence[tuple[str, int]], grants: Sequence[int]
+    requests: Sequence[tuple[str, int]], grants: Sequence[int], *, unique_only: bool
 ) -> Generator[tuple[int, str]]:
     # Erased requests can leave unmatched receipts. Delay visibility to the latest
     # possible grant, or keep the claim hidden when no qualifying receipt survives.
@@ -179,17 +185,22 @@ def _legacy_activations(
     if len(grants) != len(requests) or any(
         requested > grant for (_, requested), grant in zip(requests, grants, strict=True)
     ):
-        for claim_id, requested in requests:
-            yield (latest if latest >= requested else _UNKNOWN_ACTIVATION), claim_id
+        if not unique_only:
+            for claim_id, requested in requests:
+                yield (latest if latest >= requested else _UNKNOWN_ACTIVATION), claim_id
         return
 
     # A grant before the next request closes this group: every grant so far must
     # belong to a request already present. Within an overlapping group the receipt
     # does not name the request, so use the group's latest possible activation.
     for index in reversed(range(len(requests))):
-        if index + 1 == len(requests) or grants[index] < requests[index + 1][1]:
+        ends_group = index + 1 == len(requests) or grants[index] < requests[index + 1][1]
+        if ends_group:
             latest = grants[index]
-        yield latest, requests[index][0]
+        # A staged ledger may also contain exact activations recorded by adc744a.
+        starts_group = index == 0 or grants[index - 1] < requests[index][1]
+        if not unique_only or (starts_group and ends_group):
+            yield latest, requests[index][0]
 
 
 def _migrate_tombstone_exceptions(
@@ -200,14 +211,17 @@ def _migrate_tombstone_exceptions(
         """SELECT x.tombstone_id, x.attribute, x.value_key, t.subject_id,
             min(c.activated_at) AS known_activation
         FROM tombstone_exceptions x JOIN tombstones t USING (tombstone_id)
-        LEFT JOIN consent_requests q ON q.tombstone_id = x.tombstone_id AND q.status = 'allowed'
+        JOIN tombstones same_erasure ON same_erasure.receipt_id = t.receipt_id
+            AND same_erasure.subject_id = t.subject_id
+        LEFT JOIN consent_requests q ON q.tombstone_id = same_erasure.tombstone_id
+            AND q.status = 'allowed'
         LEFT JOIN claims c ON c.claim_id = q.claim_id AND c.attribute = x.attribute
             AND c.value_key = x.value_key AND c.activated_at < ?
         GROUP BY x.tombstone_id, x.attribute, x.value_key, t.subject_id""",
         (_UNKNOWN_ACTIVATION,),
     ).fetchall()
-    # A grant can also except older matching tombstones other than the one the
-    # request names. Those exceptions can safely start at the latest matching receipt.
+    # One erasure writes matching slot and value tombstones together. For older
+    # erasures without a linked request, use the latest matching grant as the cutoff.
     connection.executemany(
         """UPDATE tombstone_exceptions SET effective_at = ?
         WHERE tombstone_id = ? AND attribute = ? AND value_key = ?""",
