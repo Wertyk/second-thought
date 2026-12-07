@@ -431,9 +431,9 @@ The receipt lists copies outside this guarantee.
 
 **Public Fly demo.** Replace the app's `ST_MASTER_KEY` through the Fly secret store. Supply the new base64-encoded 32-byte value through your secrets tooling, for example as a single `ST_MASTER_KEY=…` line on stdin to `fly secrets import -a second-thought-demo`. Importing without `--stage` restarts the running Machine so it can build a new template with the replacement key. Visitor ledgers live under `/data/sandboxes/runtime-*/session-*/`. They expire after 120 minutes of inactivity by default and the worker removes its runtime directory on graceful shutdown. Visitors start again with the original synthetic data after a restart. Scheduled volume snapshots are disabled. Earlier snapshots or exports remain subject to the recovery limits above. [Fly configuration](fly.toml) · [Fly secrets import](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
 
-## How this was built
+## Runtime models
 
-Claude orchestrated and reviewed the work, Codex GPT-6.2-Sol wrote the code, and GPT-6.2-Astra is the milestone and final auditor. The live runtime uses DeepSeek V4.1 Flash via Ollama Cloud and local nomic embeddings.
+The live runtime uses DeepSeek V4.1 Flash via Ollama Cloud and local nomic embeddings. The public demo and the evaluation replay recorded model responses, so they run without an API key.
 
 ## Attribution
 
@@ -441,7 +441,6 @@ Claude orchestrated and reviewed the work, Codex GPT-6.2-Sol wrote the code, and
 - **Lethe / ForgetEval** uses the upstream MIT scorer at revision `b6053b7bdacc78a91b9ea4bb25f32edad278c495`. [Pinned source](https://github.com/deeplethe/lethe/tree/b6053b7bdacc78a91b9ea4bb25f32edad278c495) · [Adapter notes](eval/forgeteval/README.md)
 - **Frontend libraries** are listed with their declared licenses and installed versions. Regenerate the inventory with `make licenses`. [Frontend dependency licenses](docs/THIRD_PARTY.md)
 - **nomic-embed-text** is Apache-2.0 and supplies the local embeddings. [Model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5)
-- **Phonon** supplies the video voice-over using the Apache-2.0 English model. [Phonon release](https://gradium.ai/blog/release-phonon-open-weight)
 
 ## License
 
