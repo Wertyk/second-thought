@@ -118,15 +118,7 @@ class SQLiteBeliefs:
                     (claim.origin.slot.scope_kind, claim.origin.slot.scope_ref),
                 )
                 time = _Time(event.observed_at, event.recorded_at, before_event=event.id)
-                rows = self._claim_rows(slot.subject, slot.attribute, time)
-                rows = [row for row in rows if (row["scope_kind"], row["scope_ref"]) == slot.scope]
-                prior = [
-                    row.belief
-                    for row in self._scope(
-                        slot, rows, self._registry.attributes[slot.attribute], time, None
-                    )
-                ]
-                sources = self._learning_sources(slot, rows)
+                prior, sources = self._resolution_inputs(slot, time)
                 self._operations.learning.resolve(claim, prior, sources)
         attributes = {claim.origin.slot.attribute for claim in claims}
         if event.subject is not None:
@@ -265,7 +257,21 @@ class SQLiteBeliefs:
                     (origin.claim_id, root.event_id, before.attribute, root.id),
                 )
 
-    def _learning_sources(self, slot: _Slot, rows: Sequence[Row]) -> dict[str, set[str]]:
+    def _resolution_inputs(
+        self, slot: _Slot, time: _Time
+    ) -> tuple[list[dto.Belief], dict[str, set[str]]]:
+        rows = [
+            row
+            for row in self._claim_rows(slot.subject, slot.attribute, time)
+            if (row["scope_kind"], row["scope_ref"]) == slot.scope
+        ]
+        prior = [
+            row.belief
+            for row in self._scope(
+                slot, rows, self._registry.attributes[slot.attribute], time, None
+            )
+            if row.belief.state not in {dto.BeliefState.SUPERSEDED, dto.BeliefState.REVOKED}
+        ]
         sources: dict[str, set[str]] = defaultdict(set)
         for row in rows:
             origin = claim_origin(row)
@@ -279,7 +285,7 @@ class SQLiteBeliefs:
                 for relay in (origin.provenance.source_type, *origin.provenance.relay_chain)
                 if relay in self._registry.sources and relay != "inference_rule"
             )
-        return sources
+        return prior, sources
 
     def _marks(self, event_id: str) -> list[str]:
         with self._database.connection() as connection:
@@ -344,17 +350,25 @@ class SQLiteBeliefs:
             for subject, attribute in self._slots():
                 self._project(subject, attribute, _Time(now, now), _Cause("clock", now.isoformat()))
 
-    def refresh_calibration(self) -> int:
-        """Reproject surviving outcome confidences at their original resolution boundary."""
+    def refresh_calibration(
+        self, affected_beliefs: frozenset[str], *, outcomes_removed: bool
+    ) -> tuple[int, int]:
+        """Reproject outcome sources and confidences at their original resolution boundary."""
         with self._database.connection() as connection:
             outcomes = connection.execute(
-                """SELECT o.outcome_id, c.claim_id, c.subject_id, c.attribute, c.scope_kind,
+                """SELECT o.outcome_id, o.source_types,
+                    substr(o.outcome_id, instr(o.outcome_id, ':') + 1) AS belief_id,
+                    c.claim_id, c.subject_id, c.attribute, c.scope_kind,
                     c.scope_ref, e.event_id, e.observed_at, e.recorded_at
                 FROM outcomes o JOIN events e ON e.event_id = o.resolved_by
                 JOIN claims c ON c.claim_id = substr(o.outcome_id, 1, instr(o.outcome_id, ':') - 1)
-                ORDER BY c.claim_id"""
+                ORDER BY e.recorded_at, e.rowid, c.claim_id"""
             ).fetchall()
-            changed = 0
+            if not outcomes_removed and not any(
+                row["belief_id"] in affected_beliefs for row in outcomes
+            ):
+                return 0, 0
+            deleted = changed = 0
             for _, group in groupby(outcomes, key=lambda row: row["claim_id"]):
                 first, *rest = group
                 slot = _Slot(
@@ -367,24 +381,29 @@ class SQLiteBeliefs:
                     from_millis(first["recorded_at"]),
                     before_event=first["event_id"],
                 )
-                rows = self._claim_rows(slot.subject, slot.attribute, time)
-                scoped = [
-                    row for row in rows if (row["scope_kind"], row["scope_ref"]) == slot.scope
-                ]
-                probabilities = {
-                    belief.id: belief.p
-                    for belief in self._scope_beliefs(
-                        slot, scoped, self._registry.attributes[slot.attribute], time
-                    )
-                }
+                prior, sources = self._resolution_inputs(slot, time)
+                probabilities = {belief.id: belief.p for belief in prior}
                 for row in (first, *rest):
-                    if (p := probabilities.get(row["outcome_id"].split(":", 1)[1])) is not None:
-                        changed += connection.execute(
-                            """UPDATE outcomes SET p_at_resolution = ?
-                            WHERE outcome_id = ? AND p_at_resolution <> ?""",
-                            (p, row["outcome_id"], p),
-                        ).rowcount
-            return changed
+                    outcome_id = row["outcome_id"]
+                    belief_id = row["belief_id"]
+                    affected = belief_id in affected_beliefs
+                    if (p := probabilities.get(belief_id)) is None:
+                        if affected:
+                            deleted += connection.execute(
+                                "DELETE FROM outcomes WHERE outcome_id = ?", (outcome_id,)
+                            ).rowcount
+                        continue
+                    observed = (
+                        json.dumps(sorted(sources.get(belief_id, ())))
+                        if affected
+                        else row["source_types"]
+                    )
+                    changed += connection.execute(
+                        """UPDATE outcomes SET p_at_resolution = ?, source_types = ?
+                        WHERE outcome_id = ? AND (p_at_resolution <> ? OR source_types <> ?)""",
+                        (p, observed, outcome_id, p, observed),
+                    ).rowcount
+            return deleted, changed
 
     def retire_event(self, subject: str, event_id: str, now: datetime) -> None:
         """Close the event's claim intervals at the current valid and transaction time."""

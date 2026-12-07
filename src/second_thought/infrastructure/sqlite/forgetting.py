@@ -32,7 +32,7 @@ from second_thought.domain.services.forget_plan import (
     ForgetPlan,
     plan_forget,
 )
-from second_thought.domain.services.leak_detection import lexicon_match
+from second_thought.domain.services.leak_detection import lexicon_match, reply_ngrams
 from second_thought.domain.services.normalization import normalized_key
 from second_thought.domain.services.provenance import SUMMARY_CHANNELS
 from second_thought.infrastructure.baseline.projection import SQLiteBaseline
@@ -180,32 +180,20 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         direct = {cast("str", claims[key]["event_id"]) for key in keys if _independent(claims[key])}
         return direct, keys, attrs
 
-    def _match_raw(  # noqa: PLR0913, PLR0917
+    def _match_raw(
         self,
         subject: str,
-        request: dto.ForgetRequest,
         events: dict[str, Row],
-        attrs: set[str],
-        removed: set[str],
-        claims: dict[str, Row],
+        lexicon: Sequence[str],
+        erased_values: Sequence[Row],
     ) -> tuple[set[str], list[bytes]]:
-        remaining = {row["value_key"] for key, row in claims.items() if key not in removed}
         tokens = {
             normalized_key(value)
-            for key in removed
-            if (row := claims[key])["value_key"] not in remaining
+            for row in erased_values
             if isinstance(value := self.ledger.read_claim(row).value, str)
             and len(normalized_key(value)) >= _MIN_TOKEN_LENGTH
         }
-        terms = list(tokens)
-        if request.kind in {"fact", "category"}:
-            terms.extend(
-                term
-                for attr in attrs
-                for term in self.registry.lexicons.categories.get(
-                    self.registry.attributes[attr].lexicon or "", ()
-                )
-            )
+        terms = [*tokens, *lexicon]
         matched: set[str] = (
             {
                 event_id
@@ -244,6 +232,29 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             {normalized_key(term).encode() for term in terms if term not in other_subjects}
         )
 
+    def _restating_siblings(
+        self,
+        subject: str,
+        siblings: frozenset[str],
+        claims: dict[str, Row],
+        lexicon: Sequence[str],
+        hashes: set[ProbeHash],
+    ) -> set[str]:
+        if not (lexicon or hashes):
+            return set()
+        attributes = {probe.attribute for probe in hashes}
+        shredded = set()
+        for key in siblings:
+            value = self.ledger.read_claim(claims[key]).value
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            if lexicon_match(text, lexicon) is not None or any(
+                self.probe_hash(subject, attr, gram) in hashes
+                for gram in reply_ngrams(text)
+                for attr in attributes
+            ):
+                shredded.add(key)
+        return shredded
+
     def _load(
         self, conn: Connection, subject: str, request: dto.ForgetRequest, now: datetime
     ) -> _Erasure:
@@ -263,13 +274,38 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         }
         direct, targets, attrs = self._targets(subject, request, events, claims, now=now)
         restriction_actions = self._restriction_actions(subject, request, now)
-        raw, tokens = self._match_raw(subject, request, events, attrs, targets, claims)
+        lexicon = [
+            term
+            for attr in attrs
+            if request.kind in {"fact", "category"}
+            for term in self.registry.lexicons.categories.get(
+                self.registry.attributes[attr].lexicon or "", ()
+            )
+        ]
+        surviving_values = {row["value_key"] for key, row in claims.items() if key not in targets}
+        erased_values = [
+            claims[key] for key in targets if claims[key]["value_key"] not in surviving_values
+        ]
+        raw, tokens = self._match_raw(subject, events, lexicon, erased_values)
         graph, history = self._graph(conn, subject, claims)
-        plan = plan_forget(
-            graph,
-            direct_events=frozenset(direct | raw),
-            direct_claims=frozenset(targets),
-        )
+        hashes = {
+            ProbeHash(row["attribute"], self.value_hmac(row["value_key"]))
+            for row in erased_values
+            if self.registry.attributes[row["attribute"]].value_type == "string"
+        }
+        shredded_siblings: set[str] = set()
+        while True:
+            plan = plan_forget(
+                graph,
+                direct_events=frozenset(direct | raw),
+                direct_claims=frozenset(targets | shredded_siblings),
+            )
+            restatements = self._restating_siblings(
+                subject, plan.redacted_siblings, claims, lexicon, hashes
+            )
+            if not restatements:
+                break
+            shredded_siblings.update(restatements)
         events_json, claims_json, beliefs_json = (
             _ids(plan.events),
             _ids(plan.claims),
@@ -368,17 +404,18 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     actions_flagged=len(flagged),
                     judgments_deleted=len(judgments),
                     deks_destroyed=len(deks),
-                    derived_claims_deleted=len(plan.claims - targets)
+                    derived_claims_deleted=len(plan.claims - targets - shredded_siblings)
                     + sum(not _independent(claims[key]) for key in targets),
                     decisions_shredded=len(plan.decisions),
                     edges_deleted=graph_edges + event_edges,
                     fts_docs_deleted=fts,
                     siblings_redacted=len(plan.redacted_siblings),
+                    siblings_shredded=len(shredded_siblings) or None,
                     calibration_rows_deleted=_count(
                         conn,
                         "outcomes",
                         _outcomes_where(),
-                        (events_json, claims_json, beliefs_json),
+                        (events_json, claims_json),
                     ),
                 ),
             ),
@@ -605,8 +642,13 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 ),
             )
             self._apply(conn, subject, request, work, receipt_id, now)
-            if work.report.counts.calibration_rows_deleted:
-                work.report.counts.calibration_rows_recomputed = self.beliefs.refresh_calibration()
+            if work.plan.claims or work.report.counts.calibration_rows_deleted:
+                deleted, recomputed = self.beliefs.refresh_calibration(
+                    work.plan.beliefs,
+                    outcomes_removed=work.report.counts.calibration_rows_deleted > 0,
+                )
+                work.report.counts.calibration_rows_deleted += deleted
+                work.report.counts.calibration_rows_recomputed = recomputed
             self.beliefs.refresh(now)
         return work.report, tombstone, work.tokens
 
@@ -796,7 +838,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 f"DELETE FROM {table} WHERE {field} IN (SELECT value FROM json_each(?))",  # noqa: S608
                 (keys,),
             )
-        conn.execute("DELETE FROM outcomes WHERE " + _outcomes_where(), (events, claims, beliefs))  # noqa: S608
+        conn.execute("DELETE FROM outcomes WHERE " + _outcomes_where(), (events, claims))  # noqa: S608
         if request.kind == "subject":
             conn.execute("DELETE FROM beliefs WHERE subject_id = ?", (subject,))
             conn.execute("DELETE FROM subject_keys WHERE subject_id = ?", (subject,))
@@ -930,5 +972,4 @@ def _embeddings_where() -> str:
 
 def _outcomes_where() -> str:
     return """resolved_by IN (SELECT value FROM json_each(?))
-        OR substr(outcome_id, 1, instr(outcome_id, ':') - 1) IN (SELECT value FROM json_each(?))
-        OR substr(outcome_id, instr(outcome_id, ':') + 1) IN (SELECT value FROM json_each(?))"""
+        OR substr(outcome_id, 1, instr(outcome_id, ':') - 1) IN (SELECT value FROM json_each(?))"""

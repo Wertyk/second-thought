@@ -52,6 +52,13 @@ export function erasureCounts(erased: ForgetReceipt["erased"]) {
     count: erased[field],
   }));
   if ("summaries_shredded" in erased) {
+    if (erased.siblings_shredded) {
+      counts.push({
+        tile: "Restating siblings shredded",
+        step: "Restating siblings shredded",
+        count: erased.siblings_shredded,
+      });
+    }
     counts.push({
       tile: "Summaries shredded",
       step: "Summary shredded",

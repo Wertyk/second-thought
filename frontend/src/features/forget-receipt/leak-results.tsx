@@ -68,11 +68,12 @@ export function LeakResults({
   presenter?: boolean;
 }) {
   const probe = receipt.leak_probe;
+  const hits = receipt.hygiene.storage_hits;
   const status = probeStatus(probe.status);
-  const completed = probe.status === "passed" || probe.status === "failed";
+  const completed =
+    probe.total > 0 && (probe.status === "passed" || probe.status === "failed");
   const unavailable =
     status === "Not run" || status === "Unavailable" ? status : undefined;
-  const hits = receipt.hygiene.storage_hits;
 
   return (
     <section
@@ -82,7 +83,7 @@ export function LeakResults({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="leak-results">Leak probes</h2>
-        <p className="eyebrow">{status}</p>
+        <p className="eyebrow">{(hits ?? 0) > 0 ? "Failed" : status}</p>
       </div>
       {!presenter && completed && (
         <p className="text-sm text-muted">

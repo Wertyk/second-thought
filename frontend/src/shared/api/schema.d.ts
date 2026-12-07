@@ -868,6 +868,7 @@ export interface components {
             judgments_deleted: components["schemas"]["Count"];
             /** @default 0 */
             siblings_redacted: components["schemas"]["Count"];
+            siblings_shredded?: components["schemas"]["Count"] | null;
             summaries_shredded: components["schemas"]["Count"];
             vectors_deleted: components["schemas"]["Count"];
         };

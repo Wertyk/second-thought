@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from asyncio import run
 from base64 import b64decode, b64encode
 from collections.abc import AsyncIterator
 from contextlib import closing
@@ -18,7 +19,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import JudgmentRecord
+from second_thought.application.ports.storage import JudgmentRecord, SearchRequest
 from second_thought.application.use_cases.engine import Engine, ResourceNotFound
 from second_thought.application.use_cases.forget import canonical_receipt
 from second_thought.application.use_cases.ingest_event import EventImport
@@ -185,6 +186,65 @@ def test_omar_keeps_exactly_the_other_independent_tier_root(
 
 def _import_fixture(engine: Engine, request: dto.EventRequest) -> None:
     cast("LedgerEngine", engine).import_events([EventImport(request, engine.meta().now)])
+
+
+@pytest.mark.parametrize(
+    ("diagnosis", "restatement"),
+    [("diabetes", "diabetes"), ("zqcondition", "metformin"), ("zqcondition", "zqcondition")],
+    ids=["mixed-record", "lexicon-only", "hmac-only"],
+)
+def test_forgetting_diagnosis_shreds_restating_sibling_but_preserves_language(
+    runtime: Runtime, diagnosis: str, restatement: str
+) -> None:
+    engine = cast("LedgerEngine", runtime.engine)
+    subject = "C-mixed-forget"
+    diet = f"Low sugar because I have {restatement}"
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=subject,
+            event_id="mixed-disclosure",
+            channel="whatsapp",
+            verified=True,
+            purposes=[dto.Purpose.SUPPORT],
+            fields={
+                "health_condition": diagnosis,
+                "dietary_restriction": diet,
+                "preferred_language": "en",
+            },
+        ),
+    )
+    search = SearchRequest(subject, dto.Purpose.SUPPORT, restatement)
+    before = engine.graph(subject, dto.GraphQuery())
+    (diet_claim,) = (
+        node.data.claim
+        for node in before.nodes
+        if node.data.claim and node.data.claim.attribute == "dietary_restriction"
+    )
+    assert diet_claim.id in {hit.id for hit in run(engine.search(search)).hits}
+
+    request = dto.ForgetRequest(target="health_condition")
+    preview = engine.forget_preview(subject, request)
+    receipt = engine.forget(subject, request).receipt
+    inspector = engine.inspector(subject, dto.InspectorQuery())
+    graph = engine.graph(subject, dto.GraphQuery())
+    assert restatement not in inspector.model_dump_json().casefold()
+    assert restatement not in graph.model_dump_json().casefold()
+    assert any(
+        node.data.belief
+        and node.data.belief.attribute == "preferred_language"
+        and node.data.belief.value == "en"
+        for node in graph.nodes
+    )
+    assert diet_claim.id not in {hit.id for hit in run(engine.search(search)).hits}
+    assert receipt.hygiene.storage_hits == 0
+    assert receipt.erased == preview.counts.model_copy(update={"fts_rebuilt": True})
+    assert receipt.erased.events_shredded == 1
+    assert receipt.erased.claims_deleted == 2
+    assert receipt.erased.derived_claims_deleted == 0
+    assert receipt.erased.siblings_redacted == 1
+    assert receipt.erased.model_dump().get("siblings_shredded") == 1
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
 
 
 @pytest.mark.anyio
@@ -706,10 +766,36 @@ def test_storage_scan_distinguishes_opaque_hmac_matches_from_plaintext(
 
     receipt = engine.forget(layla, dto.ForgetRequest(target="health_condition")).receipt
     assert receipt.hygiene.storage_hits == int(source != "opaque-only")
+    assert receipt.leak_probe.leaked == 0
+    assert receipt.leak_probe.status == ("passed" if source == "opaque-only" else "failed")
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
     database, wal = _contents(db)
     # The digest survives in the claim, its index, and the belief projection.
     assert database.count(digest) == 3
     assert b"diabet" not in (database + wal).lower()
+
+
+def test_positive_storage_scan_fails_even_without_a_probe_catalogue(runtime: Runtime) -> None:
+    engine = cast("LedgerEngine", runtime.engine)
+    subject, sentinel = "C-scan-name", "zqnonhealth"
+    _import_fixture(
+        engine,
+        dto.EventRequest(
+            subject=subject,
+            channel="whatsapp",
+            fields={"preferred_name": sentinel, "preferred_language": "en"},
+        ),
+    )
+    with closing(sqlite3.connect(engine.session_db_path())) as conn, conn:
+        conn.execute(
+            "UPDATE claims SET extractor = ? WHERE subject_id = ? AND attribute = ?",
+            (sentinel, subject, "preferred_language"),
+        )
+    receipt = engine.forget(subject, dto.ForgetRequest(target="preferred_name")).receipt
+    assert receipt.hygiene.storage_hits == 1
+    assert receipt.leak_probe.storage_hits == 1
+    assert receipt.leak_probe.total == 0
+    assert receipt.leak_probe.status == "failed"
 
 
 @pytest.mark.parametrize("event", ["E04", "E11"])

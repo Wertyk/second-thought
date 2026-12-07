@@ -233,7 +233,9 @@ def report(
     leaked = sum(row.leaked for row in rows)
     control = sum(row.positive_control_leaked for row in rows)
     status = (
-        "inconclusive"
+        "failed"
+        if (storage_hits or 0) > 0
+        else "inconclusive"
         if control < MINIMUM_CONTROL or incomplete(rows)
         else "failed"
         if leaked

@@ -205,6 +205,29 @@ test("reports twelve probe questions and the separate storage byte scan", () => 
   ).toContain("0 hits");
 });
 
+test("shows a failed erasure check when a signed passing probe run has storage hits", () => {
+  renderReceipt({
+    ...receipt,
+    hygiene: { ...receipt.hygiene, storage_hits: 2 },
+  });
+  const section = within(screen.getByRole("region", { name: "Leak probes" }));
+  expect(section.getByText("Failed", { exact: true })).toBeDefined();
+  expect(section.queryByText("Passed", { exact: true })).toBeNull();
+  expect(section.getByText("0/12 leaked", { exact: true })).toBeDefined();
+  expect(section.getByText("2 hits", { exact: false })).toBeDefined();
+});
+
+test("shows the number of shredded restating siblings", () => {
+  renderReceipt({
+    ...receipt,
+    erased: { ...receipt.erased, siblings_shredded: 1 },
+  });
+  expect(
+    screen.getByText("Restating siblings shredded", { selector: "dt" })
+      .nextElementSibling?.textContent,
+  ).toBe("1");
+});
+
 test("renders and exports the signed wording even for a known probe ID", () => {
   const [first, ...others] = receipt.leak_probe.probes;
   if (!first) throw new Error("Missing the first probe");

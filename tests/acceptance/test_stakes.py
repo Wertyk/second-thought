@@ -416,6 +416,72 @@ def test_forgetting_feedback_matches_a_ledger_with_only_the_surviving_resolution
     assert receipt.erased.model_dump().get("calibration_rows_recomputed") == 1
 
 
+def test_forgetting_one_root_keeps_surviving_sources_confirmation_credit(runtime: Runtime) -> None:
+    subject, slot = "C-root-calibration", "preferred_language"
+    event_id = "forgotten-whatsapp-root"
+    ledger = runtime.engine_for_session("51" * 16)
+    reference = runtime.engine_for_session("52" * 16)
+
+    ledger.ingest(
+        dto.EventRequest(
+            event_id=event_id,
+            subject=subject,
+            channel="whatsapp",
+            verified=True,
+            fields={slot: "en"},
+        )
+    )
+    for engine in (ledger, reference):
+        engine.ingest(
+            dto.EventRequest(subject=subject, channel="email", verified=True, fields={slot: "en"})
+        )
+        engine.confirm(subject, slot, dto.ConfirmRequest(value="en"))
+
+    def counts(engine: Engine, channel: str) -> tuple[float, float, int]:
+        source = next(
+            row
+            for row in engine.calibration().sources
+            if row.source == f"customer/{channel}/channel_match"
+        )
+        return source.alpha, source.beta, source.n
+
+    assert counts(ledger, "whatsapp") == counts(ledger, "email") == (41, 3, 1)
+    receipt = ledger.forget(subject, dto.ForgetRequest(kind="event", target=event_id)).receipt
+    assert counts(ledger, "whatsapp") == (40, 3, 0)
+    assert counts(ledger, "email") == (41, 3, 1)
+    assert ledger.calibration() == reference.calibration()
+    assert sum(row.n for row in ledger.calibration().series[0].bins) == 1
+    assert (
+        ledger.belief(subject, slot).candidates[0].p
+        == reference.belief(subject, slot).candidates[0].p
+    )
+    assert receipt.erased.model_dump().get("calibration_rows_deleted") == 0
+    assert receipt.erased.model_dump().get("calibration_rows_recomputed") == 1
+
+
+def test_forgetting_a_sibling_fact_preserves_unrelated_confirmation_credit(
+    runtime: Runtime,
+) -> None:
+    engine = runtime.engine
+    assert engine is not None
+    subject, slot = "C-sibling-calibration", "preferred_language"
+    engine.ingest(
+        dto.EventRequest(
+            subject=subject,
+            channel="whatsapp",
+            verified=True,
+            fields={"preferred_name": "Zq synthetic name", slot: "en"},
+        )
+    )
+    engine.confirm(subject, slot, dto.ConfirmRequest())
+    calibration = engine.calibration()
+    assert sum(row.n for row in calibration.series[0].bins) == 1
+
+    receipt = engine.forget(subject, dto.ForgetRequest(target="preferred_name")).receipt
+    assert receipt.erased.siblings_redacted == 1
+    assert engine.calibration() == calibration
+
+
 def test_cascade_orders_writes_sharing_the_same_clock_tick(engine: Engine) -> None:
     subject, slot = "C-same-tick", "delivery_address"
     engine.ingest(

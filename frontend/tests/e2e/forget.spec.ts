@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { APIRequestContext } from "@playwright/test";
 import type { components } from "@/shared/api/schema";
 import { expect, test } from "./support/test";
@@ -51,6 +52,62 @@ test("a real engine previews, erases, and verifies a disclosure", async ({
   const inspector = await request.get(`${endpoint}/inspector`);
   expect(inspector.ok()).toBe(true);
   expect(await inspector.text()).not.toMatch(/diabet/i);
+});
+
+test("forgets a diagnosis from a mixed disclosure and exports only surviving memory", async ({
+  page,
+}) => {
+  await seededSubjectPath(page.request);
+  const subject = "C-mixed-disclosure";
+  const endpoint = `/api/subjects/${subject}`;
+  const restatement = "Low sugar because I have diabetes";
+  const ingested = await page.request.post("/api/events", {
+    data: {
+      subject,
+      channel: "whatsapp",
+      verified: true,
+      purposes: ["support"],
+      fields: {
+        health_condition: "diabetes",
+        dietary_restriction: restatement,
+        preferred_language: "en",
+      },
+    },
+  });
+  expect(ingested.ok()).toBe(true);
+  const before = await page.request.get(`${endpoint}/inspector`);
+  expect(await before.text()).toContain(restatement);
+
+  const result = await page.request.post(`${endpoint}/forget`, {
+    data: { target: "health_condition" },
+  });
+  expect(result.ok()).toBe(true);
+  const { receipt }: Schema["ForgetResponse"] = await result.json();
+  expect(receipt.erased).toMatchObject({
+    claims_deleted: 2,
+    siblings_shredded: 1,
+    siblings_redacted: 1,
+  });
+  expect(receipt.hygiene.storage_hits).toBe(0);
+
+  await page.goto(`/me/${subject}`);
+  await expect(page.getByText(restatement, { exact: true })).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export my memory (JSON)" }).click(),
+  ]);
+  const contents = await readFile(await download.path(), "utf8");
+  expect(contents).not.toMatch(/diabet/i);
+  expect(Object.values(JSON.parse(contents).entity)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        "st:record": expect.objectContaining({
+          attribute: "preferred_language",
+          value: "en",
+        }),
+      }),
+    ]),
+  );
 });
 
 test("a receipt after name and health erasures displays and exports the same questions", async ({

@@ -328,6 +328,10 @@ class Forget:
                 receipt_id=draft.id,
                 storage_hits=hygiene.storage_hits,
             )
+        elif (hygiene.storage_hits or 0) > 0:
+            probes = probes.model_copy(
+                update={"status": "failed", "storage_hits": hygiene.storage_hits}
+            )
         with self.store.transaction():
             if (existing := self.store.receipt(draft.id)) is not None:
                 return existing

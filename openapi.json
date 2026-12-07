@@ -1029,6 +1029,16 @@
             "$ref": "#/components/schemas/Count",
             "default": 0
           },
+          "siblings_shredded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "summaries_shredded": {
             "$ref": "#/components/schemas/Count"
           },

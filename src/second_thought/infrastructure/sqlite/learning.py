@@ -52,8 +52,6 @@ class SQLiteLearning:
     ) -> None:
         with self._db.connection() as connection:
             for belief in prior:
-                if belief.state in {dto.BeliefState.SUPERSEDED, dto.BeliefState.REVOKED}:
-                    continue
                 agrees = belief.value == claim.value
                 observed = sources.get(belief.id, set())
                 connection.execute(

@@ -527,6 +527,8 @@ class ErasureCounts(_ErasureTotals):
     summaries_shredded: Count
     calibration_rows_deleted: Count = 0
     calibration_rows_recomputed: Count = 0
+    # Omit this field from historical receipts to preserve their signed bytes.
+    siblings_shredded: Count | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ForgetPreview(Contract):
