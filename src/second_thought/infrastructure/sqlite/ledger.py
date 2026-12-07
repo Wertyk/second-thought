@@ -73,6 +73,7 @@ def purpose_consent_allows(  # noqa: PLR0913
             AND c.scope_kind = 'self' AND (c.scope_ref IS NULL OR c.scope_ref = c.subject_id)
             AND c.root_kind IN ('self', 'verify') AND c.basis IN ('stated', 'verified')
             AND c.parent_claim_id IS NULL AND c.observed_at <= ? AND c.recorded_at <= ?
+            AND coalesce(c.activated_at, c.recorded_at) <= ?
             AND e.observed_at <= ? AND e.recorded_at <= ?
             AND (c.valid_from IS NULL OR c.valid_from <= ?)
             AND (c.valid_to IS NULL OR c.valid_to > ?)
@@ -86,6 +87,7 @@ def purpose_consent_allows(  # noqa: PLR0913
                 subject,
                 attribute,
                 to_millis(valid_at),
+                to_millis(tx_at),
                 to_millis(tx_at),
                 to_millis(valid_at),
                 to_millis(tx_at),
@@ -285,12 +287,17 @@ class SQLiteLedger(EventStore):
                     )
 
     @override
-    def claims_for(self, event_id: str) -> list[dto.Claim]:
+    def claims_for(self, event_id: str, *, tx_at: datetime | None = None) -> list[dto.Claim]:
+        cutoff = to_millis(tx_at) if tx_at is not None else None
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT c.* FROM claims c JOIN deks d ON c.dek_id = d.dek_id
-                WHERE c.event_id = ? AND c.status = 'active' ORDER BY c.attribute, c.claim_id""",
-                (event_id,),
+                WHERE c.event_id = ? AND c.status = 'active'
+                AND (? IS NULL OR (
+                    c.recorded_at <= ? AND coalesce(c.activated_at, c.recorded_at) <= ?
+                ))
+                ORDER BY c.attribute, c.claim_id""",
+                (event_id, cutoff, cutoff, cutoff),
             )
             return [self.read_claim(row) for row in rows]
 
@@ -319,6 +326,7 @@ class SQLiteLedger(EventStore):
     def subject_events(
         self, subject: str, tx_at: datetime, attribute: str | None = None
     ) -> list[LedgerEvent]:
+        cutoff = to_millis(tx_at)
         with self._database.connection() as connection:
             rows = connection.execute(
                 """SELECT e.* FROM events e WHERE e.subject_id = ? AND e.recorded_at <= ?
@@ -326,8 +334,9 @@ class SQLiteLedger(EventStore):
                 AND (? IS NULL OR EXISTS (
                     SELECT 1 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
                     WHERE c.event_id = e.event_id AND c.attribute = ? AND c.status = 'active'
+                    AND c.recorded_at <= ? AND coalesce(c.activated_at, c.recorded_at) <= ?
                 )) ORDER BY e.observed_at, e.recorded_at, e.rowid""",
-                (subject, to_millis(tx_at), attribute, attribute),
+                (subject, cutoff, attribute, attribute, cutoff, cutoff),
             )
             return [self._event(row) for row in rows]
 
@@ -338,8 +347,9 @@ class SQLiteLedger(EventStore):
                 """SELECT DISTINCT c.* FROM event_links l
                 JOIN claims c ON c.event_id = l.parent_event_id
                 JOIN deks d ON c.dek_id = d.dek_id
-                WHERE l.child_event_id = ? AND c.subject_id = ? AND c.status = 'active'""",
-                (event.id, event.subject),
+                WHERE l.child_event_id = ? AND c.subject_id = ? AND c.status = 'active'
+                AND (c.activated_at IS NULL OR c.activated_at <= ?)""",
+                (event.id, event.subject, to_millis(event.recorded_at)),
             )
             return [claim_origin(row) for row in rows]
 
@@ -359,7 +369,7 @@ class SQLiteLedger(EventStore):
                          (a.action_id = ? AND a.executed_at <= ?))
                     AND u.value_key = ? AND c.value_key = u.value_key
                     AND c.attribute = ? AND c.scope_kind = ? AND c.scope_ref IS ? AND c.polarity = ?
-                    AND c.status = 'active'""",
+                    AND c.status = 'active' AND (c.activated_at IS NULL OR c.activated_at <= ?)""",
                 (
                     event.subject,
                     action_id,
@@ -371,6 +381,7 @@ class SQLiteLedger(EventStore):
                     slot.scope_kind,
                     slot.scope_ref,
                     slot.polarity,
+                    to_millis(event.recorded_at),
                 ),
             )
             return [claim_origin(row) for row in rows]

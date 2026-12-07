@@ -284,6 +284,27 @@
             "title": "Roots",
             "type": "array"
           },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Ref"
+          },
           "state": {
             "$ref": "#/components/schemas/BeliefState"
           },
@@ -570,6 +591,16 @@
       "ChatTurnRequest": {
         "additionalProperties": false,
         "properties": {
+          "account_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agents": {
             "items": {
               "$ref": "#/components/schemas/Agent"
@@ -580,6 +611,16 @@
           },
           "channel": {
             "$ref": "#/components/schemas/NonEmpty"
+          },
+          "household_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "purpose": {
             "anyOf": [
@@ -3327,6 +3368,27 @@
             "title": "Roots",
             "type": "array"
           },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Ref"
+          },
           "state": {
             "$ref": "#/components/schemas/BeliefState"
           },
@@ -3495,6 +3557,16 @@
         ],
         "title": "RevokedMemory",
         "type": "object"
+      },
+      "ScopeKind": {
+        "enum": [
+          "self",
+          "household",
+          "order",
+          "account",
+          "policy"
+        ],
+        "type": "string"
       },
       "SigningKey": {
         "additionalProperties": false,

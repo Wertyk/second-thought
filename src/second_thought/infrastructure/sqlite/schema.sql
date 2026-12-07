@@ -121,7 +121,8 @@ CREATE TABLE IF NOT EXISTS claims (
     recorded_at INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('active', 'pending_consent')),
     extractor TEXT NOT NULL,
-    judgment_hash TEXT
+    judgment_hash TEXT,
+    activated_at INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS claims_slot ON claims(subject_id, attribute, status);
 CREATE INDEX IF NOT EXISTS claims_root ON claims(root_id);

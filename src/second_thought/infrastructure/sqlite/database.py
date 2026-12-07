@@ -66,6 +66,10 @@ class SQLiteDatabase:
             # Outcomes already retain per-resolution attribution for older ledgers.
             connection.execute("DROP TABLE IF EXISTS source_reliability")
             if not connection.execute(
+                "SELECT 1 FROM pragma_table_info('claims') WHERE name = 'activated_at'"
+            ).fetchone():
+                _migrate_consent_activations(connection)
+            if not connection.execute(
                 "SELECT 1 FROM pragma_table_info('invalidations') WHERE name = 'cause_event_id'"
             ).fetchone():
                 connection.execute(
@@ -115,6 +119,25 @@ class SQLiteDatabase:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 self._active.reset(token)
+
+
+def _migrate_consent_activations(connection: sqlite3.Connection) -> None:
+    connection.execute("ALTER TABLE claims ADD COLUMN activated_at INTEGER")
+    # Legacy receipts identify the subject and attribute. The latest matching grant is
+    # a safe cutoff when multiple receipts could correspond to the same claim.
+    connection.execute(
+        """UPDATE claims AS c SET activated_at = coalesce((
+            SELECT max(CAST(round(unixepoch(body_json ->> '$.issued_at', 'subsec') * 1000)
+                AS INTEGER)) AS granted_at
+            FROM receipts WHERE signature <> ''
+            AND body_json ->> '$.operation' = 'consent'
+            AND body_json ->> '$.erased.claims_deleted' = 0
+            AND body_json ->> '$.subject' = c.subject_id
+            AND body_json ->> '$.request.target' = c.attribute
+            HAVING granted_at >= c.recorded_at
+        ), 9223372036854775807)
+        WHERE c.claim_id IN (SELECT claim_id FROM consent_requests WHERE status = 'allowed')"""
+    )
 
 
 def _migrate_judgments(connection: sqlite3.Connection) -> None:

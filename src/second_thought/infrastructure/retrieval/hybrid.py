@@ -18,6 +18,7 @@ from second_thought.application.ports.storage import (
     SearchRequest,
 )
 from second_thought.domain.model.registry import Registry
+from second_thought.domain.services.scopes import scope_matches
 from second_thought.infrastructure.embeddings.embedder import HashingEmbedder, _hash
 from second_thought.infrastructure.embeddings.vectors import unit_vector
 from second_thought.infrastructure.sqlite.beliefs import SQLiteBeliefs
@@ -427,6 +428,7 @@ class SQLiteHybridSearch(HybridSearchIndex):
             and max(
                 row["observed_at"],
                 row["recorded_at"],
+                row["activated_at"] or row["recorded_at"],
                 row["event_observed_at"],
                 row["event_recorded_at"],
             )
@@ -482,17 +484,16 @@ def _identity_json(batch: EmbeddingBatch) -> str:
 
 
 def _in_scope(row: Row, request: SearchRequest) -> bool:
-    kind, ref = row["scope_kind"], row["scope_ref"]
-    if kind == "self":
-        return ref is None or bool(ref == request.subject)
-    if kind == "account":
-        return bool(ref == request.account_ref)
     scopes = {
+        "account": request.account_ref,
         "household": request.household_ref,
         "order": request.order_ref,
         "policy": request.policy_ref,
     }
-    return ref is not None and bool(ref == scopes.get(kind))
+    kind = row["scope_kind"]
+    return scope_matches(
+        kind, row["scope_ref"], subject=request.subject, requested_ref=scopes.get(kind)
+    )
 
 
 def _pack(vector: Sequence[float], dim: int) -> bytes:

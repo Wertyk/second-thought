@@ -65,7 +65,7 @@ def render_graph(  # noqa: PLR0913, PLR0917
             )
         )
         edges.update((event.id, "derived_from", parent) for parent in event.derived_from)
-        for claim in ledger.claims_for(event.id):
+        for claim in ledger.claims_for(event.id, tx_at=tx_at):
             claims[claim.id] = claim
             nodes.append(
                 dto.GraphNodeData(

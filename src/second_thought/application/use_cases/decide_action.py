@@ -8,8 +8,9 @@ from pydantic import JsonValue
 
 from second_thought.application import dto
 from second_thought.application.ports.turns import RecordSimulator
-from second_thought.domain.model.registry import ActionSpec, Registry
+from second_thought.domain.model.registry import ActionSpec, Registry, ScopeKind
 from second_thought.domain.services.beliefs import source_opinion
+from second_thought.domain.services.scopes import scope_matches
 from second_thought.domain.services.stakes import (
     UNKNOWN,
     Confidence,
@@ -24,6 +25,7 @@ _REFUND = "refund.instant_no_photo"
 _STANDARD = "refund.standard"
 _COVERED_PROBABILITY = 0.9
 _HIGH_UNCERTAINTY = 0.5
+ACTION_SCOPE_KINDS: tuple[ScopeKind, ...] = ("household", "account")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,7 @@ class GateRequest:
     blocked: Mapping[str, str] = field(default_factory=dict)
     since: Mapping[str, datetime] = field(default_factory=dict)
     baseline: bool = False
+    scope_refs: Mapping[ScopeKind, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +51,7 @@ class GateResult:
     outcome: str = UNKNOWN
     lookup_attribute: str | None = None
     evaluated: Mapping[str, tuple[str, ActionSpec]] = field(default_factory=dict)
+    scope_required: ScopeKind | None = None
 
     def requirement_for(self, row: dto.ReliedOn) -> dto.GateRequirement | None:
         rule = self.evaluated.get(row.attribute)
@@ -124,9 +128,66 @@ class DecideAction:
 
         if request.baseline:
             spec = replace(spec, require_root_kinds=())
+        scoped, missing = self.select_scope(
+            request.action, request.scope, request.candidates, request.scope_refs
+        )
+        if missing is not None:
+            return self.clarify_scope(request.action, missing)
         return replace(
-            self._decide(request, spec),
+            self._decide(replace(request, candidates=scoped), spec),
             evaluated={slot: (request.action, spec) for slot in spec.slots},
+        )
+
+    def select_scope[T: dto.ReliedOn](
+        self,
+        action: str,
+        subject: str,
+        candidates: Mapping[str, Sequence[T]],
+        refs: Mapping[ScopeKind, str],
+    ) -> tuple[dict[str, list[T]], ScopeKind | None]:
+        selected = {slot: list(rows) for slot, rows in candidates.items()}
+        for slot in self._registry.actions[action].slots:
+            kinds = self._registry.attributes[slot].scope_kinds
+            scoped = tuple(kind for kind in ACTION_SCOPE_KINDS if kind in kinds)
+            if not scoped:
+                continue
+            rows = selected.get(slot, [])
+            resolved: dict[ScopeKind, str | None] = {}
+            for kind in scoped:
+                ref = refs.get(kind)
+                if ref is None:
+                    available_refs = {
+                        row.scope_ref
+                        for row in active(rows)
+                        if row.scope_kind == kind and row.scope_ref is not None
+                    }
+                    if len(available_refs) > 1:
+                        return {}, kind
+                    ref = next(iter(available_refs), None)
+                resolved[kind] = ref
+            selected[slot] = [
+                row
+                for row in rows
+                if (kind := row.scope_kind) in resolved
+                and (
+                    row.scope_ref is None
+                    if (ref := resolved[kind]) is None
+                    else scope_matches(kind, row.scope_ref, subject=subject, requested_ref=ref)
+                )
+            ]
+        return selected, None
+
+    def clarify_scope(self, action: str, kind: ScopeKind) -> GateResult:
+        return GateResult(
+            dto.Decision(
+                kind=dto.DecisionKind.ASK, action=action, reason_code=f"{kind}_scope_required"
+            ),
+            dto.VerificationChoice(
+                chosen="ask_customer",
+                cost=self._registry.verifications["ask_customer"].cost,
+                rejected=[],
+            ),
+            scope_required=kind,
         )
 
     def _decide(self, request: GateRequest, spec: ActionSpec) -> GateResult:
@@ -294,6 +355,15 @@ class DecideAction:
         )
 
     def _lookup_problem(self, tool: dto.LookupTool, request: GateRequest, slot: str) -> str | None:
+        explicit = any(
+            kind in request.scope_refs for kind in self._registry.attributes[slot].scope_kinds
+        )
+        scoped_evidence = any(
+            row.scope_kind in ACTION_SCOPE_KINDS and row.scope_ref is not None
+            for row in active(request.candidates.get(slot, ()))
+        )
+        if explicit or scoped_evidence:
+            return "No lookup is available for the selected scope"
         record = self._simulator.lookup(tool, request.scope, slot, request.now)
         if record is None:
             return "No record for this slot"

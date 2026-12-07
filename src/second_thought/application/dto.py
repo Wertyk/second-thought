@@ -5,6 +5,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from second_thought.domain.model.registry import ScopeKind
+
 type Probability = Annotated[float, Field(ge=0, le=1)]
 type Count = Annotated[int, Field(ge=0)]
 type NonEmpty = Annotated[str, Field(min_length=1)]
@@ -185,6 +187,8 @@ class GateRequirement(Contract):
 class ReliedOn(Contract):
     attribute: str
     value: JsonValue
+    scope_kind: ScopeKind | None = Field(default=None, exclude_if=lambda value: value is None)
+    scope_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
     state: BeliefState
     b: Probability
     d: Probability
@@ -377,6 +381,8 @@ class ChatTurnRequest(Contract):
     channel: NonEmpty
     agents: list[Agent] = Field(min_length=1)
     purpose: Purpose | None = None
+    account_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
+    household_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TurnResult(Contract):

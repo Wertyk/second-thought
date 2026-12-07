@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 from second_thought.application import dto
 from second_thought.application.ports.storage import LedgerClaim, LedgerEvent
 from second_thought.application.use_cases.read_beliefs import BaselineFact, event_dto
-from second_thought.domain.model.registry import AttributeSpec, Registry
+from second_thought.domain.model.registry import AttributeSpec, Registry, ScopeKind
 from second_thought.domain.services.beliefs import Candidate, Invalidation, age_days, project_slot
 from second_thought.domain.services.cascade import Change
 from second_thought.domain.services.forget_plan import in_category
@@ -37,7 +37,7 @@ def _with_retirement(row: Row) -> ClaimOrigin:
     return replace(origin, valid_to=min(valid_to, origin.valid_to or valid_to))
 
 
-type Scope = tuple[str, str | None]
+type Scope = tuple[ScopeKind, str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +393,7 @@ class SQLiteBeliefs:
                 """INSERT OR IGNORE INTO claim_retirements
                 SELECT claim_id, ? FROM claims c
                 WHERE subject_id = ? AND status = 'active'
-                    AND observed_at <= ? AND recorded_at <= ?
+                    AND observed_at <= ? AND coalesce(activated_at, recorded_at) <= ?
                     AND EXISTS (
                         SELECT 1 FROM claims matched WHERE matched.event_id = ?
                             AND matched.subject_id = c.subject_id
@@ -497,7 +497,8 @@ class SQLiteBeliefs:
                 JOIN events e ON e.event_id = c.event_id
                 LEFT JOIN belief_resolutions br USING (claim_id)
                 LEFT JOIN claim_retirements r ON r.claim_id = c.claim_id AND r.valid_to <= ?
-                WHERE c.subject_id = ? AND c.attribute = ? AND c.recorded_at <= ?
+                WHERE c.subject_id = ? AND c.attribute = ?
+                    AND c.recorded_at <= ? AND coalesce(c.activated_at, c.recorded_at) <= ?
                     AND (e.status = 'extracted' OR EXISTS (
                         SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
                     )) AND c.status = 'active'
@@ -509,6 +510,7 @@ class SQLiteBeliefs:
                     to_millis(time.tx_at),
                     subject,
                     attribute,
+                    to_millis(time.tx_at),
                     to_millis(time.tx_at),
                     excluded_event,
                     excluded_event,
@@ -773,6 +775,8 @@ class SQLiteBeliefs:
             attribute=slot.attribute,
             category=spec.category,
             value=rendered.value,
+            scope_kind=slot.scope[0],
+            scope_ref=slot.scope[1],
             state=dto.BeliefState(candidate.state),
             b=candidate.b,
             d=candidate.d,

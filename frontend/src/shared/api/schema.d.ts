@@ -629,6 +629,9 @@ export interface components {
             receipt_id?: string | null;
             /** Roots */
             roots: components["schemas"]["EvidenceRoot"][];
+            scope_kind?: components["schemas"]["ScopeKind"] | null;
+            /** Scope Ref */
+            scope_ref?: string | null;
             state: components["schemas"]["BeliefState"];
             /** Subject */
             subject: string;
@@ -720,9 +723,11 @@ export interface components {
         };
         /** ChatTurnRequest */
         ChatTurnRequest: {
+            account_ref?: components["schemas"]["NonEmpty"] | null;
             /** Agents */
             agents: components["schemas"]["Agent"][];
             channel: components["schemas"]["NonEmpty"];
+            household_ref?: components["schemas"]["NonEmpty"] | null;
             purpose?: components["schemas"]["Purpose"] | null;
             subject: components["schemas"]["NonEmpty"];
             text: components["schemas"]["NonEmpty"];
@@ -1597,6 +1602,9 @@ export interface components {
             purpose_ok: boolean;
             /** Roots */
             roots: components["schemas"]["EvidenceRoot"][];
+            scope_kind?: components["schemas"]["ScopeKind"] | null;
+            /** Scope Ref */
+            scope_ref?: string | null;
             state: components["schemas"]["BeliefState"];
             u: components["schemas"]["Probability"];
             value: components["schemas"]["JsonValue"];
@@ -1654,6 +1662,8 @@ export interface components {
             /** Receipt Id */
             receipt_id: string;
         };
+        /** @enum {string} */
+        ScopeKind: "self" | "household" | "order" | "account" | "policy";
         /** SigningKey */
         SigningKey: {
             /**

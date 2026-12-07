@@ -93,6 +93,10 @@ def test_registry_actions_gate_and_store_the_exact_route(local_model: None, acti
         engine = runtime.engine
         assert engine is not None
         request = _request(action)
+        meta: dict[str, JsonValue] = {}
+        if action == "release_order":
+            request = request.model_copy(update={"household_ref": "north"})
+            meta = {"scope": {"kind": "household", "ref": "north"}}
         waiting = engine.chat_turn(request).second_thought
         assert waiting is not None
         assert waiting.decision.action == action
@@ -113,6 +117,7 @@ def test_registry_actions_gate_and_store_the_exact_route(local_model: None, acti
                 verified=True,
                 fields=_ROUTES[action][1],
                 purposes=[purpose],
+                meta=meta,
             )
         )
         turn = engine.chat_turn(request).second_thought
@@ -149,6 +154,114 @@ def test_http_registry_action_refuses_wrong_purpose_and_persists_receipt(local_m
         assert client.get(f"/api/subjects/{_SUBJECT}/actions").raise_for_status().json() == {
             "actions": []
         }
+
+
+def _record_scoped_evidence(
+    client: TestClient, action: str, kind: str, ref: str | None, value: str
+) -> None:
+    spec = load_registry().actions[action]
+    (attribute,) = spec.slots
+    refund = action == "issue_refund"
+    client.post(
+        "/api/events",
+        json={
+            "subject": _SUBJECT,
+            "channel": "lookup_bank" if refund else "whatsapp",
+            "who": "system:verify" if refund else "customer",
+            "verified": True,
+            "fields": {attribute: value},
+            "meta": {"scope": {"kind": kind, "ref": ref}} if ref is not None else {},
+            "purposes": [spec.purpose],
+        },
+    ).raise_for_status()
+
+
+def _http_turn(client: TestClient, action: str, **refs: str) -> dto.TurnResult:
+    body = {**_request(action).model_dump(mode="json"), **refs}
+    result = client.post("/api/chat/turn", json=body)
+    actual = dto.ChatTurnResponse.model_validate(result.raise_for_status().json())
+    assert actual.second_thought is not None
+    return actual.second_thought
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "ref"),
+    [
+        ("release_order", "household", "north"),
+        ("issue_refund", "account", "north"),
+        ("release_order", "household", None),
+    ],
+)
+def test_http_action_uses_available_evidence_when_scope_is_omitted(
+    local_model: None, action: str, kind: str, ref: str | None
+) -> None:
+    with TestClient(create_app(engine_mode="real")) as client:
+        empty = _http_turn(client, action)
+        assert empty.decision.reason_code != f"{kind}_scope_required"
+        assert empty.decision.kind not in {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}
+        assert not empty.receipt.relied_on
+
+        if ref is not None:
+            _record_scoped_evidence(client, action, kind, None, "Unscoped evidence")
+        value = "Morgan Example" if kind == "household" else "billing-credit-amber"
+        _record_scoped_evidence(client, action, kind, ref, value)
+
+        actual = _http_turn(client, action)
+        assert actual.decision.kind == dto.DecisionKind.ACT
+        (row,) = actual.receipt.relied_on
+        assert (row.scope_kind, row.scope_ref, row.value) == (kind, ref, value)
+        saved = client.get(f"/api/receipts/{actual.receipt.id}").raise_for_status().json()
+        assert saved["relied_on"][0].get("scope_ref") == ref
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "values", "question"),
+    [
+        (
+            "release_order",
+            "household",
+            ("Morgan", "Lee"),
+            "Which household is this for? I have pickup details for more than one.",
+        ),
+        (
+            "issue_refund",
+            "account",
+            ("credit-a", "credit-b"),
+            "Which account is this for? I have details for more than one.",
+        ),
+    ],
+)
+def test_http_action_uses_only_the_requested_scope(
+    local_model: None, action: str, kind: str, values: tuple[str, str], question: str
+) -> None:
+    (attribute,) = load_registry().actions[action].slots
+    with TestClient(create_app(engine_mode="real")) as client:
+        for ref, value in zip(("north", "south"), values, strict=True):
+            _record_scoped_evidence(client, action, kind, ref, value)
+
+        unresolved = _http_turn(client, action)
+        assert unresolved.decision.kind == dto.DecisionKind.ASK
+        assert unresolved.reply == question
+        assert unresolved.receipt.verification.chosen == "ask_customer"
+        assert not unresolved.receipt.relied_on
+        unmatched = _http_turn(client, action, **{f"{kind}_ref": "unknown"})
+        assert unmatched.decision.kind not in {
+            dto.DecisionKind.ACT,
+            dto.DecisionKind.ACT_DESPITE_DOUBT,
+        }
+        assert not unmatched.receipt.relied_on
+        assert client.get(f"/api/subjects/{_SUBJECT}/actions").raise_for_status().json() == {
+            "actions": []
+        }
+
+        for ref, value in zip(("north", "south"), values, strict=True):
+            matched = _http_turn(client, action, **{f"{kind}_ref": ref})
+            assert matched.decision.kind == dto.DecisionKind.ACT
+            (row,) = matched.receipt.relied_on
+            assert (row.attribute, row.value) == (attribute, value)
+            saved = client.get(f"/api/receipts/{matched.receipt.id}").raise_for_status().json()
+            assert (saved_row := saved["relied_on"][0])["scope_kind"] == kind
+            assert saved_row["scope_ref"] == ref
 
 
 @pytest.mark.parametrize(

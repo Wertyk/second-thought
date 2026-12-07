@@ -553,8 +553,8 @@ class SQLitePrivacyPolicy:
             row = conn.execute(
                 """SELECT q.*, c.attribute, c.value_key, c.dek_id FROM consent_requests q
                 JOIN claims c USING (claim_id) WHERE q.subject_id = ? AND q.request_id = ?
-                AND q.status = 'pending'""",
-                (subject, request_id),
+                AND q.status = 'pending' AND q.recorded_at <= ?""",
+                (subject, request_id, to_millis(now)),
             ).fetchone()
             if row is None:
                 raise ResourceNotFound("Pending consent is unavailable")
@@ -575,7 +575,10 @@ class SQLitePrivacyPolicy:
                         )
                     ),
                 )
-                conn.execute("UPDATE claims SET status = 'active' WHERE claim_id = ?", (claim_id,))
+                conn.execute(
+                    "UPDATE claims SET status = 'active', activated_at = ? WHERE claim_id = ?",
+                    (to_millis(now), claim_id),
+                )
                 conn.execute("INSERT INTO redacted_evidence VALUES (?)", (claim_id,))
                 changed = self.beliefs.current(subject, now, pending.attribute)
             else:

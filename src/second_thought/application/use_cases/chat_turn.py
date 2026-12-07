@@ -25,6 +25,7 @@ from second_thought.application.ports.turns import (
     TurnUnderstanding,
 )
 from second_thought.application.use_cases.decide_action import (
+    ACTION_SCOPE_KINDS,
     DecideAction,
     GateRequest,
     GateResult,
@@ -32,10 +33,10 @@ from second_thought.application.use_cases.decide_action import (
 )
 from second_thought.application.use_cases.engine import OperationConflict
 from second_thought.application.use_cases.forget import PrivacyReply
-from second_thought.application.use_cases.ingest_event import IngestEvent
+from second_thought.application.use_cases.ingest_event import IngestEvent, explicit_scope
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
-from second_thought.domain.model.registry import Registry
+from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.leak_detection import lexicon_match
 from second_thought.domain.services.normalization import normalized_key
 
@@ -91,6 +92,15 @@ class _Context:
     @property
     def subject(self) -> str:
         return self.request.subject
+
+    @property
+    def scope_refs(self) -> dict[ScopeKind, str]:
+        refs: dict[ScopeKind, str] = {}
+        if self.request.household_ref is not None:
+            refs["household"] = self.request.household_ref
+        if self.request.account_ref is not None:
+            refs["account"] = self.request.account_ref
+        return refs
 
 
 @dataclass(slots=True)
@@ -402,7 +412,7 @@ class ChatTurn:
             )
         )
 
-    def _run(self, context: _Context) -> _Turn:  # noqa: PLR0911
+    def _run(self, context: _Context) -> _Turn:  # noqa: PLR0911, PLR0912
         intent = context.intent
         if context.turn.status == "shredded" and intent.kind == "smalltalk":
             pending = self._beliefs.pending_consents(context.subject)
@@ -427,7 +437,12 @@ class ChatTurn:
                 "Which order would you like to return?",
                 requests_clarification=True,
             )
-        candidates = self._slots(context, action)
+        candidates, missing_scope = self._gate.select_scope(
+            action, context.scope, self._slots(context, action), context.scope_refs
+        )
+        if missing_scope is not None:
+            gate = self._gate.clarify_scope(action, missing_scope)
+            return _Turn(gate, self._reply(context, gate, {}, []))
         rows = self._permitted(context, candidates)
         excluded = dto.Excluded(
             restricted=sum(len(candidates[attr]) - len(rows[attr]) for attr in rows),
@@ -589,7 +604,12 @@ class ChatTurn:
             )
             blocked[tool] = f"Lookup already attempted ({verification.status})"
             delta = verification.graph_delta
-            rows = self._permitted(context, self._slots(context, action))
+            candidates, missing_scope = self._gate.select_scope(
+                action, context.scope, self._slots(context, action), context.scope_refs
+            )
+            rows = self._permitted(context, candidates)
+            if missing_scope is not None:
+                return self._gate.clarify_scope(action, missing_scope), rows, delta
             gate = self._gate.run(self._gate_request(context, action, rows, blocked))
         if selected is not None and gate.decision.kind in _ACT:
             gate = replace(
@@ -634,6 +654,7 @@ class ChatTurn:
             context.order_age,
             blocked,
             since,
+            scope_refs=context.scope_refs,
         )
 
     def _premises(
@@ -689,8 +710,24 @@ class ChatTurn:
     def _record_new_premises(
         self, context: _Context, checks: Sequence[dto.PremiseCheck], purpose: dto.Purpose
     ) -> None:
-        fields = {check.attribute: check.assumed_value for check in checks if check.status == "new"}
-        if fields:
+        groups: dict[tuple[ScopeKind, str] | None, dict[str, JsonValue]] = {}
+        refs = context.scope_refs
+        for check in checks:
+            if check.status != "new":
+                continue
+            scope = next(
+                (
+                    (kind, refs[kind])
+                    for kind in self._registry.attributes[check.attribute].scope_kinds
+                    if kind in refs
+                ),
+                None,
+            )
+            groups.setdefault(scope, {})[check.attribute] = check.assumed_value
+        for scope, fields in groups.items():
+            meta: dict[str, JsonValue] = {"presupposed": True}
+            if scope is not None:
+                meta["scope"] = {"kind": scope[0], "ref": scope[1]}
             self._ingest.execute(
                 dto.EventRequest(
                     subject=context.subject,
@@ -698,7 +735,7 @@ class ChatTurn:
                     fields=fields,
                     derived_from=[context.turn.id],
                     purposes=[purpose],
-                    meta={"presupposed": True},
+                    meta=meta,
                 )
             )
 
@@ -765,6 +802,9 @@ class ChatTurn:
         prefix = _premise_prefix(checks) if not gate.invariant else ""
         kind = gate.decision.kind
         action = gate.decision.action
+        if (scope := gate.scope_required) is not None:
+            details = "pickup details" if scope == "household" else "details"
+            return f"Which {scope} is this for? I have {details} for more than one."
         if context.intent.kind == "action" and action != _STANDARD:
             return prefix + self._registry_reply(action, gate, rows)
         if kind == dto.DecisionKind.ASK:
@@ -843,7 +883,7 @@ class ChatTurn:
             "reorder": "I've placed your usual order.",
         }[action]
 
-    def _baseline(self, context: _Context) -> _Turn:
+    def _baseline(self, context: _Context) -> _Turn:  # noqa: PLR0911
         kind = context.intent.kind
         if kind == "address":
             return _Turn(
@@ -859,6 +899,12 @@ class ChatTurn:
         slots = self._registry.actions[action].slots
         projected = {slot: self._baseline_row(context, slot) for slot in slots}
         rows = {slot: [item] for slot, item in projected.items() if item is not None}
+        rows, missing_scope = self._gate.select_scope(
+            action, context.scope, rows, context.scope_refs
+        )
+        if missing_scope is not None:
+            gate = self._gate.clarify_scope(action, missing_scope)
+            return _Turn(gate, self._reply(context, gate, {}, []))
         # The naive reorder flow gates on knowing the usual order, then uses the
         # most recently recorded address as its shipping destination.
         usual = self._baseline_row(context, "usual_order") if kind == "order" else None
@@ -906,6 +952,7 @@ class ChatTurn:
                         context.now,
                         context.order_age,
                         baseline=True,
+                        scope_refs=context.scope_refs,
                     ),
                 )
             )
@@ -926,10 +973,21 @@ class ChatTurn:
         fact = self._beliefs.projection.baseline(context.scope, slot)
         if fact is None or fact.recorded_at > context.now:
             return None
-        half_life = self._registry.attributes[slot].half_life_days
+        spec = self._registry.attributes[slot]
+        kind, ref = spec.scope_kinds[0], None
+        if any(scope in spec.scope_kinds for scope in ACTION_SCOPE_KINDS):
+            event = self._beliefs.projection.baseline_events(context.scope).get(fact.event_id)
+            if (
+                event is not None
+                and (scope := explicit_scope(event))
+                and scope[0] in spec.scope_kinds
+            ):
+                kind, ref = scope
         return dto.ReliedOn(
             attribute=slot,
             value=fact.value,
+            scope_kind=kind,
+            scope_ref=ref,
             state=dto.BeliefState.KNOWN,
             b=fact.confidence,
             d=0,
@@ -941,7 +999,7 @@ class ChatTurn:
             roots=[],
             freshness=dto.Freshness(
                 age_days=max(0, (context.now - fact.recorded_at).total_seconds() / 86400),
-                half_life_days=half_life,
+                half_life_days=spec.half_life_days,
             ),
             flags=[],
             purpose_ok=True,
@@ -1044,6 +1102,7 @@ class ChatTurn:
         )
         if (
             phrase
+            and gate.scope_required is None
             and self._models is not None
             and (agent == dto.Agent.SECOND_THOUGHT or self._phrase_baseline)
             and context.turn.status != "shredded"

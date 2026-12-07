@@ -3,6 +3,7 @@
 import asyncio
 import json
 import socket
+import sqlite3
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -30,10 +31,66 @@ from second_thought.infrastructure.llm.recording import CASES, RecordCases
 from second_thought.infrastructure.llm.replay import ReplayRecorder, export_recording, replay_key
 from second_thought.infrastructure.registry.loader import load_registry
 from second_thought.infrastructure.registry.scenarios import load_scenarios
+from second_thought.infrastructure.sqlite.database import SQLiteDatabase
 from second_thought.interfaces.http.app import create_app
 
 _HOST = "http://127.0.0.1:11434"
 _MODEL = "deepseek-v4.1-flash:1017"
+
+
+@pytest.mark.parametrize("surface", ["asof", "graph", "search", "legacy-asof"])
+def test_consent_grant_does_not_backdate_retelling(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, surface: str
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    subject, attribute, value = "C-consent-history", "preferred_language", "en"
+    with TestClient(create_app(engine_mode="real")) as client:
+        client.get("/api/meta").raise_for_status()
+        runtime = client.app.state.runtime
+        engine = runtime.engine_for_session(client.cookies["st_sid"].split(".")[0])
+        assert isinstance(engine, LedgerEngine)
+        fact = dto.EventRequest(subject=subject, channel="whatsapp", fields={attribute: value})
+        engine.ingest(fact)
+        engine.forget(subject, dto.ForgetRequest(target=attribute))
+        t1 = load_scenarios().demo_now + timedelta(minutes=1)
+        t2 = t1 + timedelta(minutes=1)
+        engine.clock(dto.ClockRequest(now=t1))
+        (pending,) = engine.ingest(fact).pending_consents
+        search = SearchRequest(subject, dto.Purpose.SUPPORT, value)
+
+        def visible(tx_at: str) -> bool:
+            params = {"valid_at": t1.isoformat(), "tx_at": tx_at}
+            url = f"/api/subjects/{subject}"
+            if surface in {"asof", "legacy-asof"}:
+                result = client.get(f"{url}/asof", params={**params, "attribute": attribute})
+                historical = dto.AsOfResponse.model_validate(result.raise_for_status().json())
+                return historical.belief is not None and historical.belief.value == value
+            if surface == "graph":
+                result = client.get(f"{url}/graph", params=params)
+                graph = dto.GraphResponse.model_validate(result.raise_for_status().json())
+                return any(
+                    memory.value == value
+                    for node in graph.nodes
+                    for memory in (node.data.claim, node.data.belief)
+                    if memory is not None and memory.attribute == attribute
+                )
+            return bool(asyncio.run(engine.search(search)).hits)
+
+        assert not visible(t1.isoformat())
+        engine.clock(dto.ClockRequest(now=t2))
+        assert (
+            engine.consent(subject, pending.id, dto.ConsentRequest(allow=True)).status == "allowed"
+        )
+        if surface == "legacy-asof":
+            path = engine.session_db_path()
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("ALTER TABLE claims DROP COLUMN activated_at")
+            SQLiteDatabase(path)
+        assert engine.belief(subject, attribute).candidates[0].value == value
+        assert visible(t2.isoformat())
+        if surface == "search":
+            engine.clock(dto.ClockRequest(now=t1))
+        assert not visible(t1.isoformat())
 
 
 @pytest.fixture
