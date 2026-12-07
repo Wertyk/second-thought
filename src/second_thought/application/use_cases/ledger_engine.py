@@ -47,6 +47,7 @@ class LedgerEngine:
         *,
         privacy: Forget,
         read_receipt_transcript: Callable[[str], dto.RelianceReceipt],
+        read_baseline_receipt: Callable[[str, bool], dto.RelianceReceipt],
         search: HybridSearchIndex | None = None,
         eval_results: Callable[[], dto.EvalResultsResponse] | None = None,
         eval_calibration: Callable[[], list[dto.CalibrationSeries]] | None = None,
@@ -67,6 +68,7 @@ class LedgerEngine:
         self._judgment_log = judgment_log
         self._privacy = privacy
         self._read_receipt_transcript = read_receipt_transcript
+        self._read_baseline_receipt = read_baseline_receipt
         self._search = search
         self._retire_event = retire_event
 
@@ -192,7 +194,12 @@ class LedgerEngine:
     def receipt(self, receipt_id: str, *, include_transcript: bool = False) -> dto.Receipt:
         self._privacy.recover()
         read = self._read_receipt_transcript if include_transcript else self._operations.receipt
-        return self._privacy.store.receipt(receipt_id) or read(receipt_id)
+        if (receipt := self._privacy.store.receipt(receipt_id)) is not None:
+            return receipt
+        try:
+            return read(receipt_id)
+        except ResourceNotFound:
+            return self._read_baseline_receipt(receipt_id, include_transcript)
 
     def session_db_path(self) -> Path:
         return self._privacy.session_db_path()

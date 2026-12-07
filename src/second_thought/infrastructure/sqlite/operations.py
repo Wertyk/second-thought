@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import JsonValue
 
 from second_thought.application import dto
-from second_thought.application.ports.storage import Clock, KeyVault
+from second_thought.application.ports.storage import Clock, KeyVault, LedgerEvent
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.domain.model.registry import Registry
@@ -28,19 +28,22 @@ class _ActionBody(dto.Contract):
 
 
 class SQLiteOperations:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         database: SQLiteDatabase,
         ledger: SQLiteLedger,
         vault: KeyVault,
         registry: Registry,
         clock: Clock,
+        *,
+        receipt_source: SQLiteOperations | None = None,
     ) -> None:
         self._db = database
         self._ledger = ledger
         self._vault = vault
         self._registry = registry
         self._clock = clock
+        self._receipt_source = receipt_source
         self.learning = SQLiteLearning(database, registry)
 
     def actions(
@@ -207,10 +210,54 @@ class SQLiteOperations:
                 ((receipt.id, belief) for belief in dict.fromkeys(beliefs)),
             )
 
+    def save_baseline_receipt(
+        self, receipt: dto.RelianceReceipt, turn: dto.Event, reply: str
+    ) -> None:
+        # A local anchor satisfies the decision foreign key. The customer message
+        # stays in its original ledger and is read only when requested.
+        subject = turn.subject
+        purpose = receipt.purpose
+        reply_id = uuid5(NAMESPACE_URL, f"{receipt.id}/reply").hex
+        with self._db.transaction():
+            self._ledger.append(
+                LedgerEvent(
+                    turn.id,
+                    subject,
+                    turn.observed_at,
+                    turn.recorded_at,
+                    "extracted",
+                    dto.EventRequest(
+                        subject=subject,
+                        channel=turn.channel,
+                        purposes=turn.purposes,
+                        fields={"turn_id": turn.id},
+                    ),
+                )
+            )
+            self._ledger.append(
+                LedgerEvent(
+                    reply_id,
+                    subject,
+                    turn.recorded_at,
+                    turn.recorded_at,
+                    "extracted",
+                    dto.EventRequest(
+                        subject=subject,
+                        channel="agent_reply",
+                        who="agent:baseline",
+                        purposes=[purpose] if purpose is not None else turn.purposes,
+                        derived_from=[turn.id],
+                        text=reply,
+                    ),
+                )
+            )
+            self.save_receipt(receipt, turn.id, reply_id, ())
+
     def receipt(
         self, receipt_id: str, *, filter_purpose: bool = True, include_transcript: bool = False
     ) -> dto.RelianceReceipt:
-        with self._db.snapshot() as connection:
+        source = self._receipt_source or self
+        with source._db.snapshot() as visibility, self._db.snapshot() as connection:
             row = connection.execute(
                 """SELECT d.*, e.subject_id, e.capture_purposes FROM decisions d
                 JOIN events e ON e.event_id = d.turn_event_id
@@ -234,7 +281,7 @@ class SQLiteOperations:
                 if receipt.purpose is not None
                 else set(json.loads(row["capture_purposes"]))
             )
-            restrictions = connection.execute(
+            restrictions = visibility.execute(
                 """SELECT category, purpose FROM restrictions
                 WHERE subject_id = ? AND lifted_at IS NULL""",
                 (row["subject_id"],),
@@ -242,9 +289,9 @@ class SQLiteOperations:
             now = self._clock.now()
             denied = any(
                 not purpose_consent_allows(
-                    connection,
+                    visibility,
                     self._registry,
-                    self._vault,
+                    source._vault,
                     row["subject_id"],
                     purpose,
                     valid_at=now,
@@ -269,7 +316,7 @@ class SQLiteOperations:
                 if not include_transcript:
                     return receipt
                 # The transcript is a projection of the surviving ledger events.
-                turn = self._ledger.get(row["turn_event_id"])
+                turn = source._ledger.get(row["turn_event_id"])
                 reply = self._ledger.get(row["reply_event_id"])
                 if (
                     turn is not None

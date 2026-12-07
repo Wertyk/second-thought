@@ -3316,6 +3316,16 @@
             ],
             "title": "Account Ref"
           },
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "branches": {
             "items": {
               "$ref": "#/components/schemas/Branch"

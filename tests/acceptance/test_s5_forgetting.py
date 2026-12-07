@@ -758,9 +758,10 @@ def test_storage_scan_distinguishes_opaque_hmac_matches_from_plaintext(
         _import_fixture(
             engine,
             dto.EventRequest(
-                subject="C-scan-probe",
+                subject=layla,
                 channel="agent_reply",
-                text="T2D appeared in a synthetic reply.",
+                who="T2D synthetic speaker",
+                text="A synthetic reply.",
             ),
         )
 
@@ -921,9 +922,9 @@ def offline_engine(
 _LONG_DIAGNOSIS = "synthetic alpha beta gamma syndrome"
 
 
-@pytest.mark.parametrize("sealed_copy", [False, True], ids=["clean", "sealed-copy"])
+@pytest.mark.parametrize("sealed_copy", ["none", "same-subject", "derived", "independent"])
 def test_five_word_diagnosis_is_removed_and_any_sealed_copy_fails_the_signed_report(
-    offline_engine: LedgerEngine, sealed_copy: bool
+    offline_engine: LedgerEngine, sealed_copy: str
 ) -> None:
     engine, subject = offline_engine, "C-long-diagnosis"
     request = dto.EventRequest(
@@ -941,24 +942,51 @@ def test_five_word_diagnosis_is_removed_and_any_sealed_copy_fails_the_signed_rep
     (diet,) = (claim for claim in event.claims if claim.attribute == "dietary_restriction")
     search = SearchRequest(subject, dto.Purpose.SUPPORT, _LONG_DIAGNOSIS)
     assert diet.id in {hit.id for hit in run(engine.search(search)).hits}
-    if sealed_copy:
-        # An independently stored message in another subject's ledger is outside the plan.
+    if sealed_copy != "none":
         _import_fixture(
             engine,
             dto.EventRequest(
-                subject="C-storage-control",
-                channel="agent_reply",
-                text=f"Synthetic note: {_LONG_DIAGNOSIS.upper().replace(' ', '  ')}.",
+                subject="C-independent-diagnosis",
+                channel="whatsapp",
+                fields={"health_condition": _LONG_DIAGNOSIS},
             ),
         )
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                subject=subject,
+                channel="whatsapp",
+                event_id="synthetic-storage-parent",
+                text="A synthetic message that survives erasure.",
+            ),
+        )
+        # A speaker label is sealed with its event and survives the payload-text scrub.
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                event_id="synthetic-storage-copy",
+                subject=subject if sealed_copy == "same-subject" else "C-storage-control",
+                channel="agent_reply",
+                who=f"Synthetic note: {_LONG_DIAGNOSIS.upper().replace(' ', '  ')}.",
+                text="A synthetic reply.",
+            ),
+        )
+        if sealed_copy == "derived":
+            # Inject a stored cross-subject link to exercise the verifier's provenance scope.
+            with closing(sqlite3.connect(engine.session_db_path())) as conn, conn:
+                conn.execute(
+                    """INSERT INTO event_links VALUES
+                    ('synthetic-storage-copy', 'synthetic-storage-parent', 'reply_to')"""
+                )
 
     receipt = engine.forget(subject, dto.ForgetRequest(target="health_condition")).receipt
     assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
     assert receipt.leak_probe.positive_control >= 8
     assert any("hmac" in row.positive_control_detectors for row in receipt.leak_probe.probes)
     assert receipt.leak_probe.leaked == 0
-    assert receipt.hygiene.storage_hits == receipt.leak_probe.storage_hits == int(sealed_copy)
-    assert receipt.leak_probe.status == ("failed" if sealed_copy else "passed")
+    in_scope = sealed_copy in {"same-subject", "derived"}
+    assert receipt.hygiene.storage_hits == receipt.leak_probe.storage_hits == int(in_scope)
+    assert receipt.leak_probe.status == ("failed" if in_scope else "passed")
     assert isinstance(receipt.erased, dto.ErasureCounts)
     assert receipt.erased.siblings_shredded == 1
     assert (

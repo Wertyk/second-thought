@@ -804,7 +804,12 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
     baseline_vault = SQLiteKeyVault(baseline_db, master_key)
     baseline = SQLiteBaseline(baseline_db, baseline_vault)
     baseline_operations = SQLiteOperations(
-        baseline_db, SQLiteLedger(baseline_db, baseline_vault), baseline_vault, registry, clock
+        baseline_db,
+        SQLiteLedger(baseline_db, baseline_vault),
+        baseline_vault,
+        registry,
+        clock,
+        receipt_source=operations,
     )
     if not seeded:
         baseline.backfill(database, store)
@@ -912,6 +917,7 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         models=models,
         search=search_turn if use_search else None,
         baseline_operations=baseline_operations,
+        save_baseline_receipt=baseline_operations.save_baseline_receipt,
         baseline_uow=baseline_db,
     )
     forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), registry)
@@ -946,6 +952,9 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         privacy=forget,
         read_receipt_transcript=lambda receipt_id: operations.receipt(
             receipt_id, include_transcript=True
+        ),
+        read_baseline_receipt=lambda receipt_id, transcript: baseline_operations.receipt(
+            receipt_id, include_transcript=transcript
         ),
         search=search if policy is None else None,
         eval_results=read_api_results if policy is None else None,

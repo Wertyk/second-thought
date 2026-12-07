@@ -13,7 +13,7 @@ from typing import Literal, cast, override
 from uuid import uuid4
 
 from second_thought.application import dto
-from second_thought.application.ports.privacy import ProbeHash
+from second_thought.application.ports.privacy import ProbeHash, StorageScanTerms
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.forget import canonical_receipt
@@ -97,7 +97,7 @@ class _Erasure:
     invalidations: set[str]
     judgments: set[str]
     judgment_hashes: set[str]
-    tokens: list[bytes]
+    scan_terms: StorageScanTerms
 
 
 class SQLiteForgetting(SQLitePrivacyPolicy):
@@ -187,7 +187,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         events: dict[str, Row],
         lexicon: Sequence[str],
         erased_values: Sequence[Row],
-    ) -> tuple[set[str], list[bytes]]:
+    ) -> tuple[set[str], StorageScanTerms]:
         tokens = {
             normalized_key(value)
             for row in erased_values
@@ -228,8 +228,13 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     for term in terms
                     if normalized_key(term) in normalized_key(value)
                 }
-        return matched, sorted(
-            {normalized_key(term).encode() for term in terms if term not in other_subjects}
+        return matched, StorageScanTerms(
+            raw=tuple(
+                sorted(
+                    {normalized_key(term).encode() for term in terms if term not in other_subjects}
+                )
+            ),
+            logical=tuple(sorted({normalized_key(term).encode() for term in terms})),
         )
 
     def _restating_siblings(
@@ -289,7 +294,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         erased_values = [
             claims[key] for key in targets if claims[key]["value_key"] not in surviving_values
         ]
-        raw, tokens = self._match_raw(subject, events, lexicon, erased_values)
+        raw, scan_terms = self._match_raw(subject, events, lexicon, erased_values)
         graph, history = self._graph(conn, subject, claims)
         hashes = {
             ProbeHash(row["attribute"], self.value_hmac(row["value_key"]))
@@ -433,7 +438,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             invalidations,
             judgments,
             judgment_hashes,
-            tokens,
+            scan_terms,
         )
 
     def _restriction_actions(
@@ -637,7 +642,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
 
     def erase(
         self, subject: str, request: dto.ForgetRequest, receipt_id: str, now: datetime
-    ) -> tuple[dto.ForgetPreview, dto.Tombstone, list[bytes]]:
+    ) -> tuple[dto.ForgetPreview, dto.Tombstone, StorageScanTerms]:
         with self.db.connection() as conn:
             work = self._load(conn, subject, request, now)
             tombstone = self._write_tombstones(conn, subject, request, work, receipt_id)
@@ -655,7 +660,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 work.report.counts.calibration_rows_deleted += deleted
                 work.report.counts.calibration_rows_recomputed = recomputed
             self.beliefs.refresh(now)
-        return work.report, tombstone, work.tokens
+        return work.report, tombstone, work.scan_terms
 
     def probe_hashes(
         self, subject: str, attribute: str, receipt_id: str | None = None
@@ -857,7 +862,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
     def finish_baseline(self, event_ids: Sequence[str]) -> None:
         self.baseline.forget(event_ids)
 
-    def hygiene(self, tokens: Sequence[bytes]) -> dto.Hygiene:
+    def hygiene(self, terms: StorageScanTerms, *, subject: str) -> dto.Hygiene:
         vec_rebuilt = self.search.refresh_local(rebuild=True)
         with self.db.connection() as conn:
             secure = bool(conn.execute("PRAGMA secure_delete").fetchone()[0])
@@ -869,13 +874,13 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             wal_hits = 0
             with suppress(FileNotFoundError), wal.open("rb") as stream:
                 wal_size = wal.stat().st_size
-                wal_hits = count_raw_hits(stream, tokens)
+                wal_hits = count_raw_hits(stream, terms.raw)
         storage_hits = None
-        if tokens:
+        if terms.logical:
             with self.path.open("rb") as stream:
-                byte_hits = count_raw_hits(stream, tokens) + wal_hits
+                byte_hits = count_raw_hits(stream, terms.raw) + wal_hits
             with self.db.snapshot() as conn:
-                logical_hits = count_logical_hits(conn, self.vault, tokens)
+                logical_hits = count_logical_hits(conn, self.vault, terms.logical, subject=subject)
             # The byte and logical scans can observe the same persisted text.
             storage_hits = max(byte_hits, logical_hits)
         return dto.Hygiene(

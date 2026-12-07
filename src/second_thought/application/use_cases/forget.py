@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from second_thought.application import dto
 from second_thought.application.ports import Signer
-from second_thought.application.ports.privacy import PrivacyStore
+from second_thought.application.ports.privacy import PrivacyStore, StorageScanTerms
 from second_thought.application.ports.storage import Clock
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.leak_probe import (
@@ -240,7 +240,7 @@ class Forget:
                     if self._probes is not None and self._covers_demo_fact(subject, request, now)
                     else None
                 )
-                preview, tombstone, tokens = self.store.erase(subject, request, receipt_id, now)
+                preview, tombstone, terms = self.store.erase(subject, request, receipt_id, now)
                 restriction = None
                 paused = set(preview.paused_actions)
                 restrict_target = request.restrict_target or request.target
@@ -264,7 +264,7 @@ class Forget:
                     }
                 )
                 self.store.save_receipt(draft)
-            receipt = self._finish(draft, tokens)
+            receipt = self._finish(draft, terms)
             return dto.ForgetResponse(
                 receipt=receipt, graph_delta=dto.GraphDelta(paused_actions=sorted(paused))
             )
@@ -317,9 +317,9 @@ class Forget:
         self.store.save_receipt(signed)
         return signed
 
-    def _finish(self, draft: dto.ForgetReceipt, tokens: Sequence[bytes]) -> dto.ForgetReceipt:
+    def _finish(self, draft: dto.ForgetReceipt, terms: StorageScanTerms) -> dto.ForgetReceipt:
         self.store.finish_baseline(draft.baseline_events)
-        hygiene = self.store.hygiene(tokens)
+        hygiene = self.store.hygiene(terms, subject=draft.subject)
         probes = draft.leak_probe
         if self._probes is not None and probes.catalogue_version is not None:
             probes = self._probes.run(
@@ -359,7 +359,7 @@ class Forget:
         with self.store.maintenance():
             for draft in self.store.pending_receipts():
                 # No plaintext token is persisted for a recovery after process loss.
-                self._finish(draft, ())
+                self._finish(draft, StorageScanTerms())
 
     def expire(self) -> None:
         with self.store.maintenance():
@@ -431,4 +431,6 @@ class Forget:
                 if request.allow:
                     return result.model_copy(update={"receipt_id": self._sign(draft).id})
                 self.store.save_receipt(draft)
-            return result.model_copy(update={"receipt_id": self._finish(draft, ()).id})
+            return result.model_copy(
+                update={"receipt_id": self._finish(draft, StorageScanTerms()).id}
+            )

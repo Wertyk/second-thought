@@ -43,7 +43,7 @@ function Receipt() {
 
   return (
     <div className="space-y-4">
-      <h1>Receipt</h1>
+      <h1>{data?.agent === "baseline" ? "Baseline receipt" : "Receipt"}</h1>
       {(isPending || isFetching) && <p role="status">Loading receipt…</p>}
       {error && (
         <p role="alert" className="text-doubt">

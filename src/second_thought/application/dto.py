@@ -269,6 +269,7 @@ class TurnTranscript(Contract):
 class RelianceReceipt(Contract):
     type: Literal["reliance"] = "reliance"
     id: str
+    agent: Agent | None = Field(default=None, exclude_if=lambda value: value is None)
     decision: Decision
     purpose: Purpose | None = None  # Older stored receipts did not record a purpose.
     relied_on: list[ReliedOn]

@@ -1576,6 +1576,7 @@ export interface components {
         RelianceReceipt: {
             /** Account Ref */
             account_ref?: string | null;
+            agent?: components["schemas"]["Agent"] | null;
             /** Branches */
             branches: components["schemas"]["Branch"][];
             decision: components["schemas"]["Decision"];

@@ -25,6 +25,84 @@ _SEALED_TEXT = (
     ("baseline_documents", "document_id", "dek_id", ("body_ct",)),
 )
 
+_SCOPE = """WITH RECURSIVE
+    subject_events(id) AS (
+        SELECT event_id FROM events WHERE subject_id = :subject
+        UNION SELECT child_event_id FROM event_links JOIN subject_events ON parent_event_id = id
+    ),
+    subject_claims(id) AS (
+        SELECT claim_id FROM claims WHERE subject_id = :subject
+            OR event_id IN subject_events
+        UNION SELECT claim_id FROM claims JOIN subject_claims ON parent_claim_id = id
+        UNION SELECT claim_id FROM claim_premises JOIN subject_claims ON premise_claim_id = id
+    ),
+    subject_beliefs(id) AS (SELECT belief_id FROM beliefs WHERE subject_id = :subject),
+    subject_actions(id) AS (
+        SELECT action_id FROM actions WHERE subject_id = :subject
+        UNION SELECT action_id FROM action_uses WHERE claim_id IN subject_claims
+            OR belief_id IN subject_beliefs
+    ),
+    subject_decisions(id) AS (
+        SELECT decision_id FROM decisions WHERE turn_event_id IN subject_events
+            OR reply_event_id IN subject_events
+        UNION SELECT decision_id FROM decision_uses WHERE belief_id IN subject_beliefs
+    ),
+    subject_judgments(id) AS (
+        SELECT judgment_id FROM llm_judgments WHERE subject_id = :subject
+        UNION SELECT judgment_id FROM judgment_inputs WHERE event_id IN subject_events
+        UNION SELECT j.judgment_id FROM claims c JOIN llm_judgments j
+            ON c.judgment_hash = j.input_hash AND c.subject_id = j.subject_id
+            WHERE c.claim_id IN subject_claims
+    )
+"""
+
+_SUBJECT_TABLES = (
+    "subject_keys",
+    "deks",
+    "beliefs",
+    "sor_snapshots",
+    "tombstones",
+    "restrictions",
+    "consent_requests",
+    "baseline_facts",
+)
+_ROW_SCOPE = {
+    **dict.fromkeys(_SUBJECT_TABLES, "r.subject_id = :subject"),
+    "events": "r.event_id IN subject_events",
+    "event_links": "r.parent_event_id IN subject_events OR r.child_event_id IN subject_events",
+    "claims": "r.claim_id IN subject_claims",
+    "claim_premises": "r.claim_id IN subject_claims OR r.premise_claim_id IN subject_claims",
+    "claim_retirements": "r.claim_id IN subject_claims",
+    "belief_resolutions": "r.claim_id IN subject_claims",
+    "redacted_evidence": "r.claim_id IN subject_claims",
+    "belief_events": """r.belief_id IN subject_beliefs OR r.cause_id IN subject_events
+        OR r.cause_id IN subject_claims""",
+    "invalidations": """r.subject_id = :subject OR r.cause_event_id IN subject_events
+        OR r.cause_claim_id IN subject_claims""",
+    "graph_edges": """r.src IN subject_events OR r.dst IN subject_events
+        OR r.src IN subject_claims OR r.dst IN subject_claims
+        OR r.src IN subject_beliefs OR r.dst IN subject_beliefs
+        OR r.src IN subject_actions OR r.dst IN subject_actions""",
+    "actions": "r.action_id IN subject_actions",
+    "action_uses": "r.action_id IN subject_actions",
+    "action_revisions": "r.subject_id = :subject OR r.action_id IN subject_actions",
+    "decisions": "r.decision_id IN subject_decisions",
+    "decision_uses": "r.decision_id IN subject_decisions",
+    "outcomes": "r.resolved_by IN subject_events OR r.resolved_by IN subject_claims",
+    "embeddings": "r.item_id IN subject_events OR r.item_id IN subject_claims",
+    "cascade_processed": "r.event_id IN subject_events",
+    "leak_probe_hashes": """r.receipt_id IN (SELECT receipt_id FROM tombstones
+        WHERE subject_id = :subject)""",
+    "blocked_writes": "r.subject_id = :subject OR r.event_id IN subject_events",
+    "receipts": "json_extract(r.body_json, '$.subject') = :subject",
+    "tombstone_exceptions": """r.tombstone_id IN (SELECT tombstone_id FROM tombstones
+        WHERE subject_id = :subject)""",
+    "baseline_documents": "r.subject_id = :subject OR r.event_id IN subject_events",
+    "llm_judgments": "r.judgment_id IN subject_judgments",
+    "judgment_inputs": "r.judgment_id IN subject_judgments",
+    "search_claims": "r.claim_id IN subject_claims",
+}
+
 
 def count_raw_hits(data: bytes | BinaryIO, tokens: Sequence[bytes]) -> int:
     """Scan needles of at least six bytes without interpreting the file format.
@@ -56,14 +134,16 @@ def count_raw_hits(data: bytes | BinaryIO, tokens: Sequence[bytes]) -> int:
         tail = window[limit:]
 
 
-def count_logical_hits(conn: Connection, vault: KeyVault, tokens: Sequence[bytes]) -> int:
-    """Scan decrypted and decoded text in addition to the file-level byte scan."""
+def count_logical_hits(
+    conn: Connection, vault: KeyVault, tokens: Sequence[bytes], *, subject: str
+) -> int:
+    """Scan subject-owned and derived rows, including indexed and sealed text."""
     if not tokens:
         return 0
     terms = [token.decode() for token in tokens]
     hits = sum(
         len(match_restatement(text, terms).terms)
-        for texts in (_sqlite_text(conn), _sealed_text(conn, vault))
+        for texts in (_sqlite_text(conn, subject), _sealed_text(conn, vault, subject))
         for text in texts
     )
     for term in terms:
@@ -71,20 +151,22 @@ def count_logical_hits(conn: Connection, vault: KeyVault, tokens: Sequence[bytes
         phrase = '"' + term.replace('"', '""') + '"'
         hits += int(
             conn.execute(
-                "SELECT count(*) FROM fts_claims WHERE fts_claims MATCH ?", (phrase,)
+                _SCOPE  # noqa: S608  # The scope is a fixed SQL fragment.
+                + """SELECT count(*) FROM fts_claims
+                JOIN search_claims ON search_id = fts_claims.rowid
+                WHERE claim_id IN subject_claims AND fts_claims MATCH :phrase""",
+                {"subject": subject, "phrase": phrase},
             ).fetchone()[0]
         )
     return hits
 
 
-def _sqlite_text(conn: Connection) -> Iterator[str]:
-    for (table,) in conn.execute(
-        """SELECT name FROM pragma_table_list
-        WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*'"""
-    ):
-        quoted = '"' + table.replace('"', '""') + '"'
-        # Quote schema-derived identifiers and inspect actual TEXT values.
-        rows = conn.execute(f"SELECT * FROM main.{quoted}")  # noqa: S608
+def _sqlite_text(conn: Connection, subject: str) -> Iterator[str]:
+    for table, scope in _ROW_SCOPE.items():
+        rows = conn.execute(
+            _SCOPE + f"SELECT r.* FROM {table} r WHERE {scope}",  # noqa: S608
+            {"subject": subject},
+        )
         columns = [column[0] for column in rows.description or ()]
         for row in rows:
             for column, value in zip(columns, row, strict=True):
@@ -97,11 +179,13 @@ def _sqlite_text(conn: Connection) -> Iterator[str]:
                 )
 
 
-def _sealed_text(conn: Connection, vault: KeyVault) -> Iterator[str]:
+def _sealed_text(conn: Connection, vault: KeyVault, subject: str) -> Iterator[str]:
     for table, record_id, dek, columns in _SEALED_TEXT:
         # The schema identifiers above are fixed.
-        rows = conn.execute(f"""SELECT r.*, d.subject_id AS key_subject FROM {table} r
-            JOIN deks d ON r.{dek} = d.dek_id""")  # noqa: S608
+        query = f"""SELECT r.*, d.subject_id AS key_subject FROM {table} r
+            JOIN deks d ON r.{dek} = d.dek_id
+            WHERE d.subject_id = :subject OR ({_ROW_SCOPE[table]})"""  # noqa: S608
+        rows = conn.execute(_SCOPE + query, {"subject": subject})
         for row in rows:
             ciphertexts = {column: row[column] for column in columns if row[column] is not None}
             if not ciphertexts:

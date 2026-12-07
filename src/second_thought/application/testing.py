@@ -1195,6 +1195,7 @@ class FakeEngine:
         llm = self._record_turn_judgments(subject, receipt_id)
         receipt = dto.RelianceReceipt(
             id=receipt_id,
+            agent=agent if baseline else None,
             decision=decision,
             purpose=purpose,
             account_ref=request.account_ref,

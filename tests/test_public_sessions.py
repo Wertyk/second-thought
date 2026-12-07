@@ -107,6 +107,42 @@ def _ok(response: httpx.Response) -> httpx.Response:
     return response
 
 
+@pytest.mark.parametrize("suggestion_id", ["T1", "T2"])
+def test_both_agent_receipts_restore_saved_demo_turns(runtime: Runtime, suggestion_id: str) -> None:
+    with TestClient(create_app(runtime=runtime)) as client:
+        meta = dto.MetaResponse.model_validate(_ok(client.get("/api/meta")).json())
+        suggestion = next(row for row in meta.suggestions if row.id == suggestion_id)
+        turn = dto.ChatTurnResponse.model_validate(
+            _ok(
+                client.post(
+                    "/api/chat/turn",
+                    json={
+                        "subject": suggestion.subject,
+                        "channel": suggestion.channel,
+                        "text": suggestion.text,
+                        "agents": ["second_thought", "baseline"],
+                    },
+                )
+            ).json()
+        )
+        for agent, answer in ((None, turn.second_thought), (dto.Agent.BASELINE, turn.baseline)):
+            assert answer is not None
+            endpoint = f"/api/receipts/{answer.receipt.id}"
+            saved = _ok(client.get(endpoint)).json()
+            assert saved == answer.receipt.model_dump(mode="json")
+            restored = dto.RelianceReceipt.model_validate(
+                _ok(client.get(endpoint, params={"include_transcript": True})).json()
+            )
+            assert restored.agent == agent
+            assert restored.transcript is not None
+            assert restored.transcript.subject == suggestion.subject
+            assert restored.transcript.message == suggestion.text
+            assert restored.transcript.reply == answer.reply
+        _ok(client.post("/api/session/reset"))
+        assert turn.baseline is not None
+        assert client.get(f"/api/receipts/{turn.baseline.receipt.id}").status_code == 404
+
+
 def test_baseline_order_cannot_repopulate_the_primary_ledger_after_erasure(
     runtime: Runtime,
 ) -> None:
@@ -158,10 +194,10 @@ def test_baseline_order_cannot_repopulate_the_primary_ledger_after_erasure(
         assert address in baseline.reply
         assert address in baseline.receipt.model_dump_json()
         assert address not in actual.model_dump_json()
-        for result, status in ((actual, 200), (baseline, 404)):
-            response = client.get(f"/api/receipts/{result.receipt.id}")
-            assert address not in response.text
-            assert response.status_code == status
+        assert address not in _ok(client.get(f"/api/receipts/{actual.receipt.id}")).text
+        saved = _ok(client.get(f"/api/receipts/{baseline.receipt.id}")).json()
+        assert saved == baseline.receipt.model_dump(mode="json")
+        assert saved["agent"] == "baseline"
 
         assert address not in _ok(client.get(f"{_SUBJECT}/actions")).text
         baseline_actions = dto.ActionsResponse.model_validate(
@@ -177,9 +213,51 @@ def test_baseline_order_cannot_repopulate_the_primary_ledger_after_erasure(
             assert not conn.execute(
                 "SELECT 1 FROM actions WHERE action_id = ?", (delivery.id,)
             ).fetchall()
+            assert conn.execute(
+                "SELECT count(*) FROM events WHERE channel = 'agent_reply'"
+            ).fetchone() == (1,)
+        with closing(sqlite3.connect(database.with_suffix(".baseline.db"))) as conn:
+            assert conn.execute(
+                "SELECT decision_id FROM decisions WHERE decision_id = ?", (baseline.receipt.id,)
+            ).fetchall() == [(baseline.receipt.id,)]
         for path in (database, database.with_name(f"{database.name}-wal")):
             if path.exists():
                 assert address.casefold().encode() not in path.read_bytes().lower()
+
+
+def test_mixed_disclosure_receipt_ignores_independent_seeded_health_records(
+    runtime: Runtime,
+) -> None:
+    subject = "/api/subjects/C-mixed-disclosure"
+    with TestClient(create_app(runtime=runtime)) as client:
+        _ok(client.post("/api/session/reset"))
+        _ok(
+            client.post(
+                "/api/events",
+                json={
+                    "subject": "C-mixed-disclosure",
+                    "channel": "whatsapp",
+                    "verified": True,
+                    "purposes": ["support"],
+                    "fields": {
+                        "health_condition": "diabetes",
+                        "dietary_restriction": "Low sugar because I have diabetes",
+                        "preferred_language": "en",
+                    },
+                },
+            )
+        )
+        receipt = dto.ForgetResponse.model_validate(
+            _ok(client.post(f"{subject}/forget", json={"target": "health_condition"})).json()
+        ).receipt
+        assert receipt.hygiene.storage_hits == 0
+        assert receipt.leak_probe.status == "passed"
+        assert isinstance(receipt.erased, dto.ErasureCounts)
+        assert receipt.erased.claims_deleted == 2
+        assert receipt.erased.siblings_shredded == receipt.erased.siblings_redacted == 1
+        inspector = _ok(client.get(f"{subject}/inspector")).text
+        assert "diabet" not in inspector.casefold()
+        assert "preferred_language" in inspector
 
 
 @pytest.mark.usefixtures("spa_index")

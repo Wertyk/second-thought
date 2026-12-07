@@ -135,6 +135,7 @@ class ChatTurn:
         models: TurnModels | None = None,
         search: Callable[[SearchRequest, tuple[str, ...]], HybridSearchResult] | None = None,
         baseline_operations: Operations,
+        save_baseline_receipt: Callable[[dto.RelianceReceipt, dto.Event, str], None],
         baseline_uow: UnitOfWork | None = None,
     ) -> None:
         self._understanding = understanding
@@ -143,6 +144,7 @@ class ChatTurn:
         self._resolve = resolve
         self._operations = operations
         self._baseline_operations = baseline_operations
+        self._save_baseline_receipt = save_baseline_receipt
         self._gate = gate
         self._registry = registry
         self._clock = clock
@@ -1147,6 +1149,7 @@ class ChatTurn:
         )
         receipt = dto.RelianceReceipt(
             id=uuid5(NAMESPACE_URL, f"{context.turn.id}/{agent}/receipt").hex,
+            agent=agent if agent == dto.Agent.BASELINE else None,
             decision=gate.decision,
             purpose=purpose,
             account_ref=context.request.account_ref,
@@ -1175,9 +1178,6 @@ class ChatTurn:
                 read_only=not context.persist,
             )
             receipt.llm.append(trace)
-        # Baseline evidence can outlive erasure in the primary ledger. Its
-        # replies and receipts that rely on that evidence are returned inline.
-        isolated_baseline = agent == dto.Agent.BASELINE and bool(turn.relied_on)
         result = dto.TurnResult(
             reply=turn.reply,
             decision=gate.decision,
@@ -1189,7 +1189,10 @@ class ChatTurn:
             verification_requested=turn.requests_clarification
             or gate.verification.chosen is not None,
         )
-        if not context.persist or isolated_baseline:
+        if not context.persist:
+            return result
+        if agent == dto.Agent.BASELINE:
+            self._save_baseline_receipt(receipt, context.turn, turn.reply)
             return result
         with self._uow.transaction():
             reply = self._ingest.record_message(
