@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { evaluationQuery } from "@/shared/api/eval-queries";
 import { evalMetricPair } from "@/shared/lib/eval-metrics";
+import { formatRatio } from "@/shared/lib/format";
 
 const highlights = [
   {
@@ -75,7 +76,7 @@ export function EvidenceStrip() {
                 <dd>
                   {thought?.denominator ? (
                     <span className="block font-display text-4xl leading-none text-verified">
-                      {thought.numerator}/{thought.denominator}
+                      {formatRatio(thought.numerator, thought.denominator, "/")}
                       <span className="sr-only"> Second Thought</span>
                     </span>
                   ) : (
@@ -86,7 +87,11 @@ export function EvidenceStrip() {
                   {comparison?.denominator ? (
                     <span className="mt-1 block text-sm">
                       <span className="font-mono">
-                        {comparison.numerator}/{comparison.denominator}
+                        {formatRatio(
+                          comparison.numerator,
+                          comparison.denominator,
+                          "/",
+                        )}
                       </span>{" "}
                       {baseline}
                     </span>

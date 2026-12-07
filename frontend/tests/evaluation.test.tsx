@@ -132,6 +132,38 @@ test("shows evaluation ratios, measurements, pending probes and held-out results
   }
 });
 
+test("renders the ECE row with a four-decimal numerator", () => {
+  const [dev] = data.suites;
+  if (!dev) throw new Error("Missing evaluation fixture");
+  render(
+    <EvaluationResults
+      data={{
+        ...data,
+        suites: [
+          {
+            ...dev,
+            measurements: [
+              {
+                name: "ece",
+                category: "overall",
+                policy: "second-thought",
+                numerator: 9.153100977594846,
+                denominator: 58,
+                value: 0.1578120858206008,
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  );
+  const table = within(
+    screen.getByRole("table", { name: "Development metrics" }),
+  );
+  const ece = within(table.getByRole("row", { name: /^ECE\b/ }));
+  expect(ece.getByText("9.1531 / 58", { exact: true })).toBeDefined();
+});
+
 test("switches suites and calls out preliminary or missing runs", () => {
   render(<EvaluationResults data={data} />);
   fireEvent.mouseDown(screen.getByRole("tab", { name: "ForgetEval" }), {

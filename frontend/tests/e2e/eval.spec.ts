@@ -76,12 +76,14 @@ test("labels frozen and rescored held-out metrics independently", async ({
       exact: true,
     });
     await expect(table).toBeVisible();
-    await expect(
-      table.getByRole("rowheader", { name: "ECE", exact: true }),
-    ).toBeVisible();
-    await expect(
-      table.getByRole("rowheader", { name: "Brier", exact: true }),
-    ).toBeVisible();
+    for (const name of ["ECE", "Brier"]) {
+      const row = table.getByRole("row").filter({
+        has: page.getByRole("rowheader", { name, exact: true }),
+      });
+      await expect(
+        row.getByText(/^\d+(?:\.\d{0,3}[1-9])? \/ \d+$/).first(),
+      ).toBeVisible();
+    }
     const rows = table.getByRole("rowheader");
     const names = await rows.allTextContents();
     expect(names.indexOf("Brier")).toBe(names.indexOf("ECE") + 1);

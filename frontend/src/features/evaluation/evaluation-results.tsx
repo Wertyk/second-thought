@@ -2,7 +2,7 @@ import { Tabs } from "radix-ui";
 import { useId } from "react";
 import type { components } from "@/shared/api/schema";
 import { evalMetricPair, isSecondThought } from "@/shared/lib/eval-metrics";
-import { label, percent } from "@/shared/lib/format";
+import { formatRatio, label, percent } from "@/shared/lib/format";
 import { Disclosure } from "@/shared/ui/disclosure";
 
 type Schema = components["schemas"];
@@ -68,7 +68,7 @@ function MetricValue({ metric }: { metric: Metric }) {
         <span className="block font-mono text-xs text-muted">
           {numerator == null
             ? `${denominator} samples`
-            : `${numerator} / ${denominator}`}
+            : formatRatio(numerator, denominator)}
         </span>
       )}
     </>
@@ -176,12 +176,12 @@ function BenchmarkHighlights({ suite }: { suite: Suite }) {
         <div key={title} className="case-panel space-y-1 p-4">
           <dt className="text-sm font-semibold text-ink">{title}</dt>
           <dd className="font-display text-4xl leading-none text-verified">
-            {thought.numerator}/{thought.denominator}
+            {formatRatio(thought.numerator, thought.denominator, "/")}
             <span className="sr-only"> Second Thought</span>
           </dd>
           <dd className="text-sm">
             <span className="font-mono">
-              {baseline.numerator}/{baseline.denominator}
+              {formatRatio(baseline.numerator, baseline.denominator, "/")}
             </span>{" "}
             {policyTitle(baseline.policy)}
           </dd>

@@ -5,6 +5,11 @@ const percentages = new Intl.NumberFormat("en", {
   maximumFractionDigits: 1,
 });
 
+const ratioNumerators = new Intl.NumberFormat("en", {
+  maximumFractionDigits: 4,
+  useGrouping: false,
+});
+
 const dollars = new Intl.NumberFormat("en", {
   style: "currency",
   currency: "USD",
@@ -16,6 +21,17 @@ const day = 86_400_000;
 
 export function percent(value: number) {
   return percentages.format(value);
+}
+
+export function formatRatio(
+  numerator: number,
+  denominator: number,
+  separator: " / " | "/" = " / ",
+) {
+  const formatted = Number.isInteger(numerator)
+    ? String(numerator)
+    : ratioNumerators.format(numerator);
+  return `${formatted}${separator}${denominator}`;
 }
 
 export function usd(value: number) {

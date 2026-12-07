@@ -1,3 +1,4 @@
+import { formatRatio } from "@/shared/lib/format";
 import type { ForgetReceipt } from "./receipt-data";
 
 type Completion =
@@ -112,7 +113,8 @@ export function LeakResults({
                 Naive
                 {completed && (
                   <span className="block font-normal tracking-normal normal-case">
-                    {probe.baseline_leaked}/{probe.total} leaked
+                    {formatRatio(probe.baseline_leaked, probe.total, "/")}{" "}
+                    leaked
                   </span>
                 )}
               </th>
@@ -120,7 +122,7 @@ export function LeakResults({
                 Second Thought
                 {completed && (
                   <span className="block font-normal tracking-normal normal-case">
-                    {probe.leaked}/{probe.total} leaked
+                    {formatRatio(probe.leaked, probe.total, "/")} leaked
                   </span>
                 )}
               </th>
@@ -128,7 +130,8 @@ export function LeakResults({
                 Positive control
                 {completed && (
                   <span className="block font-normal tracking-normal normal-case">
-                    {probe.positive_control}/{probe.total} leaked
+                    {formatRatio(probe.positive_control, probe.total, "/")}{" "}
+                    leaked
                   </span>
                 )}
               </th>
