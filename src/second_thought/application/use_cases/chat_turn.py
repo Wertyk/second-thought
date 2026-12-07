@@ -97,11 +97,11 @@ class _Context:
         return self.request.subject
 
     @property
-    def scope_refs(self) -> dict[ScopeKind, str]:
-        refs: dict[ScopeKind, str] = {}
+    def scope_refs(self) -> dict[ScopeKind, str | None]:
+        refs: dict[ScopeKind, str | None] = {}
         if self.request.household_ref is not None:
             refs["household"] = self.request.household_ref
-        if self.request.account_ref is not None:
+        if "account_ref" in self.request.model_fields_set:
             refs["account"] = self.request.account_ref
         return refs
 
@@ -738,9 +738,9 @@ class ChatTurn:
                 continue
             scope = next(
                 (
-                    (kind, refs[kind])
+                    (kind, ref)
                     for kind in self._registry.attributes[check.attribute].scope_kinds
-                    if kind in refs
+                    if (ref := refs.get(kind)) is not None
                 ),
                 None,
             )
@@ -1207,7 +1207,7 @@ class ChatTurn:
             )
         return result
 
-    def _scope_options(self, context: _Context, gate: GateResult) -> list[str]:
+    def _scope_options(self, context: _Context, gate: GateResult) -> list[str | None]:
         kind, action = gate.scope_required, gate.decision.action
         if kind is None or action is None:
             return []
@@ -1218,12 +1218,13 @@ class ChatTurn:
                 if not self._beliefs.restricted(context.scope, slot, context.purpose)
                 for row in active(rows)
                 if row.scope_kind == kind
-                and row.scope_ref is not None
+                and (kind == "account" or row.scope_ref is not None)
                 and context.purpose in row.purposes
                 and (
                     self._models is None or self._models.allows(context.scope, context.purpose, row)
                 )
-            }
+            },
+            key=lambda ref: (ref is not None, ref or ""),
         )
 
 

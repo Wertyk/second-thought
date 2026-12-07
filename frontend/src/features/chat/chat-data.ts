@@ -35,7 +35,7 @@ export type ChatTurn = {
 
 export type ScopePrompt = {
   kind: "account" | "household";
-  refs: string[];
+  refs: NonNullable<Schema["TurnResult"]["scope_options"]>;
   text: string;
   channel: string;
   priorRefs?: ScopeRefs;
@@ -171,11 +171,13 @@ export function useChat(customer: string) {
       ({ attribute }) => attribute === loyaltyAttribute,
     ) ??
       false);
+  const selectedAccount = latest?.refs?.account_ref;
   const loyaltyAccount =
-    latest?.refs?.account_ref ??
-    latest?.answers.second_thought?.receipt.relied_on.find(
-      ({ attribute }) => attribute === loyaltyAttribute,
-    )?.scope_ref;
+    selectedAccount === undefined
+      ? loyaltyReceipt?.relied_on.find(
+          ({ attribute }) => attribute === loyaltyAttribute,
+        )?.scope_ref
+      : selectedAccount;
   const baselineActions = useQuery({
     ...actionsQuery(customer, "baseline"),
     enabled: knownCustomer,

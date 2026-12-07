@@ -206,8 +206,11 @@ test.each(["account", "household"] as const)(
       />,
     );
 
+    const option = screen.getByRole<HTMLOptionElement>("option", {
+      name: "north",
+    });
     fireEvent.change(screen.getByRole("combobox", { name: `Choose ${kind}` }), {
-      target: { value: "north" },
+      target: { value: option.value },
     });
     fireEvent.click(screen.getByRole("button", { name: "Use reference" }));
     expect(send).toHaveBeenCalledExactlyOnceWith(
@@ -217,3 +220,40 @@ test.each(["account", "household"] as const)(
     );
   },
 );
+
+test("sends an explicit default account on the original request", () => {
+  const send = vi.fn(async () => {});
+  render(
+    <Composer
+      customerName="Synthetic"
+      suggestions={[]}
+      pending={false}
+      send={send}
+      scopePrompt={{
+        kind: "account",
+        refs: [null, "north"],
+        text: "Use my saved details.",
+        channel: "whatsapp",
+        priorRefs: { household_ref: "family" },
+      }}
+    />,
+  );
+
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Use reference",
+  });
+  expect(button.disabled).toBe(true);
+  const option = screen.getByRole<HTMLOptionElement>("option", {
+    name: "Default account",
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Choose account" }), {
+    target: { value: option.value },
+  });
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "Use my saved details.",
+    "whatsapp",
+    { account_ref: null, household_ref: "family" },
+  );
+});

@@ -24,6 +24,9 @@ export function Composer({
   const [reference, setReference] = useState("");
   const inputId = useId();
   const scopeId = useId();
+  const selectedRef = scopePrompt?.refs.find(
+    (ref) => JSON.stringify(ref) === reference,
+  );
 
   async function submit(text: string, channel: string, refs?: ScopeRefs) {
     if (pending) return;
@@ -90,29 +93,33 @@ export function Composer({
           <select
             id={scopeId}
             className="min-w-0 border border-rule-strong bg-ground px-2 py-1"
-            value={scopePrompt.refs.includes(reference) ? reference : ""}
+            value={selectedRef === undefined ? "" : reference}
             disabled={pending}
             onChange={(event) => setReference(event.target.value)}
           >
             <option value="" disabled>
               Select a reference
             </option>
-            {scopePrompt.refs.map((ref) => (
-              <option key={ref} value={ref}>
-                {ref}
-              </option>
-            ))}
+            {scopePrompt.refs.map((ref) => {
+              const value = JSON.stringify(ref);
+              return (
+                <option key={value} value={value}>
+                  {ref ?? "Default account"}
+                </option>
+              );
+            })}
           </select>
           <button
             type="button"
             className="chat-control"
-            disabled={pending || !scopePrompt.refs.includes(reference)}
-            onClick={() =>
+            disabled={pending || selectedRef === undefined}
+            onClick={() => {
+              if (selectedRef === undefined) return;
               void submit(scopePrompt.text, scopePrompt.channel, {
                 ...scopePrompt.priorRefs,
-                [`${scopePrompt.kind}_ref`]: reference,
-              })
-            }
+                [`${scopePrompt.kind}_ref`]: selectedRef,
+              });
+            }}
           >
             Use reference
           </button>

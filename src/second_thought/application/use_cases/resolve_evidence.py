@@ -155,9 +155,7 @@ class ResolveEvidence:
                 record.subject,
                 now,
                 blocked={"lookup_loyalty": "The verification has already run"},
-                scope_refs={"account": record.account_ref}
-                if record.account_ref is not None
-                else {},
+                scope_refs={"account": record.account_ref},
             )
         )
         if result.decision.kind not in {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}:
@@ -371,6 +369,8 @@ class ResolveEvidence:
         spec = self._registry.actions.get(action.kind)
         if spec is None or not self._gate.purpose_allowed(action.kind, action.purpose):
             return None
+        # Older delivery revisions without a binding use the default account.
+        account = action.scope_ref if action.scope_kind == "account" else None
         values = {}
         for slot in dict.fromkeys((*spec.slots, *action.uses)):
             if self._beliefs.restricted(action.subject, slot, action.purpose):
@@ -379,7 +379,8 @@ class ResolveEvidence:
                 (
                     candidate
                     for candidate in self._beliefs.projection.current(action.subject, now, slot)
-                    if factual([candidate])
+                    if (candidate.scope_kind != "account" or candidate.scope_ref == account)
+                    and factual([candidate])
                 ),
                 None,
             )

@@ -224,8 +224,9 @@ def test_address_correction_replans_only_after_lifting_restriction(
 
 
 @pytest.mark.skipif("not real_engine", reason="requires the real scheduling gate")
+@pytest.mark.parametrize("north_payment", [False, True], ids=["default-only", "stronger-north"])
 def test_address_correction_cannot_replan_with_likely_payment_method(
-    engine: Engine, layla: str
+    engine: Engine, layla: str, north_payment: bool
 ) -> None:
     correction = dto.CorrectRequest(value=CONFIRMED_ADDRESS)
     engine.correct(layla, "delivery_address", correction)
@@ -246,7 +247,29 @@ def test_address_correction_cannot_replan_with_likely_payment_method(
         else:
             assert belief.p >= spec.p_min, slot
             assert belief.u <= spec.max_u, slot
-    assert _delivery(engine, layla).state == dto.ActionState.PAUSED
+    paused = _delivery(engine, layla)
+    assert paused.state == dto.ActionState.PAUSED
+    if north_payment:
+        engine.ingest(
+            dto.EventRequest(
+                subject=layla,
+                channel="orders",
+                who="system:orders",
+                verified=True,
+                fields={"payment_method": "north-test-method"},
+                purposes=[dto.Purpose.FULFILMENT],
+                meta={"scope": {"kind": "account", "ref": "north"}},
+            )
+        )
+        north = engine.belief(layla, "payment_method").candidates[0]
+        assert north.scope_ref == "north"
+        assert north.p >= spec.p_min
+        assert north.u <= spec.max_u
+        engine.correct(layla, "delivery_address", correction)
+        assert _delivery(engine, layla) == paused
+
+    assert paused.scope_kind == "account"
+    assert paused.scope_ref is None
 
 
 def test_baseline_confirms_friday_delivery_to_riyadh(

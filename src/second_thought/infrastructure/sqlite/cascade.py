@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
+from functools import cache
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
@@ -9,7 +10,8 @@ from pydantic import AwareDatetime, TypeAdapter, ValidationError
 from second_thought.application import dto
 from second_thought.application.ports.storage import LedgerEvent
 from second_thought.application.ports.turns import ActionRevision
-from second_thought.domain.model.registry import Registry
+from second_thought.application.use_cases.ingest_event import explicit_scope
+from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.cascade import CITY_COUNTRIES, Change, cascade
 from second_thought.domain.services.provenance import ClaimOrigin
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
@@ -36,7 +38,8 @@ class SQLiteCascade:
         self._registry = registry
 
     def seed_action(self, subject: str, event: LedgerEvent, project: Snapshot) -> None:
-        plan = event.payload().meta.get("action")
+        request = event.payload()
+        plan = request.meta.get("action")
         if not isinstance(plan, dict):
             return
         identifier, kind, runs = plan.get("id"), plan.get("kind"), plan.get("runs")
@@ -55,11 +58,24 @@ class SQLiteCascade:
             return
         # The scenario lists a completed run and the next pending run of the recurring plan.
         scheduled = dates[-1] if dates else None
-        values = {
-            attr: current[0].value
-            for attr in spec.slots
-            if (current := project(attr, event.observed_at, event.recorded_at, None))
-        }
+        account_bound = any(
+            "account" in self._registry.attributes[attr].scope_kinds for attr in spec.slots
+        )
+        scope = explicit_scope(request)
+        account = scope[1] if scope is not None and scope[0] == "account" else None
+        values = {}
+        for attr in spec.slots:
+            candidates = project(attr, event.observed_at, event.recorded_at, None)
+            current = next(
+                (
+                    row
+                    for row in candidates
+                    if row.scope_kind != "account" or row.scope_ref == account
+                ),
+                None,
+            )
+            if current is not None:
+                values[attr] = current.value
         for agent in dto.Agent:
             action = dto.Action(
                 id=identifier
@@ -73,6 +89,8 @@ class SQLiteCascade:
                 uses=list(spec.slots),
                 reason="Recurring delivery scheduled",
                 cause_event_id=event.id,
+                scope_kind="account" if account_bound else None,
+                scope_ref=account if account_bound else None,
             )
             self._operations.save_action(
                 ActionRevision(action, agent, values),
@@ -92,22 +110,32 @@ class SQLiteCascade:
     ) -> tuple[set[str], set[str]]:
         observed = cause.provenance.observed_at
 
-        def shielded(attribute: str) -> bool:
-            return any(
-                root.observed_at > observed
-                and root.basis in {"stated", "verified", "system_record"}
-                and self.order_action(root.event_id) is None
+        @cache
+        def unshielded_scopes(attribute: str) -> tuple[tuple[ScopeKind, str | None], ...]:
+            scopes = tuple(
+                (kind, cause.slot.scope_ref if kind == cause.slot.scope_kind else None)
+                for kind in self._registry.attributes[attribute].scope_kinds
+            )
+            newer = {
+                (belief.scope_kind, belief.scope_ref)
                 for belief in project(attribute, event.recorded_at, event.recorded_at, event.id)
                 if belief.state not in _INACTIVE
-                for root in belief.roots
-            )
+                and (belief.scope_kind, belief.scope_ref) in scopes
+                and any(
+                    root.observed_at > observed
+                    and root.basis in {"stated", "verified", "system_record"}
+                    and self.order_action(root.event_id) is None
+                    for root in belief.roots
+                )
+            }
+            return tuple(scope for scope in scopes if scope not in newer)
 
         marked = cascade(
             self._registry.attributes,
             cause.slot.attribute,
             change,
             country_changed=country_changed,
-            shielded=shielded,
+            shielded=lambda attribute: not unshielded_scopes(attribute),
             max_depth=self._registry.parameters.cascade_max_depth,
         )
         if not marked:
@@ -115,9 +143,7 @@ class SQLiteCascade:
         reason = f"{cause.slot.attribute} {change.replace('_', ' ')} in {event.id}"
         with self._db.connection() as connection:
             for attribute, depth in marked.items():
-                spec = self._registry.attributes[attribute]
-                for scope in spec.scope_kinds:
-                    ref = cause.slot.scope_ref if scope == cause.slot.scope_kind else None
+                for scope, ref in unshielded_scopes(attribute):
                     invalidation_id = uuid5(
                         NAMESPACE_URL, f"{cause.claim_id}/{attribute}/{scope}"
                     ).hex

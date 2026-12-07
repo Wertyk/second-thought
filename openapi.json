@@ -647,7 +647,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Omit to infer the account. Send null to choose the default account."
           },
           "agents": {
             "items": {
@@ -3899,8 +3900,16 @@
             "type": "string"
           },
           "scope_options": {
+            "description": "Available references, including null for the default account.",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Scope Options",
             "type": "array"

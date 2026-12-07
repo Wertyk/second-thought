@@ -445,52 +445,58 @@ test("uses the chosen account for a clarified refund", async ({ page }, {
   const refund = meta.suggestions?.find(({ id }) => id === "T2");
   if (!refund) throw new Error("Missing the refund demo turn");
 
-  for (const [ref, tier] of [
-    ["north", "gold"],
-    ["south", "silver"],
-  ]) {
-    const event = await page.request.post("/api/events", {
-      data: {
-        subject: refund.subject,
-        channel: "lookup_loyalty",
-        who: "system:loyalty",
-        verified: true,
-        fields: { loyalty_tier: tier },
-        purposes: ["support"],
-        meta: { scope: { kind: "account", ref } },
-      },
-    });
-    expect(event.ok()).toBe(true);
-  }
+  const verified = await page.request.post("/api/verify/lookup_loyalty", {
+    data: { subject: refund.subject },
+  });
+  expect(verified.ok()).toBe(true);
+  expect((await verified.json()).record.value).toBe("Silver");
+  const event = await page.request.post("/api/events", {
+    data: {
+      subject: refund.subject,
+      channel: "lookup_loyalty",
+      who: "system:loyalty",
+      verified: true,
+      fields: { loyalty_tier: "gold" },
+      purposes: ["support"],
+      meta: { scope: { kind: "account", ref: "north" } },
+    },
+  });
+  expect(event.ok()).toBe(true);
 
   await page.goto(`/c/${refund.subject}`);
-  await page.getByRole("button", { name: refund.text, exact: true }).click();
+  const suggestion = page.getByRole("button", {
+    name: refund.text,
+    exact: true,
+  });
   const choice = page.getByRole("combobox", { name: "Choose account" });
-  await expect(choice).toBeVisible();
-  await choice.selectOption("north");
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (res) =>
-        new URL(res.url()).pathname === "/api/chat/turn" &&
-        res.request().method() === "POST",
-    ),
-    page.getByRole("button", { name: "Use reference" }).click(),
-  ]);
-  expect(response.ok()).toBe(true);
-  expect(response.request().postDataJSON()).toMatchObject({
-    text: refund.text,
-    account_ref: "north",
-  });
-  const result: Schema["ChatTurnResponse"] = await response.json();
-  expect(result.second_thought?.receipt).toMatchObject({
-    account_ref: "north",
-    relied_on: [
-      expect.objectContaining({
-        scope_kind: "account",
-        scope_ref: "north",
-        value: "gold",
-      }),
-    ],
-  });
-  await expect(choice).toHaveCount(0);
+  for (const [label, ref, tier, action] of [
+    ["Default account", null, "silver", "refund.standard"],
+    ["north", "north", "gold", "refund.instant_no_photo"],
+  ] as const) {
+    await suggestion.click();
+    await expect(choice).toBeVisible();
+    await choice.selectOption({ label });
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          new URL(res.url()).pathname === "/api/chat/turn" &&
+          res.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: "Use reference" }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({
+      text: refund.text,
+      account_ref: ref,
+    });
+    const result: Schema["ChatTurnResponse"] = await response.json();
+    expect(result.second_thought?.decision).toMatchObject({
+      kind: "ACT",
+      action,
+    });
+    const reliedOn = result.second_thought?.receipt.relied_on;
+    expect(reliedOn).toMatchObject([{ scope_kind: "account", value: tier }]);
+    expect(reliedOn?.[0]?.scope_ref ?? null).toBe(ref);
+    await expect(choice).toHaveCount(0);
+  }
 });

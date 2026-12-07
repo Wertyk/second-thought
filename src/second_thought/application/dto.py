@@ -1,9 +1,18 @@
 """Public use-case contracts shared by HTTP, the demo and evaluation."""
 
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, cast
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from second_thought.domain.model.registry import ScopeKind
 
@@ -393,8 +402,18 @@ class ChatTurnRequest(Contract):
     channel: NonEmpty
     agents: list[Agent] = Field(min_length=1)
     purpose: Purpose | None = None
-    account_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
+    account_ref: NonEmpty | None = Field(
+        default=None,
+        description="Omit to infer the account. Send null to choose the default account.",
+    )
     household_ref: NonEmpty | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, JsonValue]:
+        data = cast("dict[str, JsonValue]", handler(self))
+        if "account_ref" not in self.model_fields_set:
+            data.pop("account_ref", None)
+        return data
 
 
 class TurnResult(Contract):
@@ -403,7 +422,11 @@ class TurnResult(Contract):
     receipt: RelianceReceipt
     graph_delta: GraphDelta
     forget_preview: ForgetPreview | None = None
-    scope_options: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    scope_options: list[str | None] = Field(
+        default_factory=list,
+        description="Available references, including null for the default account.",
+        exclude_if=lambda value: not value,
+    )
     verification_requested: bool | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

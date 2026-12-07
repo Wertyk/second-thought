@@ -39,7 +39,7 @@ class GateRequest:
     blocked: Mapping[str, str] = field(default_factory=dict)
     since: Mapping[str, datetime] = field(default_factory=dict)
     baseline: bool = False
-    scope_refs: Mapping[ScopeKind, str] = field(default_factory=dict)
+    scope_refs: Mapping[ScopeKind, str | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,10 +80,10 @@ def factual(rows: Sequence[dto.ReliedOn]) -> list[dto.ReliedOn]:
     return [row for row in active(rows) if all(flag.code != "announced" for flag in row.flags)]
 
 
-def account_ref(rows: Sequence[dto.ReliedOn], refs: Mapping[ScopeKind, str]) -> str | None:
-    return refs.get("account") or next(
-        (row.scope_ref for row in active(rows) if row.scope_kind == "account"), None
-    )
+def account_ref(rows: Sequence[dto.ReliedOn], refs: Mapping[ScopeKind, str | None]) -> str | None:
+    if "account" in refs:
+        return refs["account"]
+    return next((row.scope_ref for row in active(rows) if row.scope_kind == "account"), None)
 
 
 def lookup_snapshot(
@@ -171,7 +171,7 @@ class DecideAction:
         action: str,
         subject: str,
         candidates: Mapping[str, Sequence[T]],
-        refs: Mapping[ScopeKind, str],
+        refs: Mapping[ScopeKind, str | None],
     ) -> tuple[dict[str, list[T]], ScopeKind | None]:
         selected = {slot: list(rows) for slot, rows in candidates.items()}
         for slot in self._registry.actions[action].slots:
@@ -183,11 +183,12 @@ class DecideAction:
             resolved: dict[ScopeKind, str | None] = {}
             for kind in scoped:
                 ref = refs.get(kind)
-                if ref is None:
+                if kind not in refs:
                     available_refs = {
                         row.scope_ref
                         for row in active(rows)
-                        if row.scope_kind == kind and row.scope_ref is not None
+                        if row.scope_kind == kind
+                        and (kind == "account" or row.scope_ref is not None)
                     }
                     if len(available_refs) > 1:
                         return {}, kind
@@ -384,7 +385,8 @@ class DecideAction:
 
     def _lookup_problem(self, tool: dto.LookupTool, request: GateRequest, slot: str) -> str | None:
         explicit = any(
-            kind in request.scope_refs for kind in self._registry.attributes[slot].scope_kinds
+            request.scope_refs.get(kind) is not None
+            for kind in self._registry.attributes[slot].scope_kinds
         )
         scoped_evidence = any(
             row.scope_kind in ACTION_SCOPE_KINDS and row.scope_ref is not None

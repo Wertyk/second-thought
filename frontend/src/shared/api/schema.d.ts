@@ -732,6 +732,7 @@ export interface components {
         };
         /** ChatTurnRequest */
         ChatTurnRequest: {
+            /** @description Omit to infer the account. Send null to choose the default account. */
             account_ref?: components["schemas"]["NonEmpty"] | null;
             /** Agents */
             agents: components["schemas"]["Agent"][];
@@ -1755,8 +1756,11 @@ export interface components {
             receipt: components["schemas"]["RelianceReceipt"];
             /** Reply */
             reply: string;
-            /** Scope Options */
-            scope_options?: string[];
+            /**
+             * Scope Options
+             * @description Available references, including null for the default account.
+             */
+            scope_options?: (string | null)[];
             /** Verification Requested */
             verification_requested?: boolean | null;
         };

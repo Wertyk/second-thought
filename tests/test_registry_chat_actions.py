@@ -177,8 +177,8 @@ def _record_scoped_evidence(
     ).raise_for_status()
 
 
-def _http_turn(client: TestClient, action: str, **refs: str) -> dto.TurnResult:
-    body = {**_request(action).model_dump(mode="json"), **refs}
+def _http_turn(client: TestClient, action: str, **refs: str | None) -> dto.TurnResult:
+    body = {**_request(action).model_dump(mode="json", exclude_unset=True), **refs}
     result = client.post("/api/chat/turn", json=body)
     actual = dto.ChatTurnResponse.model_validate(result.raise_for_status().json())
     assert actual.second_thought is not None
@@ -202,7 +202,7 @@ def test_http_action_uses_available_evidence_when_scope_is_omitted(
         assert empty.decision.kind not in {dto.DecisionKind.ACT, dto.DecisionKind.ACT_DESPITE_DOUBT}
         assert not empty.receipt.relied_on
 
-        if ref is not None:
+        if kind == "household" and ref is not None:
             _record_scoped_evidence(client, action, kind, None, "Unscoped evidence")
         value = "Morgan Example" if kind == "household" else "billing-credit-amber"
         _record_scoped_evidence(client, action, kind, ref, value)
@@ -213,6 +213,68 @@ def test_http_action_uses_available_evidence_when_scope_is_omitted(
         assert (row.scope_kind, row.scope_ref, row.value) == (kind, ref, value)
         saved = client.get(f"/api/receipts/{actual.receipt.id}").raise_for_status().json()
         assert saved["relied_on"][0].get("scope_ref") == ref
+
+
+def test_http_null_account_reference_selects_the_default_account(local_model: None) -> None:
+    with TestClient(create_app(engine_mode="real")) as client:
+        _record_scoped_evidence(client, "issue_refund", "account", None, "default-credit")
+        _record_scoped_evidence(client, "issue_refund", "account", "north", "north-credit")
+        prompt = _http_turn(client, "issue_refund")
+        assert prompt.scope_options == [None, "north"]
+        resolved = _http_turn(client, "issue_refund", account_ref=None)
+        assert resolved.decision.kind == dto.DecisionKind.ACT
+        (row,) = resolved.receipt.relied_on
+        assert (row.scope_kind, row.scope_ref, row.value) == ("account", None, "default-credit")
+
+
+def test_newer_north_destination_cannot_shield_south_refund(
+    local_model: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DEMO_NOW", "2026-12-06T09:00:00+03:00")
+
+    def south_refund(*, add_north: bool) -> tuple[dto.ReliedOn, dto.Decision]:
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / ("with-north" if add_north else "south")))
+        with TestClient(create_app(engine_mode="real")) as client:
+            evidence = [
+                ("south", "payment_method", "initial-method", "2026-12-01T09:00:00+03:00"),
+                ("south", "refund_destination", "south-credit", "2026-12-01T09:00:00+03:00"),
+            ]
+            if add_north:
+                evidence.append(
+                    ("north", "refund_destination", "north-credit", "2026-12-05T09:00:00+03:00")
+                )
+            evidence.append(
+                ("south", "payment_method", "updated-method", "2026-12-03T09:00:00+03:00")
+            )
+            for ref, attribute, value, observed_at in evidence:
+                client.post(
+                    "/api/events",
+                    json={
+                        "subject": _SUBJECT,
+                        "channel": "lookup_bank",
+                        "who": "system:verify",
+                        "observed_at": observed_at,
+                        "verified": True,
+                        "fields": {attribute: value},
+                        "meta": {"scope": {"kind": "account", "ref": ref}},
+                        "purposes": ["payments"],
+                    },
+                ).raise_for_status()
+            turn = _http_turn(client, "issue_refund", account_ref="south")
+            (row,) = turn.receipt.relied_on
+            assert (row.scope_kind, row.scope_ref, row.value) == (
+                "account",
+                "south",
+                "south-credit",
+            )
+            return row, turn.decision
+
+    control, control_decision = south_refund(add_north=False)
+    assert control.state == dto.BeliefState.STALE
+    assert control_decision.kind == dto.DecisionKind.ESCALATE
+    extra, extra_decision = south_refund(add_north=True)
+    assert (extra.state, extra.p, extra.gate) == (control.state, control.p, control.gate)
+    assert extra_decision == control_decision
 
 
 @pytest.mark.parametrize(

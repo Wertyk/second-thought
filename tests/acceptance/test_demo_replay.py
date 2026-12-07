@@ -228,3 +228,57 @@ def test_native_demo_ignores_dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         assert runtime.embed_probe is None
     finally:
         runtime.close()
+
+
+def test_t2_requires_a_choice_between_default_silver_and_north_gold(
+    replay_engine: LedgerEngine, scenarios: ScenarioSet
+) -> None:
+    engine = replay_engine
+    engine.import_events(scenarios.imports)
+    turn = next(turn for turn in scenarios.turns if turn.id == "T2")
+    layla = turn.request.subject
+    engine.clock(dto.ClockRequest(now=turn.observed_at))
+    engine.verify(dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla))
+    engine.set_sor(
+        dto.SoRRecord(
+            tool=dto.LookupTool.LOYALTY,
+            subject=layla,
+            attribute="loyalty_tier",
+            value="Gold",
+            account_ref="north",
+        )
+    )
+    engine.verify(dto.LookupTool.LOYALTY, dto.VerifyRequest(subject=layla, account_ref="north"))
+    assert {
+        (row.scope_ref, row.value)
+        for row in engine.belief(layla, "loyalty_tier").candidates
+        if row.state == dto.BeliefState.KNOWN
+    } == {(None, "silver"), ("north", "gold")}
+
+    assert "account_ref" not in turn.request.model_dump()
+    before = engine.actions(layla)
+    ambiguous = engine.chat_turn(turn.request).second_thought
+    assert ambiguous is not None
+    assert ambiguous.decision.kind == dto.DecisionKind.ASK
+    assert ambiguous.decision.reason_code == "account_scope_required"
+    assert ambiguous.scope_options == [None, "north"]
+    assert not ambiguous.receipt.relied_on
+    assert engine.actions(layla) == before
+
+    for ref, tier, kind in (
+        (None, "silver", "refund.standard"),
+        ("north", "gold", "refund.instant_no_photo"),
+    ):
+        chosen = turn.request.model_copy(update={"account_ref": ref})
+        assert chosen.model_dump()["account_ref"] == ref
+        resolved = _second_thought(
+            engine, dto.ChatTurnRequest.model_validate_json(chosen.model_dump_json())
+        )
+        assert resolved.decision.kind == dto.DecisionKind.ACT
+        assert resolved.decision.action == kind
+        (row,) = resolved.receipt.relied_on
+        assert (row.scope_kind, row.scope_ref, row.value) == ("account", ref, tier)
+        assert any(
+            (action.kind, action.scope_kind, action.scope_ref) == (kind, "account", ref)
+            for action in engine.actions(layla).actions
+        )
