@@ -4,11 +4,11 @@
 Second Thought gives agents an evidence ledger that tracks where beliefs came from, what they depend on, and what must be forgotten.\
 When evidence changes, the agent can pause a delivery, verify a refund, or explain what it removed.
 
-## Live demo, video and GIF
+## Live demo, video and slides
 
 - Live demo — TBD (filled at submission)
-- Video — TBD (filled at submission)
-- GIF — TBD (filled at submission)
+- Video — [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles. An online link is added at submission.
+- Slides — [PDF](second-thought-deck.pdf) · [PowerPoint with the video on the last slide](second-thought-deck.pptx)
 
 The SPA opens on a synthetic customer case file. Exhibit A shows the current delivery belief, the evidence that changed it, and any paused delivery. The landing page also shows published evaluation counts. Chat compares the two agents side by side, with a reliance receipt for Second Thought and an action log for each agent. The inspector groups beliefs with their sources and purpose controls. The ledger shows observation and recording time, and the graph slider replays how evidence and actions changed. Shredded records link to signed receipts with leak-probe results. Calibration compares reliability on matched data, and About shows the write, retrieval and forget paths as ordered steps.
 
@@ -29,6 +29,8 @@ An unverified Gold loyalty claim shows up in an email, synced records, a summary
 ### Verifiable forgetting
 
 A customer asks the agent to forget a health fact and stop using health data for recommendations. The agent removes the fact and its derived copies, then runs the same leak questions used before erasure as a positive control. A signed receipt records the erasure counts, probe results and limits of the check. [Forgetting acceptance test](tests/acceptance/test_hero_forget.py)
+
+![A signed forget receipt: erasure counts, the erasure cascade and twelve leak probes, with 0 of 12 leaked for Second Thought against 9 of 12 for the positive control and 10 of 12 for typical memory](docs/img/forgetting.png)
 
 ## The memory model
 
