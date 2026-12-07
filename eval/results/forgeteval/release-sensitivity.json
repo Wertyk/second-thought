@@ -1,6 +1,6 @@
 {
   "dirty": false,
-  "git_sha": "28fe0119da000920a8da2cc570108e05390f532b",
+  "git_sha": "4695607c4ce133a08491f506bdf5e6d387864489",
   "lethe_sha": "b6053b7bdacc78a91b9ea4bb25f32edad278c495",
   "paraphrase": "all profile information about <entity>",
   "policies": {
@@ -22,5 +22,5 @@
     "amnesia_many_facts",
     "amnesia_multi"
   ],
-  "source_tree_sha256": "05c0159d1107e83c2c6290e67f2bd12a260bb110583d9447883abfa7048b8b30"
+  "source_tree_sha256": "28f52a14eda1baf5044b479361a53e8371568c9f31ad3105ac9044494f23c307"
 }

@@ -213,7 +213,7 @@ Naive uses last-write-wins slot lookup with no embedder. The plan's vector top-k
 | fail | 75 | 17 | 11 |
 | pending | 0 | 0 | 0 |
 
-[dev-20261206T210338Z-be3afde0](eval/results/own/dev-20261206T210338Z-be3afde0.json)
+[dev-20261207T101610Z-6875f89d](eval/results/own/dev-20261207T101610Z-6875f89d.json)
 
 ### Held-out original
 
@@ -312,7 +312,7 @@ Judge audit (complete, 144 items). DeepSeek vs human 140/144 (κ 0.931). Publish
 
 Both policies ingest raw transcript turns. Second Thought extracts claims and dependency rules through the model boundary.
 
-[Run artifact and usage](eval/results/meme/dev-20261206T210426Z-e69e62ae.json)
+[Run artifact and usage](eval/results/meme/dev-20261207T101637Z-f8e3f63d.json)
 
 #### Ablation — oracle ingestion (gold annotations)
 
@@ -333,7 +333,7 @@ Chat usage was 0 live attempts, 1,116 replay hits, and 0 live tokens at an estim
 
 Both policies receive the same gold annotations and transcript turns. This ablation measures reasoning with supplied structure.
 
-[Run artifact and usage](eval/results/meme/oracle/dev-20261206T210453Z-9a247e28.json)
+[Run artifact and usage](eval/results/meme/oracle/dev-20261207T101703Z-19c86c0a.json)
 <!-- MEME:END -->
 
 ### ForgetEval
@@ -374,7 +374,7 @@ The template cases purge_api_key and purge_many_similar request a prefix of the 
 
 For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/385 for Lethe with its own mutation-time model hook under the authors' configuration. [Control-Plane Placement Shapes Forgetting](https://arxiv.org/abs/2606.15903)
 
-[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261206T210829Z-3ba6a4ba.json)
+[Family and category scores, case outcomes, and usage](eval/results/forgeteval/dev-20261207T102045Z-9dd09929.json)
 <!-- FORGETEVAL:END -->
 
 ## Where it breaks
