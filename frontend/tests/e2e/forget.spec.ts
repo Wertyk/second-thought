@@ -38,6 +38,7 @@ test("a real engine previews, erases, and verifies a disclosure", async ({
   expect(receipt.leak_probe).toMatchObject({
     status: "passed",
     total: 12,
+    baseline_leaked: 10,
     leaked: 0,
     positive_control: 9,
   });

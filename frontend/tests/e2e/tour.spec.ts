@@ -117,7 +117,7 @@ test("walks all six guided steps and resumes mid-tour after reload", async ({
   ).toBeVisible();
   await expect(
     table.getByRole("columnheader", { name: /^Positive control/ }),
-  ).toContainText(`${real ? 8 : 12}/12 leaked`);
+  ).toContainText(`${real ? 9 : 12}/12 leaked`);
   await expect(
     table.getByRole("row", { name: /Storage byte scan/ }),
   ).toContainText("0 hits");

@@ -110,7 +110,7 @@ test("presents the six demo steps hands-free and finishes within the timeline pl
   ).toBeVisible();
   await expect(
     probes.getByRole("columnheader", { name: /^Positive control/ }),
-  ).toContainText(`${real ? 8 : 12}/12 leaked`);
+  ).toContainText(`${real ? 9 : 12}/12 leaked`);
   await expect(
     probes.getByRole("row", { name: /Storage byte scan/ }),
   ).toContainText("0 hits");

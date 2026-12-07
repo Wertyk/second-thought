@@ -21,6 +21,9 @@ export default defineConfig({
   },
   build: {
     manifest: true,
+    // The public CSP only allows same-origin fonts.
+    assetsInlineLimit: (filePath) =>
+      /\.(?:woff2?|ttf|otf|ttc|otc|eot)$/i.test(filePath) ? false : undefined,
     rolldownOptions: {
       output: {
         codeSplitting: {

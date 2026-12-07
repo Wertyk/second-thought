@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -35,6 +35,20 @@ test("the production build ships the full license of each bundled font", () => {
       expected,
     );
   }
+});
+
+test("production CSS does not inline fonts as data URLs", () => {
+  const stylesheets = globSync("**/*.css", { cwd: dist });
+  expect(stylesheets.length).toBeGreaterThan(0);
+
+  const dataFontUrl =
+    /\burl\(\s*["']?data:(?:font\/|application\/(?:x-)?font)/i;
+  const dataFontFace = /@font-face\s*\{[^}]*\burl\(\s*["']?data:/i;
+  const stylesheetsWithInlineFonts = stylesheets.filter((file) => {
+    const css = readFileSync(join(dist, file), "utf8");
+    return dataFontUrl.test(css) || dataFontFace.test(css);
+  });
+  expect(stylesheetsWithInlineFonts).toEqual([]);
 });
 
 test("production HTML loads same-origin assets and has no inline scripts", () => {
