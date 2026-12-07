@@ -1,7 +1,8 @@
 """Connection and transaction management for the ledger."""
 
 import sqlite3
-from collections.abc import Generator
+from collections import defaultdict
+from collections.abc import Generator, Sequence
 from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_UNKNOWN_ACTIVATION = 2**63 - 1
 _PRAGMAS = """
 PRAGMA busy_timeout = 5000;
 PRAGMA synchronous = NORMAL;
@@ -65,10 +67,7 @@ class SQLiteDatabase:
                 _migrate_judgments(connection)
             # Outcomes already retain per-resolution attribution for older ledgers.
             connection.execute("DROP TABLE IF EXISTS source_reliability")
-            if not connection.execute(
-                "SELECT 1 FROM pragma_table_info('claims') WHERE name = 'activated_at'"
-            ).fetchone():
-                _migrate_consent_activations(connection)
+            _migrate_consent(connection)
             if not connection.execute(
                 "SELECT 1 FROM pragma_table_info('invalidations') WHERE name = 'cause_event_id'"
             ).fetchone():
@@ -121,22 +120,108 @@ class SQLiteDatabase:
                 self._active.reset(token)
 
 
-def _migrate_consent_activations(connection: sqlite3.Connection) -> None:
+def _migrate_consent(connection: sqlite3.Connection) -> None:
+    has_activations = connection.execute(
+        "SELECT 1 FROM pragma_table_info('claims') WHERE name = 'activated_at'"
+    ).fetchone()
+    has_effective_times = connection.execute(
+        "SELECT 1 FROM pragma_table_info('tombstone_exceptions') WHERE name = 'effective_at'"
+    ).fetchone()
+    if has_activations and has_effective_times:
+        return
+    grants: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for subject, attribute, issued_at in connection.execute(
+        """SELECT body_json ->> '$.subject', body_json ->> '$.request.target',
+            body_json ->> '$.issued_at' FROM receipts WHERE signature <> ''
+        AND body_json ->> '$.operation' = 'consent'
+        AND body_json ->> '$.erased.claims_deleted' = 0"""
+    ):
+        if not isinstance(issued_at, str):
+            continue
+        try:
+            issued = datetime.fromisoformat(issued_at)
+        except ValueError:
+            continue
+        if issued.utcoffset() is not None:
+            grants[subject, attribute].append(to_millis(issued))
+    for times in grants.values():
+        times.sort()
+    if not has_activations:
+        _migrate_consent_activations(connection, grants)
+    if not has_effective_times:
+        _migrate_tombstone_exceptions(connection, grants)
+
+
+def _migrate_consent_activations(
+    connection: sqlite3.Connection, grants: dict[tuple[str, str], list[int]]
+) -> None:
     connection.execute("ALTER TABLE claims ADD COLUMN activated_at INTEGER")
-    # Legacy receipts identify the subject and attribute. The latest matching grant is
-    # a safe cutoff when multiple receipts could correspond to the same claim.
-    connection.execute(
-        """UPDATE claims AS c SET activated_at = coalesce((
-            SELECT max(CAST(round(unixepoch(body_json ->> '$.issued_at', 'subsec') * 1000)
-                AS INTEGER)) AS granted_at
-            FROM receipts WHERE signature <> ''
-            AND body_json ->> '$.operation' = 'consent'
-            AND body_json ->> '$.erased.claims_deleted' = 0
-            AND body_json ->> '$.subject' = c.subject_id
-            AND body_json ->> '$.request.target' = c.attribute
-            HAVING granted_at >= c.recorded_at
-        ), 9223372036854775807)
-        WHERE c.claim_id IN (SELECT claim_id FROM consent_requests WHERE status = 'allowed')"""
+    requests: dict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
+    for subject, attribute, claim_id, requested_at in connection.execute(
+        """SELECT c.subject_id, c.attribute, c.claim_id, q.recorded_at
+        FROM consent_requests q JOIN claims c USING (claim_id)
+        WHERE q.status = 'allowed' ORDER BY q.recorded_at"""
+    ):
+        requests[subject, attribute].append((claim_id, requested_at))
+    for slot, entries in requests.items():
+        connection.executemany(
+            "UPDATE claims SET activated_at = ? WHERE claim_id = ?",
+            _legacy_activations(entries, grants.get(slot, [])),
+        )
+
+
+def _legacy_activations(
+    requests: Sequence[tuple[str, int]], grants: Sequence[int]
+) -> Generator[tuple[int, str]]:
+    # Erased requests can leave unmatched receipts. Delay visibility to the latest
+    # possible grant, or keep the claim hidden when no qualifying receipt survives.
+    latest = grants[-1] if grants else _UNKNOWN_ACTIVATION
+    if len(grants) != len(requests) or any(
+        requested > grant for (_, requested), grant in zip(requests, grants, strict=True)
+    ):
+        for claim_id, requested in requests:
+            yield (latest if latest >= requested else _UNKNOWN_ACTIVATION), claim_id
+        return
+
+    # A grant before the next request closes this group: every grant so far must
+    # belong to a request already present. Within an overlapping group the receipt
+    # does not name the request, so use the group's latest possible activation.
+    for index in reversed(range(len(requests))):
+        if index + 1 == len(requests) or grants[index] < requests[index + 1][1]:
+            latest = grants[index]
+        yield latest, requests[index][0]
+
+
+def _migrate_tombstone_exceptions(
+    connection: sqlite3.Connection, grants: dict[tuple[str, str], list[int]]
+) -> None:
+    connection.execute("ALTER TABLE tombstone_exceptions ADD COLUMN effective_at INTEGER")
+    exceptions = connection.execute(
+        """SELECT x.tombstone_id, x.attribute, x.value_key, t.subject_id,
+            min(c.activated_at) AS known_activation
+        FROM tombstone_exceptions x JOIN tombstones t USING (tombstone_id)
+        LEFT JOIN consent_requests q ON q.tombstone_id = x.tombstone_id AND q.status = 'allowed'
+        LEFT JOIN claims c ON c.claim_id = q.claim_id AND c.attribute = x.attribute
+            AND c.value_key = x.value_key AND c.activated_at < ?
+        GROUP BY x.tombstone_id, x.attribute, x.value_key, t.subject_id""",
+        (_UNKNOWN_ACTIVATION,),
+    ).fetchall()
+    # A grant can also except older matching tombstones other than the one the
+    # request names. Those exceptions can safely start at the latest matching receipt.
+    connection.executemany(
+        """UPDATE tombstone_exceptions SET effective_at = ?
+        WHERE tombstone_id = ? AND attribute = ? AND value_key = ?""",
+        (
+            (
+                activation
+                if activation is not None
+                else max(grants.get((subject, attr), []), default=None),
+                tombstone,
+                attr,
+                value_key,
+            )
+            for tombstone, attr, value_key, subject, activation in exceptions
+        ),
     )
 
 

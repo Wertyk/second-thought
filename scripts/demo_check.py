@@ -1,4 +1,4 @@
-"""Run make demo in a clean tracked-tree copy, then walk its API tour."""
+"""Run make demo in a clean copy, then walk its API tour."""
 
 import os
 import shutil
@@ -6,6 +6,7 @@ import signal
 import socket
 import subprocess
 import tarfile
+from collections.abc import Iterable
 from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
@@ -19,6 +20,28 @@ from second_thought.infrastructure.llm.recording import check_replay_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_URL = "http://127.0.0.1:8080"
+_DEMO_INPUTS = (
+    "src",
+    "frontend",
+    "data",
+    "eval/results",
+    "pyproject.toml",
+    "uv.lock",
+    ".python-version",
+    "Makefile",
+    "README.md",
+    "LICENSE",
+)
+_LOCAL_DIRECTORIES = {
+    ".git",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "playwright-report",
+    "test-results",
+}
 
 
 def copy_tracked_tree(destination: Path) -> None:
@@ -42,29 +65,68 @@ def copy_tracked_tree(destination: Path) -> None:
 
 def copy_demo_worktree(destination: Path) -> None:
     """Make an isolated demo checkout for reviewing an uncommitted patch."""
-    roots = (
-        "src",
-        "frontend",
-        "data",
-        "eval/results",
-        "pyproject.toml",
-        "uv.lock",
-        ".python-version",
-        "Makefile",
-        "README.md",
-        "LICENSE",
-    )
     files = subprocess.check_output(  # noqa: S603
-        ("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots),  # noqa: S607
+        (  # noqa: S607
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *_DEMO_INPUTS,
+        ),
         cwd=ROOT,
     )
-    for name in set(os.fsdecode(files).split("\0")) - {""}:
-        path = Path(name)
-        source = ROOT / path
-        if _include(path) and source.is_file():
+    _copy_files(destination, (ROOT / name for name in set(os.fsdecode(files).split("\0")) - {""}))
+
+
+def _copy_archive(destination: Path) -> None:
+    for name in _DEMO_INPUTS:
+        source = ROOT / name
+        if source.is_symlink():
+            continue
+        if source.is_file():
+            _copy_files(destination, (source,))
+        else:
+            for directory, subdirs, files in source.walk():
+                subdirs[:] = [name for name in subdirs if name not in _LOCAL_DIRECTORIES]
+                _copy_files(destination, (directory / file for file in files))
+
+
+def _copy_files(destination: Path, sources: Iterable[Path]) -> None:
+    for source in sources:
+        path = source.relative_to(ROOT)
+        if _include(path) and not source.is_symlink() and source.is_file():
             target = destination / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+
+
+def _has_git_tree() -> bool:
+    if shutil.which("git") is None:
+        return False
+    result = subprocess.run(
+        ("git", "rev-parse", "--is-inside-work-tree"),  # noqa: S607
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def copy_demo(destination: Path) -> None:
+    if not _has_git_tree():
+        _copy_archive(destination)
+    elif os.environ.get("DEMO_CHECK_WORKTREE") == "1":
+        copy_demo_worktree(destination)
+    else:
+        copy_tracked_tree(destination)
+    try:
+        check_replay_manifest(destination / "data/fixtures")
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Clean-demo fixture validation failed. {error}") from None
 
 
 def _include(path: Path) -> bool:
@@ -110,14 +172,7 @@ def main() -> None:
     ):
         directory = Path(temporary)
         checkout = directory / "checkout"
-        if os.environ.get("DEMO_CHECK_WORKTREE") == "1":
-            copy_demo_worktree(checkout)
-        else:
-            copy_tracked_tree(checkout)
-        try:
-            check_replay_manifest(checkout / "data/fixtures")
-        except (OSError, ValueError) as error:
-            raise SystemExit(f"Clean-demo fixture validation failed. {error}") from None
+        copy_demo(checkout)
         guard.bind(("127.0.0.1", 0))
         env = {
             key: value
@@ -149,7 +204,7 @@ def main() -> None:
                 problems = replay_problems(log_file.read_text(encoding="utf-8").splitlines())
                 check(not problems, "Replay failures in clean demo:\n" + "\n".join(problems))
 
-    print(f"Clean-clone API tour passed in {monotonic() - start:.2f}s with 0 replay misses.")
+    print(f"Clean-copy API tour passed in {monotonic() - start:.2f}s with 0 replay misses.")
 
 
 if __name__ == "__main__":

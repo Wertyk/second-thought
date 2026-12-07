@@ -8,7 +8,7 @@ from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from os import getenv
 from pathlib import Path
 from secrets import token_bytes
@@ -91,6 +91,103 @@ def test_consent_grant_does_not_backdate_retelling(
         if surface == "search":
             engine.clock(dto.ClockRequest(now=t1))
         assert not visible(t1.isoformat())
+
+
+@pytest.mark.parametrize("write", ["rewound-ingest", "backdated-import", "legacy-exception"])
+def test_write_before_consent_grant_requires_its_own_consent(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    subject, attribute = "C-consent-write-history", "preferred_language"
+    fact = dto.EventRequest(subject=subject, channel="whatsapp", fields={attribute: "en"})
+    t1 = load_scenarios().demo_now + timedelta(minutes=1)
+    t2, t3 = t1 + timedelta(minutes=1), t1 + timedelta(minutes=2)
+    with TestClient(create_app(engine_mode="real")) as client:
+        client.get("/api/meta").raise_for_status()
+        engine = client.app.state.runtime.engine_for_session(client.cookies["st_sid"].split(".")[0])
+        assert isinstance(engine, LedgerEngine)
+        engine.ingest(fact)
+        engine.forget(subject, dto.ForgetRequest(target=attribute))
+        engine.clock(dto.ClockRequest(now=t1))
+        (pending,) = engine.ingest(fact).pending_consents
+        engine.clock(dto.ClockRequest(now=t3))
+        engine.consent(subject, pending.id, dto.ConsentRequest(allow=True))
+
+        if write == "legacy-exception":
+            path = engine.session_db_path()
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("ALTER TABLE tombstone_exceptions DROP COLUMN effective_at")
+            SQLiteDatabase(path)
+        if write == "rewound-ingest":
+            engine.clock(dto.ClockRequest(now=t2))
+            result = engine.ingest(fact)
+        else:
+            (result,) = engine.import_events([EventImport(fact, t2)]).results
+        assert result.claims == []
+        (new_pending,) = result.pending_consents
+        assert new_pending.id != pending.id
+        assert new_pending.requested_at == t2
+        assert _language_as_of(client, subject, t2) is None
+
+        # A grant at the rewound transaction time supersedes the future exception.
+        engine.clock(dto.ClockRequest(now=t2))
+        engine.consent(subject, new_pending.id, dto.ConsentRequest(allow=True))
+        assert _language_as_of(client, subject, t2) == "en"
+        assert engine.ingest(fact).pending_consents == []
+
+
+def _language_as_of(client: TestClient, subject: str, when: datetime) -> JsonValue:
+    result = client.get(
+        f"/api/subjects/{subject}/asof",
+        params={
+            "valid_at": when.isoformat(),
+            "tx_at": when.isoformat(),
+            "attribute": "preferred_language",
+        },
+    )
+    belief = dto.AsOfResponse.model_validate(result.raise_for_status().json()).belief
+    return belief.value if belief is not None else None
+
+
+@pytest.mark.parametrize("overlap", [False, True], ids=["unique", "ambiguous"])
+def test_legacy_consent_migration_pairs_grants_by_request_chronology(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, overlap: bool
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    subject, attribute = "C-legacy-consent-history", "preferred_language"
+    now = load_scenarios().demo_now
+    t1, t2, t3, t4 = (now + timedelta(minutes=i, microseconds=999) for i in range(1, 5))
+    english = dto.EventRequest(subject=subject, channel="whatsapp", fields={attribute: "en"})
+    french = english.model_copy(update={"fields": {attribute: "fr"}})
+    allow = dto.ConsentRequest(allow=True)
+    with TestClient(create_app(engine_mode="real")) as client:
+        client.get("/api/meta").raise_for_status()
+        engine = client.app.state.runtime.engine_for_session(client.cookies["st_sid"].split(".")[0])
+        assert isinstance(engine, LedgerEngine)
+        engine.ingest(english)
+        engine.forget(subject, dto.ForgetRequest(target=attribute))
+        engine.clock(dto.ClockRequest(now=t1))
+        (first,) = engine.ingest(english).pending_consents
+        second = None
+        if overlap:
+            (second,) = engine.ingest(french).pending_consents
+        engine.clock(dto.ClockRequest(now=t2))
+        engine.consent(subject, first.id, allow)
+        if second is None:
+            engine.clock(dto.ClockRequest(now=t3))
+            (second,) = engine.ingest(french).pending_consents
+        engine.clock(dto.ClockRequest(now=t4))
+        engine.consent(subject, second.id, allow)
+        times = (t1, t2, t3, t4)
+        before = [_language_as_of(client, subject, instant) for instant in times]
+        assert before[:3] == [None, "en", "en"]
+        path = engine.session_db_path()
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("ALTER TABLE claims DROP COLUMN activated_at")
+        SQLiteDatabase(path)
+
+        after = [_language_as_of(client, subject, instant) for instant in times]
+        assert after == ([None, None, None, before[-1]] if overlap else before)
 
 
 @pytest.fixture

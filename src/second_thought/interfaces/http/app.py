@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
@@ -39,6 +39,10 @@ async def _public_headers(
     response = await call_next(request)
     response.headers.update(_PUBLIC_HEADERS)
     return response
+
+
+async def _public_server_error(_request: Request, _error: Exception) -> PlainTextResponse:
+    return PlainTextResponse("Internal Server Error", status_code=500, headers=_PUBLIC_HEADERS)
 
 
 async def _janitor(runtime: Runtime) -> None:
@@ -85,6 +89,7 @@ def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None
     app.middleware("http")(public_session)
     if runtime.public_demo:
         app.middleware("http")(_public_headers)
+        app.add_exception_handler(500, _public_server_error)
 
     @app.get("/healthz", response_model=dto.HealthResponse)
     async def healthz() -> dto.HealthResponse:

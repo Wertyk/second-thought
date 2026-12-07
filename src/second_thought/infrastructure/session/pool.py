@@ -60,7 +60,7 @@ class SessionPool:
         self._now = now
         self._lock = RLock()
         self._changed = Condition(self._lock)
-        self._starting: set[str] = set()
+        self._starting: dict[str, str | None] = {}
         self._startup_lock = RLock()
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._pending: OrderedDict[str, float] = OrderedDict()
@@ -127,14 +127,17 @@ class SessionPool:
             self._pending[sid] = now + self.ttl
             return sid
 
-    def _reserve(self, now: float, admit: Callable[[], bool] | None) -> None:
+    def _reserve(self, sid: str, now: float, admit: Callable[[], bool] | None) -> str | None:
         oldest = None
-        if len(self._sessions) + len(self._starting) >= self._cap:
+        evictions = self._starting.values()
+        if len(self._sessions) + sum(candidate is None for candidate in evictions) >= self._cap:
             oldest = next(
                 (
-                    session
+                    session.id
                     for session in self._sessions.values()
-                    if not session.requests and session.last_used <= now - self._recent
+                    if not session.requests
+                    and session.last_used <= now - self._recent
+                    and session.id not in evictions
                 ),
                 None,
             )
@@ -142,8 +145,8 @@ class SessionPool:
                 raise SessionCapacity
         if admit is not None and not admit():
             raise SessionAdmission
-        if oldest is not None:
-            self._drop(oldest)
+        self._starting[sid] = oldest
+        return oldest
 
     def _acquire(
         self, sid: str, *, issued: bool, create: bool, admit: Callable[[], bool] | None
@@ -151,7 +154,13 @@ class SessionPool:
         if _SESSION_ID.fullmatch(sid) is None:
             raise ValueError("Invalid session ID")
         with self._changed:
-            self._changed.wait_for(lambda: sid not in self._starting or self._closed)
+            # A reserved visitor can resume as soon as a failed replacement releases its slot.
+            self._changed.wait_for(
+                lambda: (
+                    self._closed
+                    or (sid not in self._starting and sid not in self._starting.values())
+                )
+            )
             if self._closed:
                 raise RuntimeError("The session pool is closed")
             self.reap()
@@ -163,21 +172,26 @@ class SessionPool:
                 raise SessionEnded
             if not create:
                 return None
-            self._reserve(self._now(), admit)
-            self._starting.add(sid)
+            oldest = self._reserve(sid, self._now(), admit)
         try:
             self.start()
             path, engine = self._new_pair(sid)
         except BaseException:
             with self._changed:
-                self._starting.remove(sid)
+                del self._starting[sid]
                 self._changed.notify_all()
             raise
         with self._changed:
-            self._pending.pop(sid, None)
-            self._starting.remove(sid)
-            session = self._sessions[sid] = Session(sid, path, engine, self._now(), requests=1)
+            del self._starting[sid]
             self._changed.notify_all()
+            try:
+                if oldest is not None:
+                    self._drop(self._sessions[oldest])
+            except OSError:
+                rmtree(path.parent, ignore_errors=True)
+                raise
+            self._pending.pop(sid, None)
+            session = self._sessions[sid] = Session(sid, path, engine, self._now(), requests=1)
             return session
 
     def _touch(self, session: Session) -> None:
@@ -230,7 +244,11 @@ class SessionPool:
             while self._pending and next(iter(self._pending.values())) <= cutoff + self.ttl:
                 self._pending.popitem(last=False)
             for session in list(self._sessions.values()):
-                if session.requests == 0 and session.last_used <= cutoff:
+                if (
+                    session.requests == 0
+                    and session.last_used <= cutoff
+                    and session.id not in self._starting.values()
+                ):
                     self._drop(session)
 
     @property

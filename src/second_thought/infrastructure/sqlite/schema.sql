@@ -383,6 +383,7 @@ CREATE TABLE IF NOT EXISTS tombstone_exceptions (
     tombstone_id TEXT NOT NULL REFERENCES tombstones(tombstone_id),
     attribute TEXT NOT NULL,
     value_key BLOB NOT NULL,
+    effective_at INTEGER,
     PRIMARY KEY (tombstone_id, attribute, value_key)
 ) STRICT;
 

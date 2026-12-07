@@ -380,6 +380,80 @@ def test_copy_reserves_capacity_without_blocking_existing_sessions(
         assert _ok(visitor.get("/readyz")).json()["active_sessions"] == 2
 
 
+@pytest.mark.parametrize("failure", [OSError, InvalidUnwrap], ids=["copy", "rekey"])
+def test_failed_replacement_preserves_the_existing_visitor(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
+) -> None:
+    monkeypatch.setenv("SESSION_CAP", "1")
+    monkeypatch.setenv("SESSION_RECENT_SECONDS", "15")
+    runtime = build_runtime("real", now=wall.now)
+    copy_seed = bootstrap.copy_seed
+    started, unblocked = Event(), Event()
+
+    def fail_copy(template: Path, path: Path, old_key: bytes, new_key: bytes) -> None:
+        started.set()
+        if not unblocked.wait(10):
+            raise TimeoutError("Test did not release the sandbox copy")
+        if failure is InvalidUnwrap:
+            copy_seed(template, path, bytes([old_key[0] ^ 1]) + old_key[1:], new_key)
+        raise failure("Synthetic sandbox copy failure")
+
+    with (
+        TestClient(create_app(runtime=runtime), raise_server_exceptions=False) as client,
+        ThreadPoolExecutor() as workers,
+    ):
+        graph = f"{_SUBJECT}/graph"
+        original = _ok(client.get(graph))
+        ledger = _path(runtime, original)
+        _ok(client.post("/api/events", json={**_NOTE, "event_id": "visitor-note"}))
+        wall.advance(timedelta(seconds=16))
+        with monkeypatch.context() as copy:
+            copy.setattr(bootstrap, "copy_seed", fail_copy)
+            replacing = workers.submit(client.get, graph, headers={"Cookie": ""})
+            try:
+                assert started.wait(5)
+                ready = _ok(workers.submit(client.get, "/readyz").result(timeout=3))
+                assert ready.json()["active_sessions"] == 1
+                denied = workers.submit(client.get, graph, headers={"Cookie": ""})
+                assert denied.result(timeout=3).status_code == 503
+            finally:
+                unblocked.set()
+            assert replacing.result(timeout=5).status_code == 500
+        assert _ok(client.get("/readyz")).json()["active_sessions"] == 1
+        assert list(ledger.parent.parent.glob("session-*")) == [ledger.parent]
+        assert _sid(_ok(client.get(graph))) == _sid(original)
+        with closing(sqlite3.connect(ledger)) as conn:
+            assert conn.execute(
+                "SELECT event_id FROM events WHERE event_id = 'visitor-note'"
+            ).fetchone() == ("visitor-note",)
+
+        wall.advance(timedelta(seconds=16))
+        replacement = _ok(client.get(graph, headers={"Cookie": ""}))
+        assert _sid(replacement) != _sid(original)
+        assert not ledger.parent.exists()
+        assert _ok(client.get("/readyz")).json()["active_sessions"] == 1
+
+
+def test_public_unhandled_storage_error_includes_browser_policy(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PUBLIC_DEMO", "true")
+    app = create_app(runtime=build_runtime("real", now=wall.now))
+    path = "/api/eval/results"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        success = _ok(client.get(path))
+
+        def unavailable() -> dto.EvalResultsResponse:
+            raise OSError("Synthetic artifact read failure")
+
+        monkeypatch.setattr(bootstrap, "read_api_results", unavailable)
+        response = client.get(path)
+        assert response.status_code == 500
+        assert response.text == "Internal Server Error"
+        for header in ("Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"):
+            assert response.headers[header] == success.headers[header]
+
+
 @pytest.mark.usefixtures("spa_index")
 def test_public_demo_disables_docs_and_sets_browser_policy(
     master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch

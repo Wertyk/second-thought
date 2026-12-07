@@ -120,7 +120,10 @@ class Tombstones:
         )
 
 
-def read_tombstones(conn: Connection, vault: FingerprintVault, subject: str) -> Tombstones:
+def read_tombstones(
+    conn: Connection, vault: FingerprintVault, subject: str, *, tx_at: datetime | None = None
+) -> Tombstones:
+    cutoff = to_millis(tx_at) if tx_at is not None else None
     return Tombstones(
         conn.execute(
             """SELECT * FROM tombstones
@@ -131,8 +134,9 @@ def read_tombstones(conn: Connection, vault: FingerprintVault, subject: str) -> 
             (row["tombstone_id"], row["attribute"], value_hmac(vault, row["value_key"]))
             for row in conn.execute(
                 """SELECT x.* FROM tombstone_exceptions x JOIN tombstones t USING (tombstone_id)
-                WHERE t.subject_id = ?""",
-                (subject,),
+                WHERE t.subject_id = ? AND x.effective_at IS NOT NULL
+                AND (? IS NULL OR x.effective_at <= ?)""",
+                (subject, cutoff, cutoff),
             )
         },
     )
@@ -308,7 +312,11 @@ class SQLitePrivacyPolicy:
         """Keep known forbidden payloads on the local extraction path."""
         if event.subject is None:
             return False
-        return bool(self._payload_matches(event.payload(), self._tombstones(event.subject))) or any(
+        return bool(
+            self._payload_matches(
+                event.payload(), self._tombstones(event.subject, event.recorded_at)
+            )
+        ) or any(
             (parent := self.ledger.get(ref)) is not None and parent.status == "shredded"
             for ref in event.parents
         )
@@ -320,9 +328,9 @@ class SQLitePrivacyPolicy:
         tombstones = self._tombstones(request.subject)
         return bool(self._payload_matches(request, Tombstones(tombstones.rows, set())))
 
-    def _tombstones(self, subject: str) -> Tombstones:
+    def _tombstones(self, subject: str, tx_at: datetime | None = None) -> Tombstones:
         with self.db.snapshot() as conn:
-            return read_tombstones(conn, self.vault, subject)
+            return read_tombstones(conn, self.vault, subject, tx_at=tx_at)
 
     def permits(self, subject: str, attribute: str, value: JsonValue, purpose: dto.Purpose) -> bool:
         spec = self.registry.attributes.get(attribute)
@@ -379,7 +387,7 @@ class SQLitePrivacyPolicy:
                 ClaimCandidate(attr, value)
                 for attr, (_, value) in self._payload_matches(
                     event.payload(),
-                    self._tombstones(event.subject),
+                    self._tombstones(event.subject, event.recorded_at),
                 ).items()
                 if value is not None and attr not in proposed and self._explicit(event, attr)
             ),
@@ -392,7 +400,7 @@ class SQLitePrivacyPolicy:
     ) -> tuple[LedgerEvent, Sequence[LedgerClaim]]:
         if event.subject is None:
             return event, claims
-        tombstones = self._tombstones(event.subject)
+        tombstones = self._tombstones(event.subject, event.recorded_at)
         matches = self._payload_matches(event.payload(), tombstones)
         tainted = any(
             (parent := self.ledger.get(ref)) is not None and parent.status == "shredded"
@@ -561,11 +569,16 @@ class SQLitePrivacyPolicy:
             pending = self._pending_dto(row)
             claim_id = row["claim_id"]
             if allow:
-                tombstones = self._tombstones(subject)
+                tombstones = self._tombstones(subject, now)
                 conn.executemany(
-                    "INSERT OR IGNORE INTO tombstone_exceptions VALUES (?, ?, ?)",
+                    """INSERT INTO tombstone_exceptions
+                    (tombstone_id, attribute, value_key, effective_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT (tombstone_id, attribute, value_key) DO UPDATE
+                    SET effective_at = excluded.effective_at
+                    WHERE effective_at IS NULL OR excluded.effective_at < effective_at""",
                     (
-                        (t["tombstone_id"], pending.attribute, row["value_key"])
+                        (t["tombstone_id"], pending.attribute, row["value_key"], to_millis(now))
                         for t in tombstones.rows
                         if tombstones.matches(
                             t,

@@ -1,5 +1,6 @@
 """Verify the README's executable examples and thesis word limit."""
 
+import ast
 import json
 import re
 import subprocess
@@ -20,6 +21,29 @@ def test_readme_two_year_thesis_fits_word_limit() -> None:
     )
     words = int(result.stdout)
     assert 0 < words <= 300, f"Two-year thesis has {words} words (limit 300)"
+
+
+def test_readme_failure_analysis_line_links_name_and_point_to_their_tests() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    checked = set()
+    for heading in ("Where it breaks", "What forget means here"):
+        start = readme.index(f"## {heading}\n")
+        section = readme[start:].split("\n## ", maxsplit=1)[0]
+        for label, source, line in re.findall(r"\[([^\]]+)\]\(([^ )]+)#L(\d+)\)", section):
+            test = label.strip("`")
+            file = ROOT / source
+            definitions = {
+                node.name: node.lineno
+                for node in ast.parse(file.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+            }
+            assert definitions.get(test) == int(line), (label, source, line)
+            checked.add(test)
+    assert {
+        "test_implicit_replay_requires_verbatim_evidence_before_invalidation",
+        "test_master_key_rotation_rewraps_live_keys_and_preserves_tombstones",
+        "test_address_keys_use_aliases_and_keep_street_and_unit_identity",
+    } <= checked
 
 
 def test_readme_failure_transcript_matches_replay() -> None:
