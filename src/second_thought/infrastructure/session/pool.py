@@ -12,7 +12,7 @@ from pathlib import Path
 from secrets import token_hex
 from shutil import rmtree
 from tempfile import mkdtemp
-from threading import RLock
+from threading import Condition, RLock
 from typing import BinaryIO
 
 from second_thought.application.use_cases.engine import Engine
@@ -23,6 +23,10 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 class SessionCapacity(Exception):
     """All sandbox slots are currently in use."""
+
+
+class SessionAdmission(Exception):
+    """The visitor IP has reached its sandbox creation budget."""
 
 
 class SessionEnded(Exception):
@@ -49,11 +53,14 @@ class SessionPool:
     ) -> None:
         self.ttl = settings.session_ttl_minutes * 60
         self._cap = settings.session_cap
+        self._recent = settings.session_recent_seconds
         self._root = settings.data_dir / "sandboxes"
         self._prepare = prepare
         self._create = create
         self._now = now
         self._lock = RLock()
+        self._changed = Condition(self._lock)
+        self._starting: set[str] = set()
         self._startup_lock = RLock()
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._pending: OrderedDict[str, float] = OrderedDict()
@@ -112,7 +119,7 @@ class SessionPool:
                 session = self._sessions.get(sid)
                 if session is not None and (session.requests or session.last_used > now - self.ttl):
                     return sid
-                if self._pending.get(sid, 0) > now:
+                if sid in self._starting or self._pending.get(sid, 0) > now:
                     return sid
             while len(self._pending) >= self._cap:
                 self._pending.popitem(last=False)
@@ -120,24 +127,57 @@ class SessionPool:
             self._pending[sid] = now + self.ttl
             return sid
 
-    def _get(self, sid: str, *, issued: bool = False) -> Session:
+    def _reserve(self, now: float, admit: Callable[[], bool] | None) -> None:
+        oldest = None
+        if len(self._sessions) + len(self._starting) >= self._cap:
+            oldest = next(
+                (
+                    session
+                    for session in self._sessions.values()
+                    if not session.requests and session.last_used <= now - self._recent
+                ),
+                None,
+            )
+            if oldest is None:
+                raise SessionCapacity
+        if admit is not None and not admit():
+            raise SessionAdmission
+        if oldest is not None:
+            self._drop(oldest)
+
+    def _acquire(
+        self, sid: str, *, issued: bool, create: bool, admit: Callable[[], bool] | None
+    ) -> Session | None:
         if _SESSION_ID.fullmatch(sid) is None:
             raise ValueError("Invalid session ID")
-        with self._lock:
-            now = self._now()
+        with self._changed:
+            self._changed.wait_for(lambda: sid not in self._starting or self._closed)
+            if self._closed:
+                raise RuntimeError("The session pool is closed")
             self.reap()
-            if (session := self._sessions.get(sid)) is None:
-                if issued and sid not in self._pending:
-                    raise SessionEnded
-                if len(self._sessions) >= self._cap:
-                    oldest = next((s for s in self._sessions.values() if s.requests == 0), None)
-                    if oldest is None:
-                        raise SessionCapacity
-                    self._drop(oldest)
-                path, engine = self._new_pair(sid)
-                self._pending.pop(sid, None)
-                session = self._sessions[sid] = Session(sid, path, engine, now)
-            self._touch(session)
+            if (session := self._sessions.get(sid)) is not None:
+                session.requests += 1
+                self._touch(session)
+                return session
+            if issued and sid not in self._pending:
+                raise SessionEnded
+            if not create:
+                return None
+            self._reserve(self._now(), admit)
+            self._starting.add(sid)
+        try:
+            self.start()
+            path, engine = self._new_pair(sid)
+        except BaseException:
+            with self._changed:
+                self._starting.remove(sid)
+                self._changed.notify_all()
+            raise
+        with self._changed:
+            self._pending.pop(sid, None)
+            self._starting.remove(sid)
+            session = self._sessions[sid] = Session(sid, path, engine, self._now(), requests=1)
+            self._changed.notify_all()
             return session
 
     def _touch(self, session: Session) -> None:
@@ -145,21 +185,29 @@ class SessionPool:
         self._sessions.move_to_end(session.id)
 
     @contextmanager
-    def lease(self, sid: str, *, issued: bool = False) -> Generator[Session]:
-        self.start()
-        with self._lock:
-            session = self._get(sid, issued=issued)
-            session.requests += 1
+    def lease(
+        self,
+        sid: str,
+        *,
+        issued: bool = False,
+        create: bool = True,
+        admit: Callable[[], bool] | None = None,
+    ) -> Generator[Session | None]:
+        session = self._acquire(sid, issued=issued, create=create, admit=admit)
         try:
             yield session
         finally:
-            with self._lock:
-                session.requests -= 1
-                self._touch(session)
+            if session is not None:
+                with self._changed:
+                    session.requests -= 1
+                    self._touch(session)
+                    if self._closed:
+                        self._changed.notify_all()
 
     def engine_for_session(self, sid: str) -> Engine:
-        self.start()
-        return self._get(sid).engine
+        with self.lease(sid) as session:
+            assert session is not None  # noqa: S101
+            return session.engine
 
     def reset(self, session: Session) -> Engine:
         # The request holds the session lock. Publish the new pair only after both files are ready.
@@ -192,10 +240,15 @@ class SessionPool:
             return len(self._sessions)
 
     def close(self) -> None:
-        with self._startup_lock, self._lock:
+        with self._changed:
             self._closed = True
+            self._changed.notify_all()
+            self._changed.wait_for(
+                lambda: not self._starting and not any(s.requests for s in self._sessions.values())
+            )
             self._sessions.clear()
             self._pending.clear()
+        with self._startup_lock:
             if self._directory is not None:
                 rmtree(self._directory)
                 self._directory = None
@@ -228,18 +281,33 @@ class RateLimits:
             True: (settings.chat_rate_per_session, settings.chat_rate_per_ip),
             False: (settings.write_rate_per_session, settings.write_rate_per_ip),
         }
-        self._hits: dict[tuple[bool, str, str], deque[float]] = {}
+        self._admission = settings.session_admission_per_ip
+        self._hits: dict[tuple[str, str, str], deque[float]] = {}
         self._lock = RLock()
 
     def allow(self, sid: str, ip: str, *, chat: bool, now: float, cost: int = 1) -> bool:
+        kind = "chat" if chat else "write"
+        return self._allow(
+            ((kind, "session", sid), (kind, "ip", ip)), self._limits[chat], now=now, cost=cost
+        )
+
+    def admit(self, ip: str, *, now: float) -> bool:
+        return self._allow((("admission", "ip", ip),), (self._admission,), now=now, cost=1)
+
+    def _allow(
+        self,
+        keys: tuple[tuple[str, str, str], ...],
+        limits: tuple[int, ...],
+        *,
+        now: float,
+        cost: int,
+    ) -> bool:
         with self._lock:
-            keys = ((chat, "session", sid), (chat, "ip", ip))
             windows = [self._hits.get(key, deque()) for key in keys]
             for window in windows:
                 self._prune(window, now)
             if any(
-                len(window) + cost > limit
-                for window, limit in zip(windows, self._limits[chat], strict=True)
+                len(window) + cost > limit for window, limit in zip(windows, limits, strict=True)
             ):
                 return False
             for key, window in zip(keys, windows, strict=True):

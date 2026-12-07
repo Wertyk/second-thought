@@ -3,6 +3,7 @@
 import json
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -109,6 +110,7 @@ from second_thought.infrastructure.session.budget import SessionBudget
 from second_thought.infrastructure.session.pool import (
     RateLimits,
     Session,
+    SessionAdmission,
     SessionCapacity,
     SessionEnded,
     SessionPool,
@@ -130,6 +132,7 @@ __all__ = [
     "EngineMode",
     "ModelAdapters",
     "Session",
+    "SessionAdmission",
     "SessionCapacity",
     "SessionEnded",
     "build_model_adapters",
@@ -145,6 +148,7 @@ type EngineMode = Literal["fake", "real", "unconfigured"]
 
 
 class _RuntimeSettings(Settings):
+    public_demo: bool = False
     engine: EngineMode = "unconfigured"
     embed_probe: bool = True
     st_signing_key: SecretStr | None = Field(
@@ -169,6 +173,7 @@ class Runtime:
     embed_probe: OllamaEmbeddingProbe | None
     model_loop: ModelLoop | None = None
     sandbox: _PublicSandbox | None = None
+    public_demo: bool = False
     _fake_reports: dict[str, dto.LeakProbeResponse] = field(default_factory=dict)
 
     @cached_property
@@ -186,6 +191,15 @@ class Runtime:
     def start(self) -> None:
         if self.sandbox is not None:
             self.sandbox.pool.start()
+
+    def published_results(self) -> dto.EvalResultsResponse:
+        return read_api_results()
+
+    def published_calibration(self) -> dto.CalibrationResponse:
+        series: list[dto.CalibrationSeries] = []
+        with suppress(ResourceNotFound):
+            series = read_calibration()
+        return dto.CalibrationResponse(series=series, sources=[], synthetic=bool(series))
 
     def probe_report(
         self, engine: Engine, request: dto.LeakProbeRequest, *, run: bool = False
@@ -419,6 +433,7 @@ def build_runtime(
         embed_probe=embed_probe,
         model_loop=loop,
         sandbox=sandbox,
+        public_demo=settings.public_demo,
     )
 
 
@@ -539,19 +554,51 @@ class _PublicSandbox:
         return load_master_key(None, Path("var/dev_session.key"), setting="SESSION_SECRET")
 
     @cached_property
-    def _seed(self) -> _Seed:
+    def signer(self) -> ReceiptSigner:
+        return _receipt_signer(self.settings)
+
+    @cached_property
+    def _scenarios(self) -> ScenarioSet:
+        return _scenarios()
+
+    @cached_property
+    def _registry(self) -> Registry:
+        return load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR))
+
+    @cached_property
+    def _initial_meta(self) -> dto.MetaResponse:
         settings = self.settings
-        scenarios = _scenarios()
-        registry = load_registry(_catalog_directory(DEFAULT_REGISTRY_DIR))
         meta = _real_meta(
             settings,
-            registry,
-            scenarios.customers,
+            self._registry,
+            self._scenarios.customers,
             settings.demo_now or DEMO_NOW,
             self._version,
-            _suggestions(scenarios),
+            _suggestions(self._scenarios),
         )
-        return _Seed(_master_key(settings), registry, scenarios, _receipt_signer(settings), meta)
+        return meta.model_copy(update={"signing_key": self.signer.public_key})
+
+    def initial_meta(self) -> dto.MetaResponse:
+        settings = self.settings
+        daily = self.budget.daily_remaining(now=self.now())
+        paused = _can_go_live(settings) and (
+            daily <= 0 or settings.llm_session_calls == 0 or settings.session_llm_budget_usd == 0
+        )
+        probe = self._models.embed_probe
+        embedder = f"ollama:{probe.health.status}" if probe else _embedder(settings).model_id
+        return _with_model_meta(
+            self._initial_meta, settings, embedder=embedder, daily=daily, paused=paused
+        )
+
+    @cached_property
+    def _seed(self) -> _Seed:
+        return _Seed(
+            _master_key(self.settings),
+            self._registry,
+            self._scenarios,
+            self.signer,
+            self._initial_meta,
+        )
 
     def _prepare(self, path: Path) -> None:
         seed = self._seed
@@ -661,6 +708,23 @@ def _real_meta(  # noqa: PLR0913, PLR0917
         customers=list(customers),
         daily_budget_remaining_usd=0,
         suggestions=suggestions,
+    )
+
+
+def _with_model_meta(
+    base: dto.MetaResponse, settings: Settings, *, embedder: str, daily: Decimal, paused: bool
+) -> dto.MetaResponse:
+    mode = "replay" if paused else settings.llm_mode
+    return base.model_copy(
+        update={
+            "llm_mode": mode,
+            "replay_miss": (
+                ("offline" if paused else settings.replay_miss) if mode == "replay" else None
+            ),
+            "embedder": embedder,
+            "daily_budget_remaining_usd": float(daily),
+            "live_model_paused": paused,
+        }
     )
 
 
@@ -861,19 +925,8 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         else:
             daily = budget.remaining("default", now=base.now)
             paused = False
-        mode = "replay" if paused else runtime.settings.llm_mode
-        return base.model_copy(
-            update={
-                "llm_mode": mode,
-                "replay_miss": (
-                    ("offline" if paused else runtime.settings.replay_miss)
-                    if mode == "replay"
-                    else None
-                ),
-                "embedder": embedder,
-                "daily_budget_remaining_usd": float(daily),
-                "live_model_paused": paused,
-            }
+        return _with_model_meta(
+            base, runtime.settings, embedder=embedder, daily=daily, paused=paused
         )
 
     engine_type = _SandboxLedger if seeded else LedgerEngine

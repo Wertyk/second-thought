@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     session_llm_budget_usd: Annotated[Decimal, Field(ge=0)] = Decimal("0.10")
     session_cap: PositiveInt = 150
     session_ttl_minutes: PositiveInt = 120
+    session_recent_seconds: PositiveInt = 180
+    session_admission_per_ip: PositiveInt = 8
     rate_window_seconds: PositiveInt = 600
     chat_rate_per_session: PositiveInt = 20
     chat_rate_per_ip: PositiveInt = 20

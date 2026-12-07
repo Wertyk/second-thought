@@ -1,12 +1,12 @@
 """Regressions for corrected evaluation metrics and publication boundaries."""
 
 import asyncio
+import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from shutil import copyfile, copytree
-from tempfile import NamedTemporaryFile
 from typing import override
 
 import httpx
@@ -37,7 +37,7 @@ from second_thought.infrastructure.sqlite.judgments import SQLiteJudgments
 
 with pytest.MonkeyPatch.context() as imports:
     imports.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    from eval import rescore, runner
+    from eval import provenance, rescore, runner
     from eval.forgeteval.matching import select
     from eval.metrics import CaseOutcome, ProbeOutcome, summarize
     from eval.probes import stale_acceptance, verification_requested
@@ -222,15 +222,56 @@ def test_naive_configuration_identifies_actual_slot_lookup(tmp_path: Path) -> No
     assert configs["second-thought"]["embedder"] == embedder.model_id
 
 
-def test_run_start_provenance_excludes_generated_output() -> None:
+def test_provenance_is_unknown_without_a_git_checkout(tmp_path: Path) -> None:
     prompts = {"test": "test@v1"}
-    first = capture(prompts)
-    with NamedTemporaryFile(dir=artifacts.RESULTS) as result:
-        result.write(b"synthetic generated output")
-        result.flush()
-        assert capture(prompts) == first
+    assert capture(prompts, root=tmp_path) == {
+        "git_sha": None,
+        "dirty": None,
+        "source_tree_sha256": None,
+        "prompts": prompts,
+    }
+    with pytest.raises(ValueError, match="requires Git"):
+        capture(prompts, root=tmp_path, require_clean=True)
+
+
+def test_run_start_provenance_excludes_generated_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    source = tmp_path / "source.py"
+    source.write_text("EXAMPLE = 1\n")
+    subprocess.run(["git", "init", "--quiet", "--template="], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", source.name], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Provenance Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Synthetic source",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    prompts = {"test": "test@v1"}
+    first = capture(prompts, root=tmp_path, require_clean=True)
+    assert first["dirty"] is False
     assert len(str(first["source_tree_sha256"])) == 64
     assert first["prompts"] == prompts
+
+    results = tmp_path / artifacts.RESULTS
+    results.mkdir(parents=True)
+    (results / "generated.json").write_text("{}")
+    assert capture(prompts, root=tmp_path, require_clean=True) == first
+    source.write_text("EXAMPLE = 2\n")
+    changed = capture(prompts, root=tmp_path)
+    assert changed["dirty"] is True
+    assert changed["source_tree_sha256"] != first["source_tree_sha256"]
 
 
 def test_headline_reports_both_frozen_views_and_coverage(
@@ -250,6 +291,7 @@ def test_headline_reports_both_frozen_views_and_coverage(
     frozen = {
         path: path.read_bytes() for path in (archive, pointer, *pointer.parent.glob("*.started"))
     }
+    monkeypatch.setattr(provenance, "_ROOT", tmp_path)
     monkeypatch.setattr(rescore, "RESULTS", results)
     monkeypatch.setattr(rescore, "HELDOUT_RESCORED", results / artifacts.HELDOUT_RESCORED.name)
     rescore.rescore()

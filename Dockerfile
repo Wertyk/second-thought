@@ -51,6 +51,7 @@ ENV UV_PYTHON_PREFERENCE=only-managed \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_NO_CACHE=1 \
     PATH="/opt/venv/bin:${PATH}" \
+    PUBLIC_DEMO=true \
     ENGINE=real \
     DATA_DIR=/data \
     EMBED_MODEL=nomic-embed-text:v1.5 \

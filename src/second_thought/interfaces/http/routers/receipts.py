@@ -7,6 +7,7 @@ from second_thought.interfaces.http.deps import (
     ENGINE_ERRORS,
     WRITE_ERRORS,
     EngineDep,
+    get_engine,
     request_runtime,
 )
 
@@ -27,8 +28,11 @@ def verify_receipt(body: dto.VerifyReceiptRequest, engine: EngineDep) -> dto.Ver
 
 
 @router.get("/.well-known/second-thought-signing-key", response_model=dto.SigningKey)
-def signing_key(engine: EngineDep) -> dto.SigningKey:
-    return engine.signing_key()
+def signing_key(request: Request) -> dto.SigningKey:
+    sandbox = request_runtime(request).sandbox
+    if sandbox is not None:
+        return sandbox.signer.public_key
+    return get_engine(request).signing_key()
 
 
 @router.post(

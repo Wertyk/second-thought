@@ -20,6 +20,8 @@ async def test_spa_serves_assets_and_falls_back_to_index(
     dist = tmp_path / "frontend" / "dist"
     assets = dist / "assets"
     assets.mkdir(parents=True)
+    (dist / "licenses").mkdir()
+    (dist / "licenses/example.txt").write_text("Synthetic notice", encoding="utf-8")
     index = "<!doctype html><title>Second Thought</title>"
     (dist / "index.html").write_text(index, encoding="utf-8")
     javascript = "console.log('SPA asset');"
@@ -38,6 +40,10 @@ async def test_spa_serves_assets_and_falls_back_to_index(
         assert asset.status_code == 200
         assert asset.text == javascript
         assert (await client.get("/assets/missing.js")).status_code == 404
+        notice = await client.get("/licenses/example.txt")
+        assert notice.headers["content-type"].startswith("text/plain")
+        assert notice.text == "Synthetic notice"
+        assert (await client.get("/licenses/missing.txt")).status_code == 404
         assert (await client.get("/video/timeline.json")).status_code == 404
         assert (await client.get("/api/meta")).json()["engine"] == "fake"
         assert (await client.get("/healthz")).status_code == 200

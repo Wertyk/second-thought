@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+if ! command -v gitleaks >/dev/null 2>&1; then
+    printf 'Second Thought pre-commit requires Gitleaks. Install gitleaks and make it available on PATH.\n' >&2
+    exit 1
+fi
+
 script=$0
 if [ -L "$script" ]; then
     script=$(readlink "$script")

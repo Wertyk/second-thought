@@ -153,6 +153,7 @@ def test_local_chat_accepts_url_override_without_key_and_parses_tool_calls(
     assert result.server_latency_seconds is None
 
 
+@pytest.mark.usefixtures("test_dotenv")
 def test_direct_chat_never_logs_or_prints_key_from_dotenv(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

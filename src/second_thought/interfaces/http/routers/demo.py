@@ -9,6 +9,7 @@ from second_thought.interfaces.http.deps import (
     EngineDep,
     check_batch_quota,
     check_message_lengths,
+    get_engine,
     request_runtime,
     request_session,
 )
@@ -19,8 +20,11 @@ _NOT_FOUND_WRITE = {**NOT_FOUND, **WRITE_ERRORS}
 
 
 @router.get("/meta", response_model=dto.MetaResponse)
-def meta(engine: EngineDep) -> dto.MetaResponse:
-    return engine.meta()
+def meta(request: Request) -> dto.MetaResponse:
+    sandbox = request_runtime(request).sandbox
+    if sandbox is not None and request_session(request) is None:
+        return sandbox.initial_meta()
+    return get_engine(request).meta()
 
 
 @router.post("/session/reset", response_model=dto.ResetResponse, responses=WRITE_ERRORS)
@@ -89,13 +93,19 @@ def set_sor(body: dto.SoRRecord, engine: EngineDep) -> dto.SoRRecord:
 
 
 @router.get("/calibration", response_model=dto.CalibrationResponse)
-def calibration(engine: EngineDep) -> dto.CalibrationResponse:
-    return engine.calibration()
+def calibration(request: Request) -> dto.CalibrationResponse:
+    runtime = request_runtime(request)
+    if runtime.sandbox is not None and request_session(request) is None:
+        return runtime.published_calibration()
+    return get_engine(request).calibration()
 
 
 @router.get("/eval/results", response_model=dto.EvalResultsResponse)
-def eval_results(engine: EngineDep) -> dto.EvalResultsResponse:
-    return engine.eval_results()
+def eval_results(request: Request) -> dto.EvalResultsResponse:
+    runtime = request_runtime(request)
+    if runtime.sandbox is not None:
+        return runtime.published_results()
+    return get_engine(request).eval_results()
 
 
 @router.get("/judgments", response_model=dto.JudgmentsResponse, responses=NOT_FOUND)

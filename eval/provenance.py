@@ -17,28 +17,41 @@ _SEALED = "eval/suite/heldout/"
 
 
 def _git(root: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", *args], cwd=root)  # noqa: S603, S607
+    return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.DEVNULL)  # noqa: S603, S607
 
 
 def capture(
-    prompts: Mapping[str, str], *, root: Path = _ROOT, require_clean: bool = False
+    prompts: Mapping[str, str], *, root: Path | None = None, require_clean: bool = False
 ) -> dict[str, object]:
+    root = _ROOT if root is None else root
     paths = (".", *(f":(exclude){path}" for path in _OUTPUTS))
-    revision = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
-    dirty = bool(_git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths))
+    try:
+        revision = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
+        dirty = bool(_git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths))
+        entries = _git(
+            root,
+            "ls-files",
+            "-z",
+            "--cached",
+            "--stage",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *paths,
+        )
+    except OSError, subprocess.CalledProcessError:
+        if require_clean:
+            raise ValueError(
+                "Replay publication requires Git and a committed source tree"
+            ) from None
+        return {
+            "git_sha": None,
+            "dirty": None,
+            "source_tree_sha256": None,
+            "prompts": dict(prompts),
+        }
     if require_clean and dirty:
         raise ValueError("Replay publication requires a clean source tree")
-    entries = _git(
-        root,
-        "ls-files",
-        "-z",
-        "--cached",
-        "--stage",
-        "--others",
-        "--exclude-standard",
-        "--",
-        *paths,
-    )
     files = {}
     for entry in entries.split(b"\0"):
         if not entry:

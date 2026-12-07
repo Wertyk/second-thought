@@ -11,6 +11,7 @@ from second_thought.bootstrap import EngineMode
 from second_thought.interfaces.http.app import create_app
 
 
+@pytest.mark.usefixtures("test_dotenv")
 def test_healthz_uses_dotenv_and_reports_runtime_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

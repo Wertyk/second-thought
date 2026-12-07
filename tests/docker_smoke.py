@@ -86,6 +86,28 @@ def presenter_timeline(client: httpx.Client) -> Timeline:
     return timeline
 
 
+def check_public_assets(client: httpx.Client) -> None:
+    for path in ("/", "/api/meta"):
+        response = client.get(path)
+        check(response.is_success, f"Public endpoint is unavailable: {path}")
+        check(
+            "frame-ancestors 'none'" in response.headers.get("content-security-policy", "")
+            and response.headers.get("x-content-type-options") == "nosniff"
+            and response.headers.get("referrer-policy") == "no-referrer",
+            f"Public policy headers are missing on {path}",
+        )
+    for path in ("/docs", "/redoc"):
+        check(client.get(path).status_code == 404, f"Interactive documentation is public: {path}")
+    for font in ("inter", "jetbrains-mono", "newsreader"):
+        notice = client.get(f"/licenses/{font}.txt")
+        check(
+            notice.is_success
+            and notice.headers.get("content-type", "").startswith("text/plain")
+            and "SIL OPEN FONT LICENSE" in notice.text,
+            f"Font licence notice is missing for {font}",
+        )
+
+
 def check_visitors(first: httpx.Client, second: httpx.Client, timeline: Timeline) -> None:
     meta = read(first.get("/api/meta"), dto.MetaResponse)
     check(meta.engine == "real", "Expected the public sandbox")
@@ -210,6 +232,7 @@ def main() -> None:
             and status.daily_budget_remaining_usd == 0,
             "Expected real replay readiness before the first visitor API call",
         )
+        check_public_assets(first)
         timeline = presenter_timeline(first)
         check_visitors(first, second, timeline)
         check_published_results(first)

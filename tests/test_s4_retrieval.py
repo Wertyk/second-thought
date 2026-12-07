@@ -3,6 +3,7 @@ import json
 import math
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from os import getenv
 from pathlib import Path
 from secrets import token_bytes
 
@@ -144,6 +145,9 @@ def test_embedding_cache_is_keyed_by_model_prefix_and_text_and_needs_no_daemon(
     assert f"Embedding cache miss for search_query ({key})" in caplog.messages
 
 
+@pytest.mark.skipif(
+    getenv("RUN_LIVE_OLLAMA") != "1", reason="Set RUN_LIVE_OLLAMA=1 to test local Ollama"
+)
 def test_live_mac_ollama_embedding() -> None:
     try:
         with httpx.Client(timeout=1, trust_env=False) as client:

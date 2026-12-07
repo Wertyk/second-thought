@@ -4,6 +4,7 @@ swap_size_mb = 512
 
 [env]
   ENGINE = "real"
+  PUBLIC_DEMO = "true"
   FLY_PROXY_INGRESS = "true"
   SESSION_COOKIE_SECURE = "true"
   DATA_DIR = "/data"
@@ -15,6 +16,8 @@ swap_size_mb = 512
   # LLM budgets still cap each visitor and the spend.
   CHAT_RATE_PER_IP = "60"
   WRITE_RATE_PER_IP = "240"
+  SESSION_ADMISSION_PER_IP = "24"
+  SESSION_RECENT_SECONDS = "180"
 
 [[mounts]]
   source = "st_data"

@@ -38,3 +38,41 @@ test("renders all three architecture paths as ordered steps", async ({
     ).toBeVisible();
   }
 });
+
+test("the public build loads without CSP violations and serves the font notices", async ({
+  page,
+}, { project }) => {
+  test.skip(project.metadata.engine !== "real", "requires the public build");
+
+  const violations: string[] = [];
+  await page.exposeFunction("recordPolicyViolation", (directive: string) => {
+    violations.push(directive);
+  });
+  await page.addInitScript(() => {
+    const record = (
+      window as Window & { recordPolicyViolation?: (directive: string) => void }
+    ).recordPolicyViolation;
+    document.addEventListener("securitypolicyviolation", (event) => {
+      record?.(event.effectiveDirective);
+    });
+  });
+
+  const response = await page.goto("/calibration");
+  expect(response?.headers()["content-security-policy"]).toContain(
+    "frame-ancestors 'none'",
+  );
+  await expect(page.locator("canvas")).toBeVisible();
+  await page.getByRole("link", { name: "About", exact: true }).click();
+  for (const name of ["Inter", "JetBrains Mono", "Newsreader"]) {
+    const link = page.getByRole("link", { name, exact: true });
+    await expect(link).toBeVisible();
+    const href = await link.getAttribute("href");
+    if (!href) throw new Error(`Missing notice link for ${name}`);
+    const notice = await page.request.get(href);
+    expect(notice.ok()).toBe(true);
+    expect(notice.headers()["content-type"]).toContain("text/plain");
+    expect(await notice.text()).toContain("SIL OPEN FONT LICENSE");
+  }
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(violations).toEqual([]);
+});

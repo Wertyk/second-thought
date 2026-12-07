@@ -35,6 +35,8 @@ eval/results/**/*.started
 !frontend/src/
 !frontend/src/**
 !frontend/public/
+!frontend/public/licenses/
+!frontend/public/licenses/*.txt
 !frontend/public/video/
 !frontend/public/video/timeline.json
 **/.env*

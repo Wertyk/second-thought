@@ -16,7 +16,7 @@ from starlette.types import Scope
 from second_thought.interfaces.http.sessions import session_page
 
 _BACKEND_PATHS = {"api", "healthz", "readyz", ".well-known", "docs", "redoc", "openapi.json"}
-_STATIC_PATHS = {"assets", "video"}
+_STATIC_PATHS = {"assets", "licenses", "video"}
 
 
 class _SpaFiles(StaticFiles):

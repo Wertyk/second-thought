@@ -215,6 +215,7 @@ def test_one_character_in_system_instructions_breaks_the_prompt_pin(
         _check_prompt_instructions()
 
 
+@pytest.mark.usefixtures("test_dotenv")
 def test_native_demo_ignores_dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / ".env").write_text("LLM_MODE=offline\nEMBED_PROBE=true\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)

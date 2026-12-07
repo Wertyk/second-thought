@@ -502,6 +502,10 @@ def test_real_calibration_session_precedes_published_eval(
         async with httpx.AsyncClient(
             transport=real_eval_transport, base_url="http://testserver"
         ) as client:
+            published = await _calibration(client)
+            assert [series.source for series in published.series] == ["eval", "eval"]
+            opened = await client.get("/api/sor")
+            assert opened.status_code == 200
             initial = await _calibration(client)
             assert [series.source for series in initial.series] == ["session", "eval", "eval"]
             assert [series.run_id for series in initial.series] == [None, run.run_id, run.run_id]
@@ -548,6 +552,10 @@ def test_real_calibration_without_published_artifact(
         async with httpx.AsyncClient(
             transport=real_eval_transport, base_url="http://testserver"
         ) as client:
+            published = await _calibration(client)
+            assert published == dto.CalibrationResponse(series=[], sources=[], synthetic=False)
+            opened = await client.get("/api/sor")
+            assert opened.status_code == 200
             data = await _calibration(client)
         assert [series.source for series in data.series] == ["session"]
         assert data.series[0].run_id is None

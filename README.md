@@ -113,7 +113,7 @@ Open <http://127.0.0.1:8080>. The image serves the scripted SPA by default and b
 
 ### Native real-engine demo
 
-Install uv, Node.js and the frontend's pinned pnpm version. Then start the demo from the repository root.
+Install Git, uv, Node.js and the frontend's pinned pnpm version. For the native test suite and pre-commit hook, install the Gitleaks CLI (for example, `brew install gitleaks` on macOS). Then start the demo from the repository root.
 
 ```sh
 uv sync
@@ -123,13 +123,18 @@ make demo
 
 Open <http://127.0.0.1:8080> and start the guided tour. The seeded ledger runs from committed replay fixtures, with offline rules and hashing embeddings available on a miss. The demo needs no `.env`, account or running Ollama daemon. [Demo targets](Makefile)
 
-With the demo stopped, run the backend suite, the failure tests and the clean-copy API tour.
+With the demo stopped, run the backend suite, the failure tests and the clean-copy API tour. `make test` skips the Gitleaks-dependent hook checks if the CLI is absent.
 
 ```sh
+gitleaks version
 make test
 make failure-tests
 make demo-check
 ```
+
+In a Git checkout, `make hooks` installs the pre-commit hook. The hook requires Gitleaks on PATH when you commit.
+
+The default suite also skips the live embedding test. With Ollama running locally and `nomic-embed-text:v1.5` installed, opt in with `RUN_LIVE_OLLAMA=1 make test`.
 
 Run the browser suite in an environment with Playwright browsers installed.
 
@@ -279,6 +284,8 @@ The frozen schedule_delivery probe stays pending because the case names a regist
 [Full results and coverage](docs/results.md) · [Metric definitions](eval/METRICS.md)
 <!-- RESULTS:END -->
 
+For the public checkout corresponding to a recorded evaluation revision, use the [evaluation provenance mapping](eval/PROVENANCE.md).
+
 ### MEME
 
 <!-- MEME:START -->
@@ -383,8 +390,10 @@ For context, the paper reports 244/385 adversarial passes for Lethe v1 and 353/3
 - **Preferred names use the shortest attested form in an unambiguous token-prefix chain.** A full name can support its given name. If the short form matches multiple distinct full names, its evidence stays separate. The original source values remain available in the evidence graph. [Projection tests](tests/test_belief_projection.py)
 - **ForgetEval prefix purges and ties.** The exact-token rule leaves a suffixed identifier recallable when a purge names only its prefix. Supersession ties because both policies can replace a slot's value. Purge ties on the benchmark's directly stored facts, which both policies select with the same matcher. [Template prefix scores](#forgeteval-caveats) · [Adapter notes](eval/forgeteval/README.md#adapter)
 - **Short terms can collide with random bytes.** The raw SQLite and WAL scan checks needles of at least six bytes. A three-byte term such as `T2D` is checked as a whole term in decoded or decrypted stored text and in full-text search. [Scan tests](tests/test_storage_scan.py)
-- **Sessions and rate windows are worker-local.** A limit triggered on one worker would leave a second worker's counters untouched. The Docker entrypoint starts a single worker. [Rate-limit test](tests/test_public_sessions.py#L298) · [Entrypoint](docker/entrypoint.sh)
-- **DeepSeek can miss open-world facts or dependencies in MEME.** A turn can supply a fact using a paraphrase or context that never becomes a usable slot. The headline run uses raw transcripts and the oracle ablation supplies gold annotations to both policies. The result traces expose the gap in extraction and reasoning inputs, with an exact-recall miss in episode `sw_005` in the transcript run. [Transcript trace](eval/results/meme/dev-20261206T160914Z-9d6cd6aa.json) · [MEME adapter](eval/meme/README.md#matched-input-comparisons)
+- **Sessions and rate windows are worker-local.** The Docker entrypoint starts one worker. Fly admits up to 24 new visitor ledgers from one IP in 10 minutes. At capacity, the worker can evict a sandbox after 180 seconds without a request. If all slots are in use or recently used, a request for a new sandbox gets `503` with `Retry-After`. [Fly configuration](fly.toml) · [Session tests](tests/test_public_sessions.py)
+- **MEME exact recall can fail.** In the latest raw-transcript run, both Second Thought and raw-vector failed the exact-recall probe in episode `sw_005`. The oracle ablation supplies gold annotations to both policies so readers can compare with that input. [Latest transcript pointer](eval/results/meme/latest.json) · [Transcript trace](eval/results/meme/dev-20261206T210426Z-e69e62ae.json) · [MEME adapter](eval/meme/README.md#matched-input-comparisons)
+- **Second Thought's own DEV action probes found routing and decision failures.** In `echo-01-cracked-date-tray`, `echo-05-gift-club-branch` and `echo-08-standard-photo-route`, the gate offered a standard refund and recorded `ACT` where the probes expected an ask, escalation or verification on the instant-refund path. In `implicit_conflict-02-commuter-counterexample`, the gate asked about conflicting addresses where the probe expected shipment. In `stale_cascade-03-branch-with-no-successor` and `stale_cascade-06-new-door-confirmed`, the turns produced a general conversational ask, leaving the pickup action unevaluated in the first case and the confirmed shipment unexecuted in the second. [DEV traces](eval/results/own/dev-20261206T210338Z-be3afde0.json)
+- **Two DEV cases retained outdated beliefs.** In `implicit_conflict-08-receipts-in-dirhams`, the old currency stayed likely, a quote executed without checking that premise, and the conversational answer missed the expected currency clarification. That quote accounts for the run's one unsafe execution in 25 unsafe action probes. In `stale_cascade-04-usual-flat-premise`, the old address stayed likely and was treated as consistent in a reply that missed the expected address clarification. Across both bullets, eight cases account for eleven failed probes. [DEV traces](eval/results/own/dev-20261206T210338Z-be3afde0.json)
 
 ## Two-year thesis
 
@@ -408,11 +417,17 @@ Verify a downloaded receipt with `uv run --locked second-thought verify-receipt 
 
 The receipt lists copies outside this guarantee.
 
-- Pre-forget snapshots can preserve the wrapped keys. With the server stopped, supply the existing key through `ST_MASTER_KEY` and the replacement through `NEW_MASTER_KEY`, then run `uv run --locked second-thought rotate-master-key`. Configure the server with the replacement and retire the old key.
+- Pre-forget snapshots can preserve wrapped keys and ciphertext. A snapshot of a visitor ledger taken before erasure can recover the data it held at that time if the old deployment master key is available to derive that visitor's key, or if the visitor key itself was retained. Rotation and live erasure leave previously created copies in their original state.
 - Text already sent to a cloud LLM is subject to the provider's handling and retention policies.
 - External copies include chat transcripts, operator screenshots and the isolated demo baseline.
 - Process memory may temporarily retain plaintext.
 - Block-level storage remnants are outside SQLite's control.
+
+### Master-key rotation
+
+**Persistent CLI ledger.** Stop processes using the ledger. Set `DATA_DIR` to the directory used when the ledger was created (`var/data` by default, or `var/demo` for the seed created by `make demo`). The command opens `$DATA_DIR/sessions/default.st.db` and rewraps keys in that database and its sibling `default.st.baseline.db`. Supply the current key via `ST_MASTER_KEY` and the replacement via `NEW_MASTER_KEY`, run `uv run --locked second-thought rotate-master-key`, then switch `ST_MASTER_KEY` to the replacement before reopening the ledger. Retire the old key according to your backup policy. [Rotation code](src/second_thought/bootstrap.py)
+
+**Public Fly demo.** Replace the app's `ST_MASTER_KEY` through the Fly secret store. Supply the new base64-encoded 32-byte value through your secrets tooling, for example as a single `ST_MASTER_KEY=…` line on stdin to `fly secrets import -a second-thought-demo`. Importing without `--stage` restarts the running Machine so it can build a new template with the replacement key. Visitor ledgers live under `/data/sandboxes/runtime-*/session-*/`. They expire after 120 minutes of inactivity by default and the worker removes its runtime directory on graceful shutdown. Visitors start again with the original synthetic data after a restart. Scheduled volume snapshots are disabled. Earlier snapshots or exports remain subject to the recovery limits above. [Fly configuration](fly.toml) · [Fly secrets import](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
 
 ## How this was built
 

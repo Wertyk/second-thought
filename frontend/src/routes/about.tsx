@@ -126,7 +126,10 @@ function About() {
           <h2 className="text-2xl">Credits</h2>
           <p className="text-sm">
             MEME benchmark data (CC BY 4.0), ForgetEval from Lethe (MIT), and
-            Newsreader, Inter and JetBrains Mono (SIL Open Font License 1.1).
+            <a href="/licenses/newsreader.txt">Newsreader</a>,{" "}
+            <a href="/licenses/inter.txt">Inter</a> and{" "}
+            <a href="/licenses/jetbrains-mono.txt">JetBrains Mono</a> (SIL Open
+            Font License 1.1).
           </p>
         </div>
       </section>

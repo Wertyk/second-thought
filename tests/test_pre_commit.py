@@ -2,7 +2,7 @@ import hashlib
 import os
 import subprocess
 from pathlib import Path
-from shutil import copy2, copytree, ignore_patterns
+from shutil import copy2, copytree, ignore_patterns, which
 
 import pytest
 
@@ -11,7 +11,7 @@ DOMAIN_INIT = Path("src/second_thought/domain/__init__.py")
 
 
 @pytest.fixture
-def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def installed_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     root = tmp_path / "checkout"
@@ -22,6 +22,33 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     copytree(PROJECT / "scripts", project / "scripts")
     subprocess.run(["make", "hooks"], cwd=project, check=True)
     return project
+
+
+@pytest.fixture
+def checkout(installed_checkout: Path) -> Path:
+    if which("gitleaks") is None:
+        pytest.skip("Gitleaks is unavailable on PATH. Install gitleaks to run the hook checks.")
+    return installed_checkout
+
+
+def test_pre_commit_explains_how_to_install_missing_gitleaks(installed_checkout: Path) -> None:
+    checkout = installed_checkout
+    bin_dir = checkout / "test-bin"
+    bin_dir.mkdir()
+    for name in ("git", "dirname"):
+        executable = which(name)
+        assert executable is not None
+        (bin_dir / name).symlink_to(executable)
+    result = subprocess.run(
+        [checkout / "scripts/pre-commit"],
+        cwd=checkout,
+        env=os.environ | {"PATH": str(bin_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "install gitleaks" in result.stderr.lower()
 
 
 @pytest.fixture
@@ -108,8 +135,9 @@ def test_linked_installation_survives_removal_of_installing_worktree(
 
 
 def test_pre_commit_fails_closed_when_committing_worktree_checker_is_missing(
-    checkout: Path,
+    installed_checkout: Path,
 ) -> None:
+    checkout = installed_checkout
     (checkout / "scripts/pre-commit").unlink()
     result = _commit(checkout.parent, "Try committing without the checker", "--allow-empty")
     output = result.stdout + result.stderr

@@ -22,6 +22,7 @@ import pytest
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
 from fastapi.testclient import TestClient
 
+from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.testing_fixtures import DEMO_NOW
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
@@ -108,7 +109,7 @@ def _ok(response: httpx.Response) -> httpx.Response:
 @pytest.mark.usefixtures("spa_index")
 def test_signed_cookie_slides_and_rejects_tampering(runtime: Runtime, wall: FakeWall) -> None:
     with TestClient(create_app(runtime=runtime), base_url="https://testserver") as client:
-        response = _ok(client.get("/api/meta"))
+        response = _ok(client.get(f"{_SUBJECT}/inspector"))
         cookie = response.headers["Set-Cookie"]
         assert {"HttpOnly", "SameSite=lax", "Max-Age=7200", "Secure"} <= set(cookie.split("; "))
         original = _sid(client)
@@ -287,27 +288,154 @@ def test_reset_recreates_both_files_and_resets_clock(runtime: Runtime) -> None:
         assert _ok(client.get(f"{_SUBJECT}/inspector")).json() == before
 
 
-@pytest.mark.usefixtures("spa_index")
-def test_on_demand_janitor_evicts_lru_and_expires_idle_pairs(
+def test_public_reads_do_not_create_sandboxes_or_displace_a_tour(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SESSION_CAP", "1")
+    app = create_app(runtime=build_runtime("real", now=wall.now))
+    with TestClient(app) as visitor, TestClient(app) as reader:
+        paths = (
+            "/.well-known/second-thought-signing-key",
+            "/api/eval/results",
+            "/api/calibration",
+            "/api/meta",
+        )
+        for _ in range(3):
+            for path in paths:
+                _ok(reader.get(path, headers={"Cookie": ""}))
+        assert _ok(reader.get("/readyz")).json()["active_sessions"] == 0
+
+        _ok(visitor.get(f"{_SUBJECT}/inspector"))
+        moved = _ok(visitor.post("/api/clock", json={"advance_seconds": 3600})).json()["now"]
+        for path in paths:
+            _ok(reader.get(path, headers={"Cookie": ""}))
+        assert _ok(visitor.get("/api/meta")).json()["now"] == moved
+        assert _ok(reader.get("/api/meta")).json()["now"] != moved
+        assert _ok(reader.get("/readyz")).json()["active_sessions"] == 1
+        for path in paths[:2]:
+            response = _ok(reader.get(path, headers={"Cookie": f"{_COOKIE}=invalid"}))
+            assert "Set-Cookie" not in response.headers
+        assert {row["source"] for row in _ok(reader.get("/api/calibration")).json()["series"]} == {
+            "eval"
+        }
+        assert {row["source"] for row in _ok(visitor.get("/api/calibration")).json()["series"]} == {
+            "session",
+            "eval",
+        }
+
+
+def test_new_sandbox_reads_use_a_per_ip_admission_window(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SESSION_ADMISSION_PER_IP", "2")
+    monkeypatch.setenv("RATE_WINDOW_SECONDS", "10")
+    app = create_app(runtime=build_runtime("real", now=wall.now))
+    path = f"{_SUBJECT}/inspector"
+    with (
+        TestClient(app, client=("192.0.2.1", 50000)) as visitor,
+        TestClient(app, client=("192.0.2.2", 50000)) as other,
+    ):
+        for _ in range(2):
+            _ok(visitor.get(path, headers={"Cookie": ""}))
+        for _ in range(3):
+            denied = visitor.get(path, headers={"Cookie": "", "X-Forwarded-For": "192.0.2.3"})
+            assert denied.status_code == 429
+            assert denied.headers["Retry-After"] == "10"
+            assert "Set-Cookie" not in denied.headers
+        assert _ok(visitor.get("/readyz")).json()["active_sessions"] == 2
+        _ok(visitor.get(path))
+        _ok(other.get(path))
+        wall.advance(timedelta(seconds=10))
+        _ok(visitor.get(path, headers={"Cookie": ""}))
+
+
+def test_copy_reserves_capacity_without_blocking_existing_sessions(
     master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SESSION_CAP", "2")
+    app = create_app(runtime=build_runtime("real", now=wall.now))
+    started, unblocked = Event(), Event()
+    copy_seed = bootstrap.copy_seed
+
+    def slow_copy(template: Path, path: Path, old_key: bytes, new_key: bytes) -> None:
+        started.set()
+        if not unblocked.wait(10):
+            raise TimeoutError("Test did not release the sandbox copy")
+        copy_seed(template, path, old_key, new_key)
+
+    path = f"{_SUBJECT}/inspector"
+    with TestClient(app) as visitor, ThreadPoolExecutor() as workers:
+        _ok(visitor.get(path))
+        monkeypatch.setattr(bootstrap, "copy_seed", slow_copy)
+        copying = workers.submit(visitor.get, path, headers={"Cookie": ""})
+        try:
+            assert started.wait(5)
+            _ok(workers.submit(visitor.get, path).result(timeout=3))
+            denied = workers.submit(visitor.get, path, headers={"Cookie": ""}).result(timeout=3)
+            assert denied.status_code == 503
+            assert int(denied.headers["Retry-After"]) > 0
+        finally:
+            unblocked.set()
+        _ok(copying.result(timeout=5))
+        assert _ok(visitor.get("/readyz")).json()["active_sessions"] == 2
+
+
+@pytest.mark.usefixtures("spa_index")
+def test_public_demo_disables_docs_and_sets_browser_policy(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PUBLIC_DEMO", "true")
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+            assert client.get(path).status_code == 404
+        for response in (
+            _ok(client.get("/")),
+            _ok(client.get("/api/meta")),
+            client.get("/api/meta", headers={"Cookie": f"{_COOKIE}=invalid"}),
+        ):
+            directives = dict(
+                rule.split(maxsplit=1)
+                for rule in response.headers["Content-Security-Policy"].split("; ")
+            )
+            for name in ("default-src", "script-src", "font-src", "connect-src"):
+                assert directives[name] == "'self'"
+            assert directives["frame-ancestors"] == "'none'"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert response.headers["Referrer-Policy"] == "no-referrer"
+
+    monkeypatch.delenv("PUBLIC_DEMO")
+    with TestClient(create_app(engine_mode="fake")) as local:
+        for path in ("/docs", "/redoc"):
+            assert "text/html" in _ok(local.get(path)).headers["Content-Type"]
+
+
+@pytest.mark.usefixtures("spa_index")
+def test_capacity_protects_recent_sessions_then_evicts_lru_and_expires_idle_pairs(
+    master: bytes, wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SESSION_CAP", "2")
+    monkeypatch.setenv("SESSION_RECENT_SECONDS", "15")
+    path = f"{_SUBJECT}/inspector"
     monkeypatch.setenv("SESSION_TTL_MINUTES", "2")
     runtime = build_runtime("real", now=wall.now)
     with TestClient(create_app(runtime=runtime)) as client:
-        a = _ok(client.get("/api/meta"))
+        a = _ok(client.get(path))
         path_a = _path(runtime, a)
         wall.advance(timedelta(seconds=10))
-        b = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        b = _ok(client.get(path, headers={"Cookie": ""}))
         path_b = _path(runtime, b)
         wall.advance(timedelta(seconds=10))
-        _ok(client.get("/api/meta", headers={"Cookie": f"{_COOKIE}={a.cookies[_COOKIE]}"}))
-        c = _ok(client.get("/api/meta", headers={"Cookie": ""}))
+        _ok(client.get(path, headers={"Cookie": f"{_COOKIE}={a.cookies[_COOKIE]}"}))
+        denied = client.get(path, headers={"Cookie": ""})
+        assert denied.status_code == 503
+        assert int(denied.headers["Retry-After"]) > 0
+        wall.advance(timedelta(seconds=6))
+        c = _ok(client.get(path, headers={"Cookie": ""}))
         assert not path_b.parent.exists()
         assert path_a.exists()
         assert _ok(client.get("/readyz")).json()["active_sessions"] == 2
         returning = {"Cookie": f"{_COOKIE}={b.cookies[_COOKIE]}"}
-        assert client.get("/api/meta", headers=returning).status_code == 409
+        assert client.get(path, headers=returning).status_code == 409
         renewed = _ok(client.get("/", headers=returning))
         assert _sid(renewed) != _sid(b)
         assert "Your previous demo session ended" in renewed.text
@@ -325,7 +453,7 @@ def test_lifespan_janitor_expires_pairs_without_a_request(
 ) -> None:
     monkeypatch.setattr("second_thought.interfaces.http.app._JANITOR_INTERVAL", 0.02)
     with TestClient(create_app(runtime=runtime)) as client:
-        _ok(client.get("/api/meta"))
+        _ok(client.get(f"{_SUBJECT}/inspector"))
         path = _path(runtime, client)
         wall.advance(timedelta(hours=2))
         deadline = monotonic() + 2
@@ -398,6 +526,9 @@ def test_fly_config_declares_real_replay_and_secure_ingress() -> None:
     assert config["env"]["LLM_MODE"] == "replay"
     assert config["env"]["SESSION_COOKIE_SECURE"] == "true"
     assert config["env"]["FLY_PROXY_INGRESS"] == "true"
+    assert config["env"]["PUBLIC_DEMO"] == "true"
+    assert int(config["env"]["SESSION_ADMISSION_PER_IP"]) > 0
+    assert int(config["env"]["SESSION_RECENT_SECONDS"]) >= 120
     assert config["http_service"]["force_https"] is True
 
 
@@ -485,7 +616,7 @@ def test_healthz_is_io_free_and_readyz_counts_sessions(runtime: Runtime, tmp_pat
             response = _ok(await client.get("/healthz"))
             assert "Set-Cookie" not in response.headers
             assert not list(tmp_path.iterdir())
-            _ok(await client.get("/api/meta"))
+            _ok(await client.get(f"{_SUBJECT}/inspector"))
             status = dto.ReadyResponse.model_validate(_ok(await client.get("/readyz")).json())
             assert status.ready
             assert status.active_sessions == 1

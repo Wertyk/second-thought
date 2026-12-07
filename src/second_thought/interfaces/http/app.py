@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
@@ -18,6 +18,27 @@ from second_thought.interfaces.http.spa import mount_spa
 
 _JANITOR_INTERVAL = 600
 _LOG = logging.getLogger(__name__)
+
+
+_PUBLIC_HEADERS = {
+    # Radix, chart and graph components use runtime styles. The uncertainty pattern
+    # in the stylesheet uses a data-URL SVG mask.
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+async def _public_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    response = await call_next(request)
+    response.headers.update(_PUBLIC_HEADERS)
+    return response
 
 
 async def _janitor(runtime: Runtime) -> None:
@@ -56,10 +77,14 @@ def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None
         title="Second Thought",
         version=runtime.version,
         lifespan=lifespan,
+        docs_url=None if runtime.public_demo else "/docs",
+        redoc_url=None if runtime.public_demo else "/redoc",
         max_body_size=1_048_576 if runtime.sandbox is not None else None,
     )
     app.state.runtime = runtime
     app.middleware("http")(public_session)
+    if runtime.public_demo:
+        app.middleware("http")(_public_headers)
 
     @app.get("/healthz", response_model=dto.HealthResponse)
     async def healthz() -> dto.HealthResponse:

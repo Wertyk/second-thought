@@ -153,4 +153,6 @@ run ID. Always-verify shares the Second Thought evaluation curve.
   Each runner records the Git revision, source digest, dirty flag at run start,
   and effective prompt versions. The digest and dirty flag exclude results and
   own/ForgetEval fixture outputs. The frozen recording at `e24f4e0` reported
-  dirt from its own fixture writes.
+  dirt from its own fixture writes. The provenance mapping lists the project
+  tree corresponding to each recorded revision for lookup in the public clone.
+  [Evaluation source provenance](PROVENANCE.md)
