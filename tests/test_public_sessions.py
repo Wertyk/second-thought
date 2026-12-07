@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from second_thought import bootstrap
 from second_thought.application import dto
 from second_thought.application.testing_fixtures import DEMO_NOW
+from second_thought.application.use_cases.ingest_event import EventImport
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
 from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.crypto.key_vault import SQLiteKeyVault, session_master_key
@@ -104,6 +105,81 @@ def _path(runtime: Runtime, client: TestClient | httpx.AsyncClient | httpx.Respo
 def _ok(response: httpx.Response) -> httpx.Response:
     assert response.status_code == 200, response.text
     return response
+
+
+def test_baseline_order_cannot_repopulate_the_primary_ledger_after_erasure(
+    runtime: Runtime,
+) -> None:
+    address = "ZQ Orchid Tower, Apartment 742"
+    subject = "C-1001"
+    with TestClient(create_app(runtime=runtime)) as client:
+        _ok(client.get("/api/meta"))
+        ledger = runtime.engine_for_session(_sid(client))
+        assert isinstance(ledger, LedgerEngine)
+        now = ledger.meta().now
+        ledger.import_events(
+            [
+                EventImport(
+                    dto.EventRequest(
+                        subject=subject,
+                        channel=channel,
+                        event_id=event_id,
+                        verified=True,
+                        text=address,
+                        fields={"delivery_address": address},
+                        purposes=[dto.Purpose.FULFILMENT],
+                        derived_from=parents,
+                    ),
+                    now,
+                )
+                for event_id, channel, parents in (
+                    ("synthetic-address", "whatsapp", []),
+                    ("synthetic-address-summary", "summary", ["synthetic-address"]),
+                )
+            ]
+        )
+        forget = f"{_SUBJECT}/forget"
+        receipt = dto.ForgetResponse.model_validate(
+            _ok(client.post(forget, json={"target": "delivery_address"})).json()
+        ).receipt
+        assert receipt.hygiene.storage_hits == 0
+        assert "synthetic-address-summary" in receipt.events_shredded
+        turn = dto.ChatTurnResponse.model_validate(
+            _ok(
+                client.post(
+                    "/api/chat/turn", json={**_CHAT, "agents": ["second_thought", "baseline"]}
+                )
+            ).json()
+        )
+        actual, baseline = turn.second_thought, turn.baseline
+        assert actual is not None
+        assert baseline is not None
+        assert baseline.decision.kind == dto.DecisionKind.ACT
+        assert address in baseline.reply
+        assert address in baseline.receipt.model_dump_json()
+        assert address not in actual.model_dump_json()
+        for result, status in ((actual, 200), (baseline, 404)):
+            response = client.get(f"/api/receipts/{result.receipt.id}")
+            assert address not in response.text
+            assert response.status_code == status
+
+        assert address not in _ok(client.get(f"{_SUBJECT}/actions")).text
+        baseline_actions = dto.ActionsResponse.model_validate(
+            _ok(client.get(f"{_SUBJECT}/actions", params={"agent": "baseline"})).json()
+        ).actions
+        delivery = next(action for action in baseline_actions if address in (action.reason or ""))
+        database = ledger.session_db_path()
+        with closing(sqlite3.connect(database)) as conn:
+            assert conn.execute(
+                "SELECT decision_id FROM decisions WHERE decision_id IN (?, ?)",
+                (actual.receipt.id, baseline.receipt.id),
+            ).fetchall() == [(actual.receipt.id,)]
+            assert not conn.execute(
+                "SELECT 1 FROM actions WHERE action_id = ?", (delivery.id,)
+            ).fetchall()
+        for path in (database, database.with_name(f"{database.name}-wal")):
+            if path.exists():
+                assert address.casefold().encode() not in path.read_bytes().lower()
 
 
 @pytest.mark.usefixtures("spa_index")

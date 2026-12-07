@@ -1,9 +1,9 @@
 """Registry-backed capture deadlines and SQLite expiry selectors."""
 
-import json
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection, Row
+from typing import cast
 
 from pydantic import PositiveInt, TypeAdapter
 
@@ -48,32 +48,49 @@ class RetentionPolicy:
             )
         }
         targets.update(
-            (row[0], f"purpose:{purpose}")
+            (row["subject_id"], f"purpose:{purpose}")
             for purpose, days in self._purposes.items()
-            for row in conn.execute(
-                """SELECT DISTINCT subject_id FROM events WHERE subject_id IS NOT NULL
-                AND status <> 'shredded' AND recorded_at <= ?
-                AND ? IN (SELECT value FROM json_each(capture_purposes))""",
-                (to_millis(now) - days * _DAY_MS, purpose),
-            )
+            for row in self._purpose_captures(conn, purpose, to_millis(now) - days * _DAY_MS)
         )
         return sorted(targets)
 
+    @staticmethod
+    def _purpose_captures(
+        conn: Connection, purpose: dto.Purpose, cutoff: int, subject: str | None = None
+    ) -> list[Row]:
+        # Redacted anchors retain the original capture purpose and time.
+        rows = conn.execute(
+            """SELECT e.event_id, e.subject_id, e.status FROM events e
+            WHERE e.subject_id IS NOT NULL AND (? IS NULL OR e.subject_id = ?)
+            AND e.recorded_at <= ? AND ? IN (SELECT value FROM json_each(e.capture_purposes))
+            AND (e.status <> 'shredded' OR EXISTS (
+                SELECT 1 FROM claims c JOIN deks d USING (dek_id) WHERE c.event_id = e.event_id
+            ))""",
+            (subject, subject, cutoff, purpose),
+        ).fetchall()
+        return cast("list[Row]", rows)
+
     def select(
-        self, target: str, now: datetime, events: dict[str, Row], claims: dict[str, Row]
+        self,
+        conn: Connection,
+        subject: str,
+        target: str,
+        now: datetime,
+        claims: dict[str, Row],
     ) -> tuple[set[str], set[str], set[str]]:
         if target.startswith("purpose:"):
             purpose = target.removeprefix("purpose:")
-            days = self._purposes.get(dto.Purpose(purpose)) if purpose in dto.Purpose else None
+            if purpose not in dto.Purpose:
+                return set(), set(), set()
+            capture_purpose = dto.Purpose(purpose)
+            days = self._purposes.get(capture_purpose)
             if days is None:
                 return set(), set(), set()
             cutoff = to_millis(now) - days * _DAY_MS
-            direct = {
-                id
-                for id, row in events.items()
-                if row["recorded_at"] <= cutoff and purpose in json.loads(row["capture_purposes"])
-            }
-            keys = {key for key, row in claims.items() if row["event_id"] in direct}
+            captures = self._purpose_captures(conn, capture_purpose, cutoff, subject)
+            direct = {str(row["event_id"]) for row in captures if row["status"] != "shredded"}
+            captured_ids = {row["event_id"] for row in captures}
+            keys = {key for key, row in claims.items() if row["event_id"] in captured_ids}
         else:
             days = self._attributes.get(target)
             if days is None:

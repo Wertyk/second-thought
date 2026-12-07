@@ -801,7 +801,11 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
     clock = SimClock(now)
     operations = SQLiteOperations(database, store, vault, registry, clock)
     baseline_db = SQLiteDatabase(path.with_suffix(".baseline.db"), initialize=not seeded)
-    baseline = SQLiteBaseline(baseline_db, SQLiteKeyVault(baseline_db, master_key))
+    baseline_vault = SQLiteKeyVault(baseline_db, master_key)
+    baseline = SQLiteBaseline(baseline_db, baseline_vault)
+    baseline_operations = SQLiteOperations(
+        baseline_db, SQLiteLedger(baseline_db, baseline_vault), baseline_vault, registry, clock
+    )
     if not seeded:
         baseline.backfill(database, store)
     adapters = None
@@ -907,6 +911,7 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         database,
         models=models,
         search=search_turn if use_search else None,
+        baseline_operations=baseline_operations,
         baseline_uow=baseline_db,
     )
     forget = Forget(privacy, beliefs, clock, signer or DemoSigner(), registry)

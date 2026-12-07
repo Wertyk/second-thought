@@ -6,8 +6,9 @@ from dataclasses import replace
 from datetime import datetime
 from math import sqrt
 
+from pydantic import JsonValue
+
 from second_thought.application import dto
-from second_thought.application.ports.storage import LedgerClaim
 from second_thought.domain.model.registry import Registry, SourceSpec
 from second_thought.infrastructure.sqlite.database import SQLiteDatabase, to_millis
 
@@ -48,23 +49,45 @@ class SQLiteLearning:
             return sources
 
     def resolve(
-        self, claim: LedgerClaim, prior: Sequence[dto.Belief], sources: Mapping[str, set[str]]
-    ) -> None:
+        self,
+        claim_id: str,
+        event_id: str,
+        value: JsonValue,
+        prior: Sequence[dto.Belief],
+        sources: Mapping[str, set[str]],
+    ) -> tuple[int, int]:
+        rows = [
+            (
+                f"{claim_id}:{belief.id}",
+                belief.p,
+                belief.attribute,
+                json.dumps(sorted(sources.get(belief.id, ()))),
+                int(belief.value == value),
+                event_id,
+            )
+            for belief in prior
+        ]
         with self._db.connection() as connection:
-            for belief in prior:
-                agrees = belief.value == claim.value
-                observed = sources.get(belief.id, set())
-                connection.execute(
-                    "INSERT OR IGNORE INTO outcomes VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        f"{claim.origin.claim_id}:{belief.id}",
-                        belief.p,
-                        belief.attribute,
-                        json.dumps(sorted(observed)),
-                        int(agrees),
-                        claim.event_id,
-                    ),
-                )
+            deleted = connection.execute(
+                """DELETE FROM outcomes
+                WHERE substr(outcome_id, 1, instr(outcome_id, ':') - 1) = ?
+                AND outcome_id NOT IN (SELECT value FROM json_each(?))""",
+                (claim_id, json.dumps([row[0] for row in rows])),
+            ).rowcount
+            changed = connection.executemany(
+                """INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(outcome_id) DO UPDATE SET
+                    p_at_resolution = excluded.p_at_resolution,
+                    source_types = excluded.source_types,
+                    outcome = excluded.outcome,
+                    resolved_by = excluded.resolved_by
+                WHERE outcomes.p_at_resolution <> excluded.p_at_resolution
+                    OR outcomes.source_types <> excluded.source_types
+                    OR outcomes.outcome <> excluded.outcome
+                    OR outcomes.resolved_by <> excluded.resolved_by""",
+                rows,
+            ).rowcount
+            return deleted, changed
 
     def calibration(self, now: datetime) -> dto.CalibrationResponse:
         sources = []

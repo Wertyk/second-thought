@@ -134,6 +134,7 @@ class ChatTurn:
         *,
         models: TurnModels | None = None,
         search: Callable[[SearchRequest, tuple[str, ...]], HybridSearchResult] | None = None,
+        baseline_operations: Operations,
         baseline_uow: UnitOfWork | None = None,
     ) -> None:
         self._understanding = understanding
@@ -141,6 +142,7 @@ class ChatTurn:
         self._beliefs = beliefs
         self._resolve = resolve
         self._operations = operations
+        self._baseline_operations = baseline_operations
         self._gate = gate
         self._registry = registry
         self._clock = clock
@@ -166,7 +168,7 @@ class ChatTurn:
             raise OperationConflict("This intent is unavailable in the current engine slice")
         pending = self._ingest.begin_turn(request, purpose)
         # The input commit survives failed model calls. All operational writes
-        # and both receipts belong to the same decision transaction.
+        # and the ledger receipt belong to the decision transaction.
         with (
             self._uow.transaction(),
             self._baseline_uow.transaction() if self._baseline_uow else nullcontext(),
@@ -176,6 +178,15 @@ class ChatTurn:
     def probe(self, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
         """Run understanding, retrieval, decisions and phrasing without capturing the turn."""
         return self._execute(request, self._template(request), None)
+
+    def actions(self, subject: str, agent: dto.Agent, now: datetime) -> list[ActionRevision]:
+        actions = self._operations.actions(subject, agent, valid_at=now, tx_at=now)
+        if agent == dto.Agent.BASELINE:
+            # Recurring plans seeded from primary evidence are shared inputs.
+            actions.extend(
+                self._baseline_operations.actions(subject, agent, valid_at=now, tx_at=now)
+            )
+        return actions
 
     def _template(self, request: dto.ChatTurnRequest) -> TurnIntent | None:
         if self._recommendation(request):
@@ -1076,18 +1087,14 @@ class ChatTurn:
             else None
         )
         scheduled = None
+        operations = self._baseline_operations if agent == dto.Agent.BASELINE else self._operations
         state = dto.ActionState.HELD if hold else dto.ActionState.EXECUTED
         reason = "Awaiting loyalty verification" if hold else gate.outcome
         if action == _STANDARD:
             state = dto.ActionState.ACTIVE
             reason = "Standard refund started. A photo is required."
         if context.intent.kind == "order":
-            actions = self._operations.actions(
-                context.subject,
-                agent,
-                valid_at=context.now,
-                tx_at=context.now,
-            )
+            actions = self.actions(context.subject, agent, context.now)
             scheduled = next(
                 (
                     row.action.scheduled_at
@@ -1115,7 +1122,7 @@ class ChatTurn:
             scope_ref=scope_ref,
             verification_target=target,
         )
-        self._operations.save_action(
+        operations.save_action(
             ActionRevision(record, agent, values),
             observed_at=context.now,
             recorded_at=context.now,
@@ -1168,13 +1175,9 @@ class ChatTurn:
                 read_only=not context.persist,
             )
             receipt.llm.append(trace)
-        # A conversational baseline reply can come from the separate, naively
-        # erased projection. Keep those facts out of the evidence ledger.
-        isolated_baseline = (
-            agent == dto.Agent.BASELINE
-            and context.intent.kind in {"question", "smalltalk"}
-            and bool(turn.relied_on)
-        )
+        # Baseline evidence can outlive erasure in the primary ledger. Its
+        # replies and receipts that rely on that evidence are returned inline.
+        isolated_baseline = agent == dto.Agent.BASELINE and bool(turn.relied_on)
         result = dto.TurnResult(
             reply=turn.reply,
             decision=gate.decision,

@@ -482,6 +482,51 @@ def test_forgetting_a_sibling_fact_preserves_unrelated_confirmation_credit(
     assert engine.calibration() == calibration
 
 
+def test_forgetting_short_name_rebuilds_full_name_calibration(runtime: Runtime) -> None:
+    ledger = runtime.engine_for_session("53" * 16)
+    reference = runtime.engine_for_session("54" * 16)
+    subject, slot = "C-name-calibration", "preferred_name"
+    short_event = "forgotten-short-name"
+    # Use a short alias so the full name survives the raw-text erasure sweep.
+    short, full = "Al", "Al Example"
+    ledger.ingest(
+        dto.EventRequest(
+            event_id=short_event,
+            subject=subject,
+            channel="whatsapp",
+            verified=True,
+            fields={slot: short},
+        )
+    )
+    for engine in (ledger, reference):
+        engine.ingest(
+            dto.EventRequest(
+                subject=subject,
+                channel="email",
+                verified=True,
+                fields={slot: full},
+            )
+        )
+    prior, full_name = (e.belief(subject, slot).candidates[0] for e in (ledger, reference))
+    assert prior.value == short
+    assert full_name.value == full
+    assert prior.id != full_name.id
+    for engine in (ledger, reference):
+        engine.correct(subject, slot, dto.CorrectRequest(value=full))
+
+    receipt = ledger.forget(subject, dto.ForgetRequest(kind="event", target=short_event)).receipt
+    assert receipt.events_shredded == [short_event]
+    calibration = ledger.calibration()
+    assert calibration == reference.calibration()
+    email = next(row for row in calibration.sources if row.source == "customer/email/channel_match")
+    assert (email.alpha, email.beta, email.n) == (41, 3, 1)
+    (populated,) = [row for row in calibration.series[0].bins if row.n]
+    assert populated.n == populated.observed_frequency == 1
+    assert isinstance(receipt.erased, dto.ErasureCounts)
+    assert receipt.erased.calibration_rows_deleted == 1
+    assert receipt.erased.calibration_rows_recomputed == 1
+
+
 def test_cascade_orders_writes_sharing_the_same_clock_tick(engine: Engine) -> None:
     subject, slot = "C-same-tick", "delivery_address"
     engine.ingest(

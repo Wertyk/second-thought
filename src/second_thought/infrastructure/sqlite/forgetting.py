@@ -151,7 +151,8 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
         now: datetime,
     ) -> tuple[set[str], set[str], set[str]]:
         if request.kind == "retention":
-            result = self._retention.select(request.target or "", now, events, claims)
+            with self.db.connection() as conn:
+                result = self._retention.select(conn, subject, request.target or "", now, claims)
             if not (result[0] or result[1]):
                 raise ResourceNotFound("No captured data is due for this retention target")
             return result
@@ -643,10 +644,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             )
             self._apply(conn, subject, request, work, receipt_id, now)
             if work.plan.claims or work.report.counts.calibration_rows_deleted:
-                deleted, recomputed = self.beliefs.refresh_calibration(
-                    work.plan.beliefs,
-                    outcomes_removed=work.report.counts.calibration_rows_deleted > 0,
-                )
+                deleted, recomputed = self.beliefs.refresh_calibration()
                 work.report.counts.calibration_rows_deleted += deleted
                 work.report.counts.calibration_rows_recomputed = recomputed
             self.beliefs.refresh(now)

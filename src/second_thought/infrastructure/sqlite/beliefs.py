@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from itertools import groupby
 from sqlite3 import Row
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
@@ -119,7 +118,9 @@ class SQLiteBeliefs:
                 )
                 time = _Time(event.observed_at, event.recorded_at, before_event=event.id)
                 prior, sources = self._resolution_inputs(slot, time)
-                self._operations.learning.resolve(claim, prior, sources)
+                self._operations.learning.resolve(
+                    claim.origin.claim_id, claim.event_id, claim.value, prior, sources
+                )
         attributes = {claim.origin.slot.attribute for claim in claims}
         if event.subject is not None:
             attributes.update(self._marks(event.id))
@@ -350,59 +351,35 @@ class SQLiteBeliefs:
             for subject, attribute in self._slots():
                 self._project(subject, attribute, _Time(now, now), _Cause("clock", now.isoformat()))
 
-    def refresh_calibration(
-        self, affected_beliefs: frozenset[str], *, outcomes_removed: bool
-    ) -> tuple[int, int]:
-        """Reproject outcome sources and confidences at their original resolution boundary."""
+    def refresh_calibration(self) -> tuple[int, int]:
+        """Replay surviving resolutions in order so later ones use the rebuilt reliability."""
         with self._database.connection() as connection:
-            outcomes = connection.execute(
-                """SELECT o.outcome_id, o.source_types,
-                    substr(o.outcome_id, instr(o.outcome_id, ':') + 1) AS belief_id,
-                    c.claim_id, c.subject_id, c.attribute, c.scope_kind,
-                    c.scope_ref, e.event_id, e.observed_at, e.recorded_at
-                FROM outcomes o JOIN events e ON e.event_id = o.resolved_by
-                JOIN claims c ON c.claim_id = substr(o.outcome_id, 1, instr(o.outcome_id, ':') - 1)
-                ORDER BY e.recorded_at, e.rowid, c.claim_id"""
+            resolutions = connection.execute(
+                """SELECT c.*, e.observed_at AS resolution_observed_at,
+                    e.recorded_at AS resolution_recorded_at
+                FROM belief_resolutions JOIN claims c USING (claim_id)
+                JOIN deks d USING (dek_id) JOIN events e USING (event_id)
+                WHERE c.status = 'active' AND e.channel <> 'agent_inference'
+                    AND (e.channel <> 'redacted' OR c.source_type <> 'inference_rule')
+                ORDER BY e.recorded_at, c.rowid"""
             ).fetchall()
-            if not outcomes_removed and not any(
-                row["belief_id"] in affected_beliefs for row in outcomes
-            ):
-                return 0, 0
             deleted = changed = 0
-            for _, group in groupby(outcomes, key=lambda row: row["claim_id"]):
-                first, *rest = group
+            for row in resolutions:
                 slot = _Slot(
-                    first["subject_id"],
-                    first["attribute"],
-                    (first["scope_kind"], first["scope_ref"]),
+                    row["subject_id"], row["attribute"], (row["scope_kind"], row["scope_ref"])
                 )
                 time = _Time(
-                    from_millis(first["observed_at"]),
-                    from_millis(first["recorded_at"]),
-                    before_event=first["event_id"],
+                    from_millis(row["resolution_observed_at"]),
+                    from_millis(row["resolution_recorded_at"]),
+                    before_event=row["event_id"],
                 )
                 prior, sources = self._resolution_inputs(slot, time)
-                probabilities = {belief.id: belief.p for belief in prior}
-                for row in (first, *rest):
-                    outcome_id = row["outcome_id"]
-                    belief_id = row["belief_id"]
-                    affected = belief_id in affected_beliefs
-                    if (p := probabilities.get(belief_id)) is None:
-                        if affected:
-                            deleted += connection.execute(
-                                "DELETE FROM outcomes WHERE outcome_id = ?", (outcome_id,)
-                            ).rowcount
-                        continue
-                    observed = (
-                        json.dumps(sorted(sources.get(belief_id, ())))
-                        if affected
-                        else row["source_types"]
-                    )
-                    changed += connection.execute(
-                        """UPDATE outcomes SET p_at_resolution = ?, source_types = ?
-                        WHERE outcome_id = ? AND (p_at_resolution <> ? OR source_types <> ?)""",
-                        (p, observed, outcome_id, p, observed),
-                    ).rowcount
+                claim = self._ledger.read_claim(row)
+                removed, recomputed = self._operations.learning.resolve(
+                    claim.id, claim.event_id, claim.value, prior, sources
+                )
+                deleted += removed
+                changed += recomputed
             return deleted, changed
 
     def retire_event(self, subject: str, event_id: str, now: datetime) -> None:
@@ -510,10 +487,14 @@ class SQLiteBeliefs:
     ) -> list[Row]:
         with self._database.connection() as connection:
             rows = connection.execute(
-                """SELECT c.*, e.capture_purposes, e.rowid AS event_order, r.valid_to AS retired_at,
+                """WITH boundary AS (
+                    SELECT event_id, rowid AS event_order, channel FROM events WHERE event_id = ?
+                )
+                SELECT c.*, e.capture_purposes, e.rowid AS event_order, r.valid_to AS retired_at,
                     br.claim_id IS NOT NULL AS resolution
                 FROM claims c JOIN deks d ON d.dek_id = c.dek_id
                 JOIN events e ON e.event_id = c.event_id
+                LEFT JOIN boundary ON true
                 LEFT JOIN belief_resolutions br USING (claim_id)
                 LEFT JOIN claim_retirements r ON r.claim_id = c.claim_id AND r.valid_to <= ?
                 WHERE c.subject_id = ? AND c.attribute = ?
@@ -522,10 +503,15 @@ class SQLiteBeliefs:
                         SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
                     )) AND c.status = 'active'
                     AND (? IS NULL OR c.event_id != ?)
-                    AND (? IS NULL OR c.recorded_at < ? OR
-                        e.rowid < (SELECT rowid FROM events WHERE event_id = ?))
+                    AND (boundary.event_id IS NULL OR c.recorded_at < ? OR (
+                        CASE WHEN e.channel = 'redacted' OR boundary.channel = 'redacted'
+                            THEN c.rowid < (SELECT min(rowid) FROM claims
+                                WHERE event_id = boundary.event_id)
+                            ELSE e.rowid < boundary.event_order
+                        END))
                 ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
                 (
+                    time.before_event,
                     to_millis(time.tx_at),
                     subject,
                     attribute,
@@ -533,9 +519,7 @@ class SQLiteBeliefs:
                     to_millis(time.tx_at),
                     excluded_event,
                     excluded_event,
-                    time.before_event,
                     to_millis(time.tx_at),
-                    time.before_event,
                 ),
             ).fetchall()
             return cast("list[Row]", rows)

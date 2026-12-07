@@ -155,7 +155,7 @@ class LedgerEngine:
         return dto.ActionsResponse(
             actions=[
                 row.action
-                for row in self._operations.actions(subject, agent, valid_at=now, tx_at=now)
+                for row in self._turns.actions(subject, agent, now)
                 if self._beliefs.purpose_allowed(subject, row.action.purpose, now)
             ]
         )

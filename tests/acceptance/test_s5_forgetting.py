@@ -854,3 +854,49 @@ def test_preview_tracks_action_causes_in_older_revisions(engine: Engine, layla: 
     assert receipt.erased.actions_paused == preview.counts.actions_paused
     action = next(row for row in engine.actions(layla).actions if row.id == "D-audit-history")
     assert action.state == dto.ActionState.PAUSED
+
+
+def test_purpose_retention_expires_a_phone_after_partial_erasure(runtime: Runtime) -> None:
+    subject = "C-redacted-retention"
+    phone = "+1 202 555 0142"
+    ledger = runtime.engine_for_session("55" * 16)
+    control = runtime.engine_for_session("56" * 16)
+    start = ledger.meta().now
+    for engine in (ledger, control):
+        _import_fixture(
+            engine,
+            dto.EventRequest(
+                subject=subject,
+                event_id="analytics-capture",
+                channel="whatsapp",
+                purposes=[dto.Purpose.ANALYTICS],
+                fields={"preferred_name": "ZQ Synthetic", "phone_number": phone},
+            ),
+        )
+        engine.clock(dto.ClockRequest(now=start + timedelta(days=2)))
+
+    receipt = ledger.forget(subject, dto.ForgetRequest(target="preferred_name")).receipt
+    assert receipt.erased.siblings_redacted == 1
+    query = dto.InspectorQuery()
+    for engine in (ledger, control):
+        engine.clock(dto.ClockRequest(now=start + timedelta(days=29)))
+        assert phone in engine.inspector(subject, query).model_dump_json()
+        engine.clock(dto.ClockRequest(now=start + timedelta(days=31)))
+
+    control_inspector = control.inspector(subject, query)
+    inspector = ledger.inspector(subject, query)
+    assert phone not in control_inspector.model_dump_json()
+    assert phone not in inspector.model_dump_json()
+    assert inspector.groups == control_inspector.groups
+    for engine, snapshot in ((ledger, inspector), (control, control_inspector)):
+        receipts = [engine.receipt(row.receipt_id) for row in snapshot.revoked]
+        (expiry,) = [
+            row
+            for row in receipts
+            if isinstance(row, dto.ForgetReceipt) and row.request.kind == "retention"
+        ]
+        assert expiry.request.target == "purpose:analytics"
+        assert expiry.erased.claims_deleted == (1 if engine is ledger else 2)
+        assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=expiry)).valid
+        engine.clock(dto.ClockRequest(advance_seconds=1))
+        assert engine.inspector(subject, query).revoked == snapshot.revoked
