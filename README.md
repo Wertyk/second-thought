@@ -7,7 +7,7 @@ When evidence changes, the agent can pause a delivery, verify a refund, or expla
 ## Live demo, video and slides
 
 - Live demo — TBD (filled at submission)
-- Video — [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles. An online link is added at submission.
+- Video — [watch on YouTube](https://youtu.be/cQ0eTCHxMAk) · [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles
 - Slides — [PDF](second-thought-deck.pdf) · [PowerPoint with the video on the last slide](second-thought-deck.pptx)
 
 The SPA opens on a synthetic customer case file. Exhibit A shows the current delivery belief, the evidence that changed it, and any paused delivery. The landing page also shows published evaluation counts. Chat compares the two agents side by side, with a reliance receipt for Second Thought and an action log for each agent. The inspector groups beliefs with their sources and purpose controls. The ledger shows observation and recording time, and the graph slider replays how evidence and actions changed. Shredded records link to signed receipts with leak-probe results. Calibration compares reliability on matched data, and About shows the write, retrieval and forget paths as ordered steps.
