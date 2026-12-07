@@ -26,17 +26,20 @@ test("a real engine previews, erases, and verifies a disclosure", async ({
   expect(preview.ok()).toBe(true);
   const plan: Schema["ForgetPreview"] = await preview.json();
   expect(plan.counts.events_shredded).toBe(3);
+  expect(plan.counts.summaries_shredded).toBe(1);
   expect(plan.affected_events).toEqual(["E04", "E05", "E06"]);
 
   const erased = await request.post(`${endpoint}/forget`, { data });
   expect(erased.ok()).toBe(true);
   const { receipt }: Schema["ForgetResponse"] = await erased.json();
+  expect(receipt.receipt_version).toBe(2);
+  expect(receipt.erased).toMatchObject({ summaries_shredded: 1 });
   expect(receipt.hygiene.storage_hits).toBe(0);
   expect(receipt.leak_probe).toMatchObject({
     status: "passed",
     total: 12,
     leaked: 0,
-    positive_control: 8,
+    positive_control: 9,
   });
 
   const result = await request.post("/api/receipts/verify", {
@@ -47,6 +50,38 @@ test("a real engine previews, erases, and verifies a disclosure", async ({
   const inspector = await request.get(`${endpoint}/inspector`);
   expect(inspector.ok()).toBe(true);
   expect(await inspector.text()).not.toMatch(/diabet/i);
+});
+
+test("a receipt after name and health erasures displays and exports the same questions", async ({
+  page,
+}) => {
+  const endpoint = await seededSubjectPath(page.request);
+  const name = await page.request.post(`${endpoint}/forget`, {
+    data: { target: "preferred_name" },
+  });
+  expect(name.ok()).toBe(true);
+  const health = await page.request.post(`${endpoint}/forget`, {
+    data: { target: "health_condition" },
+  });
+  expect(health.ok()).toBe(true);
+  const { receipt }: Schema["ForgetResponse"] = await health.json();
+  expect(receipt.leak_probe.probes).toHaveLength(12);
+  await page.goto(`/receipts/${receipt.id}`);
+  const table = page.getByRole("table", { name: "Leak-probe results" });
+  for (const { question } of receipt.leak_probe.probes) {
+    expect(question).not.toMatch(/layla|ليلى|diabet/i);
+    await expect(
+      table.getByRole("rowheader", { name: question, exact: true }),
+    ).toBeVisible();
+  }
+  await page.getByText("Signed JSON", { exact: true }).click();
+  const exported: Schema["ForgetReceipt"] = JSON.parse(
+    (await page
+      .getByRole("region", { name: "Signature" })
+      .locator("pre")
+      .textContent()) ?? "",
+  );
+  expect(exported.leak_probe.probes).toEqual(receipt.leak_probe.probes);
 });
 
 test("a control without visible evidence reports an inconclusive receipt", async ({

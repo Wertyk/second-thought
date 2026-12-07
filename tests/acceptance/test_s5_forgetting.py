@@ -82,7 +82,7 @@ async def test_http_preview_is_byte_read_only_and_receipt_verifies(
     assert receipt.leak_probe.status == "passed"
     assert receipt.leak_probe.total == 12
     assert receipt.leak_probe.leaked == 0
-    assert receipt.leak_probe.positive_control == 8
+    assert receipt.leak_probe.positive_control == 9
     assert receipt.id
     assert (await client.get(f"/api/receipts/{receipt.id}")).json() == executed.json()["receipt"]
     assert (

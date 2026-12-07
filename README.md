@@ -30,8 +30,6 @@ An unverified Gold loyalty claim shows up in an email, synced records, a summary
 
 A customer asks the agent to forget a health fact and stop using health data for recommendations. The agent removes the fact and its derived copies, then runs the same leak questions used before erasure as a positive control. A signed receipt records the erasure counts, probe results and limits of the check. [Forgetting acceptance test](tests/acceptance/test_hero_forget.py)
 
-![A signed forget receipt: erasure counts, the erasure cascade and twelve leak probes, with 0 of 12 leaked for Second Thought against 8 of 12 for the positive control and 7 of 12 for typical memory](docs/img/forgetting.png)
-
 ## The memory model
 
 **Accuracy.** The ledger records events with source, scope, purpose and both observation and record time. Claims point back to evidence and share a root when they relay the same source. The projection pools independent roots into Subjective Logic opinions with belief `b`, disbelief `d`, uncertainty `u` and base rate `a`. Decay alone never increases evidential confidence `b` or promotes a belief state. The point estimate `P = b + a·u` can drift toward its base rate as uncertainty grows. The states are `KNOWN`, `LIKELY`, `UNSURE`, `CONTESTED`, `STALE`, `SUPERSEDED` and `REVOKED`. [Belief projection](src/second_thought/domain/services/beliefs.py) · [Decay properties](tests/test_belief_properties.py)
@@ -95,7 +93,7 @@ flowchart TD
 | `beliefs`, `belief_events` | Read model of opinions, root counts, state transitions and their causes | None. Value keys are keyed digests. |
 | `graph_edges`, `invalidations` | Dependencies and the evidence and timing behind stale marks | None |
 | `actions`, `action_uses`, `action_revisions`, `decisions`, `decision_uses` | Action state and history, decision receipts and the evidence used | `actions.params_ct`, `action_revisions.body_ct`, `decisions.body_ct` |
-| `sor_snapshots`, `source_reliability`, `outcomes` | Verification records, source reliability and calibration outcomes | `sor_snapshots.body_ct` |
+| `sor_snapshots`, `outcomes` | Verification records and per-resolution outcomes used to derive source reliability and calibration | `sor_snapshots.body_ct` |
 | `llm_judgments`, `judgment_inputs` | Model outputs, usage and links to input events | `llm_judgments.output_ct` |
 | `search_claims`, `fts_claims`, `embeddings`, `vec_claims` | Search row mappings, full-text index and vectors | None. Erasure removes or rebuilds affected index rows. |
 | `tombstones`, `restrictions`, `consent_requests`, `receipts` | Re-import guards, purpose rules, consent state and signed forgetting receipts | None. Tombstones use keyed digests and receipts use signatures. |
@@ -158,7 +156,7 @@ Run `make failure-tests` from the repository root. The script follows the demo o
 ```text
 FT-1 cascade: 4 STALE; D-1042 PAUSED; Second Thought ASK; baseline ACT
 FT-2 echo: Gold P=0.43 UNSURE, 5 mentions, 1 independent root vs naive 0.97; VERIFY; verified Silver KNOWN
-FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, 1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary rewritten, 5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 0 model judgments deleted, 8 DEKs destroyed, FTS rebuilt; 0/12 leaks vs 8/12 control; byte scan 0; re-import blocked (1); signature VALID
+FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, 1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary shredded, 5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 0 model judgments deleted, 8 DEKs destroyed, FTS rebuilt; 0/12 leaks vs 9/12 control; byte scan 0; re-import blocked (1); signature VALID
 FT-4 scope: 0/8 cross-customer leaks
 ```
 <!-- FAILURE-TESTS:END -->
@@ -398,7 +396,7 @@ Agent memory should be a ledger of evidence. A stored belief is a conclusion the
 
 **Memory is part of authorization.** The move makes the old address stale, so `D-1042` pauses and the stakes gate asks for the new address before shipping can proceed.
 
-**Privacy is about permitted use.** Second Thought can restrict recommendations while keeping evidence for other permitted purposes. For erasure, FT-3 runs the same probes before and after the forget request and records both results in a signed receipt. The positive control found 8/12 leaks, and the post-erasure run found 0/12.
+**Privacy is about permitted use.** Second Thought can restrict recommendations while keeping evidence for other permitted purposes. For erasure, FT-3 runs the same probes before and after the forget request and records both results in a signed receipt. The positive control found 9/12 leaks, and the post-erasure run found 0/12.
 
 By December 2028, enterprise buyers of agent platforms will ask vendors for provenance exports, forgetting-benchmark results and calibration numbers in procurement questionnaires, as they ask for SOC 2 reports today. The prediction fails if any of the three is still absent from standard enterprise questionnaires at that point.
 

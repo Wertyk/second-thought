@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import groupby
 from sqlite3 import Row
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
@@ -50,6 +51,7 @@ class _Slot:
 class _Time:
     valid_at: datetime
     tx_at: datetime
+    before_event: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,8 +117,8 @@ class SQLiteBeliefs:
                     claim.origin.slot.attribute,
                     (claim.origin.slot.scope_kind, claim.origin.slot.scope_ref),
                 )
-                time = _Time(event.observed_at, event.recorded_at)
-                rows = self._claim_rows(slot.subject, slot.attribute, time, event.id)
+                time = _Time(event.observed_at, event.recorded_at, before_event=event.id)
+                rows = self._claim_rows(slot.subject, slot.attribute, time)
                 rows = [row for row in rows if (row["scope_kind"], row["scope_ref"]) == slot.scope]
                 prior = [
                     row.belief
@@ -342,6 +344,48 @@ class SQLiteBeliefs:
             for subject, attribute in self._slots():
                 self._project(subject, attribute, _Time(now, now), _Cause("clock", now.isoformat()))
 
+    def refresh_calibration(self) -> int:
+        """Reproject surviving outcome confidences at their original resolution boundary."""
+        with self._database.connection() as connection:
+            outcomes = connection.execute(
+                """SELECT o.outcome_id, c.claim_id, c.subject_id, c.attribute, c.scope_kind,
+                    c.scope_ref, e.event_id, e.observed_at, e.recorded_at
+                FROM outcomes o JOIN events e ON e.event_id = o.resolved_by
+                JOIN claims c ON c.claim_id = substr(o.outcome_id, 1, instr(o.outcome_id, ':') - 1)
+                ORDER BY c.claim_id"""
+            ).fetchall()
+            changed = 0
+            for _, group in groupby(outcomes, key=lambda row: row["claim_id"]):
+                first, *rest = group
+                slot = _Slot(
+                    first["subject_id"],
+                    first["attribute"],
+                    (first["scope_kind"], first["scope_ref"]),
+                )
+                time = _Time(
+                    from_millis(first["observed_at"]),
+                    from_millis(first["recorded_at"]),
+                    before_event=first["event_id"],
+                )
+                rows = self._claim_rows(slot.subject, slot.attribute, time)
+                scoped = [
+                    row for row in rows if (row["scope_kind"], row["scope_ref"]) == slot.scope
+                ]
+                probabilities = {
+                    belief.id: belief.p
+                    for belief in self._scope_beliefs(
+                        slot, scoped, self._registry.attributes[slot.attribute], time
+                    )
+                }
+                for row in (first, *rest):
+                    if (p := probabilities.get(row["outcome_id"].split(":", 1)[1])) is not None:
+                        changed += connection.execute(
+                            """UPDATE outcomes SET p_at_resolution = ?
+                            WHERE outcome_id = ? AND p_at_resolution <> ?""",
+                            (p, row["outcome_id"], p),
+                        ).rowcount
+            return changed
+
     def retire_event(self, subject: str, event_id: str, now: datetime) -> None:
         """Close the event's claim intervals at the current valid and transaction time."""
         with self._database.transaction(), self._database.connection() as connection:
@@ -458,6 +502,8 @@ class SQLiteBeliefs:
                         SELECT 1 FROM redacted_evidence r WHERE r.claim_id = c.claim_id
                     )) AND c.status = 'active'
                     AND (? IS NULL OR c.event_id != ?)
+                    AND (? IS NULL OR c.recorded_at < ? OR
+                        e.rowid < (SELECT rowid FROM events WHERE event_id = ?))
                 ORDER BY c.observed_at, c.recorded_at, e.rowid, c.claim_id""",
                 (
                     to_millis(time.tx_at),
@@ -466,6 +512,9 @@ class SQLiteBeliefs:
                     to_millis(time.tx_at),
                     excluded_event,
                     excluded_event,
+                    time.before_event,
+                    to_millis(time.tx_at),
+                    time.before_event,
                 ),
             ).fetchall()
             return cast("list[Row]", rows)
@@ -537,7 +586,7 @@ class SQLiteBeliefs:
                 else origin
                 for origin in origins
             ],
-            self._operations.learning.registry(time.tx_at),
+            self._operations.learning.registry(time.tx_at, before_event=time.before_event),
             spec,
             now=time.valid_at,
             base_rates=base_rates,

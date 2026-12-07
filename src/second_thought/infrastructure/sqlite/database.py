@@ -63,6 +63,8 @@ class SQLiteDatabase:
                     statement = ""
             if legacy:
                 _migrate_judgments(connection)
+            # Outcomes already retain per-resolution attribution for older ledgers.
+            connection.execute("DROP TABLE IF EXISTS source_reliability")
             if not connection.execute(
                 "SELECT 1 FROM pragma_table_info('invalidations') WHERE name = 'cause_event_id'"
             ).fetchone():

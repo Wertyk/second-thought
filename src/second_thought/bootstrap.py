@@ -904,7 +904,6 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
                 privacy,
                 engine.probe_turn,
                 registry,
-                ingest.would_quarantine,
                 models.reveals if models else None,
             )
         )

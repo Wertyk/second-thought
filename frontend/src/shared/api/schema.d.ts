@@ -841,6 +841,10 @@ export interface components {
             /** @default 0 */
             beliefs_recomputed: components["schemas"]["Count"];
             beliefs_revoked: components["schemas"]["Count"];
+            /** @default 0 */
+            calibration_rows_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            calibration_rows_recomputed: components["schemas"]["Count"];
             claims_deleted: components["schemas"]["Count"];
             /** @default 0 */
             decisions_shredded: components["schemas"]["Count"];
@@ -859,7 +863,7 @@ export interface components {
             judgments_deleted: components["schemas"]["Count"];
             /** @default 0 */
             siblings_redacted: components["schemas"]["Count"];
-            summaries_rewritten: components["schemas"]["Count"];
+            summaries_shredded: components["schemas"]["Count"];
             vectors_deleted: components["schemas"]["Count"];
         };
         /** ErrorResponse */
@@ -1091,7 +1095,8 @@ export interface components {
         ForgetReceipt: {
             /** Baseline Events */
             baseline_events?: string[];
-            erased: components["schemas"]["ErasureCounts"];
+            /** Erased */
+            erased: components["schemas"]["ErasureCounts"] | components["schemas"]["LegacyErasureCounts"];
             /** Events Shredded */
             events_shredded?: string[];
             hygiene: components["schemas"]["Hygiene"];
@@ -1116,9 +1121,9 @@ export interface components {
             /**
              * Receipt Version
              * @default 1
-             * @constant
+             * @enum {integer}
              */
-            receipt_version: 1;
+            receipt_version: 1 | 2;
             request: components["schemas"]["ForgetRequest"];
             restriction?: components["schemas"]["Restriction"] | null;
             /**
@@ -1368,6 +1373,36 @@ export interface components {
             /** Synthetic */
             synthetic: boolean;
             total: components["schemas"]["Count"];
+        };
+        /** LegacyErasureCounts */
+        LegacyErasureCounts: {
+            /** @default 0 */
+            actions_flagged: components["schemas"]["Count"];
+            /** @default 0 */
+            actions_paused: components["schemas"]["Count"];
+            /** @default 0 */
+            beliefs_recomputed: components["schemas"]["Count"];
+            beliefs_revoked: components["schemas"]["Count"];
+            claims_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            decisions_shredded: components["schemas"]["Count"];
+            /** @default 0 */
+            deks_destroyed: components["schemas"]["Count"];
+            /** @default 0 */
+            derived_claims_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            edges_deleted: components["schemas"]["Count"];
+            events_shredded: components["schemas"]["Count"];
+            /** @default 0 */
+            fts_docs_deleted: components["schemas"]["Count"];
+            /** Fts Rebuilt */
+            fts_rebuilt: boolean;
+            /** @default 0 */
+            judgments_deleted: components["schemas"]["Count"];
+            /** @default 0 */
+            siblings_redacted: components["schemas"]["Count"];
+            summaries_rewritten: components["schemas"]["Count"];
+            vectors_deleted: components["schemas"]["Count"];
         };
         /** LlmCall */
         LlmCall: {

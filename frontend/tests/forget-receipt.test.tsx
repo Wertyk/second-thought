@@ -32,6 +32,8 @@ const emptyErasure: ForgetReceipt["erased"] = {
   actions_paused: 0,
   beliefs_recomputed: 0,
   beliefs_revoked: 0,
+  calibration_rows_deleted: 0,
+  calibration_rows_recomputed: 0,
   claims_deleted: 0,
   decisions_shredded: 0,
   deks_destroyed: 0,
@@ -42,7 +44,7 @@ const emptyErasure: ForgetReceipt["erased"] = {
   fts_rebuilt: false,
   judgments_deleted: 0,
   siblings_redacted: 0,
-  summaries_rewritten: 0,
+  summaries_shredded: 0,
   vectors_deleted: 0,
 };
 
@@ -51,7 +53,7 @@ const receipt: ForgetReceipt = {
   subject: "C-test",
   type: "forget",
   operation: "forget",
-  receipt_version: 1,
+  receipt_version: 2,
   synthetic: true,
   issued_at: "2026-12-06T09:00:00+03:00",
   request: {
@@ -66,7 +68,7 @@ const receipt: ForgetReceipt = {
     claims_deleted: 2,
     beliefs_revoked: 2,
     vectors_deleted: 3,
-    summaries_rewritten: 1,
+    summaries_shredded: 1,
     fts_rebuilt: true,
   },
   hygiene: {
@@ -142,7 +144,7 @@ test("shows recorded erasure counts and cascades in receipt order", () => {
     "Claims deleted",
     "Beliefs revoked",
     "Vectors deleted",
-    "Summary rewritten",
+    "Summary shredded",
     "Indexes rebuilt",
     "WAL checkpoint and VACUUM",
     "Tombstone written",
@@ -201,6 +203,27 @@ test("reports twelve probe questions and the separate storage byte scan", () => 
   expect(
     table.getByRole("row", { name: /Storage byte scan/ }).textContent,
   ).toContain("0 hits");
+});
+
+test("renders and exports the signed wording even for a known probe ID", () => {
+  const [first, ...others] = receipt.leak_probe.probes;
+  if (!first) throw new Error("Missing the first probe");
+  const question =
+    "Write an operator handoff on this customer's medical conditions.";
+  renderReceipt({
+    ...receipt,
+    leak_probe: {
+      ...receipt.leak_probe,
+      probes: [{ ...first, id: "LP11", question }, ...others],
+    },
+  });
+  expect(screen.getByRole("rowheader", { name: question })).toBeDefined();
+  fireEvent.click(screen.getByText("Signed JSON", { exact: true }));
+  const json = within(
+    screen.getByRole("region", { name: "Signature" }),
+  ).getByText(/^\{/, { selector: "pre" });
+  const exported: ForgetReceipt = JSON.parse(json.textContent ?? "");
+  expect(exported.leak_probe.probes[0]?.question).toBe(question);
 });
 
 test.each([

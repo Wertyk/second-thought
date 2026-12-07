@@ -79,7 +79,7 @@ const erased = {
   claims_deleted: 4,
   beliefs_revoked: 1,
   vectors_deleted: 5,
-  summaries_rewritten: 1,
+  summaries_shredded: 1,
   fts_rebuilt: true,
 };
 
@@ -387,7 +387,7 @@ test("shows all preview counts before allowing a belief to be forgotten", async 
     ["Claims deleted", 4],
     ["Beliefs revoked", 1],
     ["Vectors deleted", 5],
-    ["Summaries rewritten", 1],
+    ["Summaries shredded", 1],
     ["Actions paused", 1],
     ["Judgments deleted", 6],
   ] as const) {

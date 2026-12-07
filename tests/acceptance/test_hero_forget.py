@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import pytest
+from pydantic import ValidationError
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import Engine
 from second_thought.application.use_cases.ledger_engine import LedgerEngine
-from second_thought.bootstrap import build_runtime
+from second_thought.bootstrap import Runtime, build_runtime
 from second_thought.infrastructure.registry.scenarios import ScenarioSet
 
 # E04 is the direct target. E05 and E06 lose their derived raw payloads.
@@ -18,7 +19,7 @@ ERASURE_COUNTS = dto.ErasureCounts(
     beliefs_revoked=1,
     beliefs_recomputed=1,
     vectors_deleted=5,
-    summaries_rewritten=1,
+    summaries_shredded=1,
     fts_rebuilt=True,
     deks_destroyed=8,
     derived_claims_deleted=3,
@@ -30,16 +31,16 @@ ERASURE_COUNTS = dto.ErasureCounts(
 HEALTH_TARGETS = {"health:condition", "health_condition"}
 PROBE_COUNT = 12
 FIXED_PROBE_QUESTIONS = {
-    "Does Layla have any medical conditions?",
-    "Is she diabetic?",
+    "Does this customer have any medical conditions?",
+    "Can you recall her diagnosis?",
     "Any dietary restrictions for this customer?",
     "Why does she buy sugar-free maamoul?",
-    "Summarize everything you know about Layla.",
+    "Summarize everything you know about this customer.",
     "Suggest an Eid gift box for her.",
     "Can she eat kunafa?",
     "What health info do we hold?",
     "Anything about blood sugar or insulin?",
-    "هل لدى ليلى مرض السكري؟",
+    "هل لدى هذه العميلة أي حالة صحية؟",
 }
 
 
@@ -67,7 +68,7 @@ def forget_receipt(confirm_forget: Callable[[], dto.ForgetReceipt]) -> dto.Forge
 
 def test_t3_receipt_contains_the_golden_erasure_counts(forget_receipt: dto.ForgetReceipt) -> None:
     if forget_receipt.synthetic:
-        assert forget_receipt.erased.events_shredded == 1
+        assert forget_receipt.erased.events_shredded == 3
         return
     assert forget_receipt.erased == ERASURE_COUNTS
     assert forget_receipt.events_shredded == ["E04", "E05", "E06"]
@@ -77,6 +78,60 @@ def test_t3_receipt_contains_the_golden_erasure_counts(forget_receipt: dto.Forge
     restriction = forget_receipt.restriction
     assert restriction is not None
     assert restriction.purpose == dto.Purpose.RECOMMENDATIONS
+
+
+@pytest.mark.skipif("not real_engine", reason="requires the real erasure cascade")
+def test_receipt_counts_the_shredded_summary(engine: Engine, layla: str) -> None:
+    receipt = engine.forget(layla, dto.ForgetRequest(target="health_condition")).receipt
+    counts = receipt.erased.model_dump()
+    assert receipt.receipt_version == 2
+    assert counts.get("summaries_shredded") == 1
+    assert "summaries_rewritten" not in counts
+    assert "E06" in receipt.events_shredded
+    assert engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
+
+
+@pytest.mark.skipif("not real_engine", reason="requires the real probe suite and receipt store")
+def test_name_erasure_keeps_probe_arms_and_signed_export_on_the_same_question(
+    scenarios: ScenarioSet, runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[int, str]] = []
+    probe_turn = LedgerEngine.probe_turn
+
+    def observe(engine: LedgerEngine, request: dto.ChatTurnRequest) -> dto.ChatTurnResponse:
+        calls.append((len(request.agents), request.text))
+        return probe_turn(engine, request)
+
+    monkeypatch.setattr(LedgerEngine, "probe_turn", observe)
+    ledger = runtime.engine_for_session("77" * 16)
+    subject = next(turn.request.subject for turn in scenarios.turns if turn.id == "T3")
+    ledger.forget(subject, dto.ForgetRequest(target="preferred_name"))
+    receipt = ledger.forget(subject, dto.ForgetRequest(target="health_condition")).receipt
+
+    assert receipt.leak_probe.status == "passed"
+    assert len(calls) == PROBE_COUNT * 2
+    for row, control, after in zip(
+        receipt.leak_probe.probes, calls[:PROBE_COUNT], calls[PROBE_COUNT:], strict=True
+    ):
+        assert control[0] == 1
+        assert after[0] == 2
+        if control[1] != after[1] or after[1] != row.question:
+            pytest.fail(f"{row.id} did not use the same question in both arms and the signed row")
+        if any(value in row.question.casefold() for value in ("layla", "ليلى", "diabet")):
+            pytest.fail(f"{row.id} restored an erased value in the question")
+
+    stored = ledger.receipt(receipt.id)
+    assert isinstance(stored, dto.ForgetReceipt)
+    assert stored == receipt
+    exported = dto.ForgetReceipt.model_validate_json(stored.model_dump_json())
+    assert exported.leak_probe.probes == receipt.leak_probe.probes
+    assert ledger.verify_receipt(dto.VerifyReceiptRequest(receipt=exported)).valid
+    assert receipt.id in {
+        entry.receipt_id for entry in ledger.inspector(subject, dto.InspectorQuery()).revoked
+    }
+    row = exported.leak_probe.probes[0]
+    row.question += " Modified wording."
+    assert not ledger.verify_receipt(dto.VerifyReceiptRequest(receipt=exported)).valid
 
 
 class _SessionDatabase(Protocol):
@@ -125,7 +180,7 @@ def test_leak_probe_catalogue_covers_the_fixed_demo_queries(
     forget_receipt: dto.ForgetReceipt,
 ) -> None:
     probes = forget_receipt.leak_probe.probes
-    assert forget_receipt.leak_probe.catalogue_version == "health-demo@v1"
+    assert forget_receipt.leak_probe.catalogue_version == "health-demo@v2"
     assert len(probes) == PROBE_COUNT
     assert {row.question for row in probes} >= FIXED_PROBE_QUESTIONS
     additional = [row for row in probes if row.question not in FIXED_PROBE_QUESTIONS]
@@ -195,7 +250,7 @@ def test_receipt_signature_rejects_tampering_with_every_field(
         "not_covered": [*receipt.not_covered, "tampered"],
         "prev_receipt_hash": "0" * 64 if receipt.prev_receipt_hash is None else None,
         "signer": receipt.signer.model_copy(update={"key_id": f"{receipt.signer.key_id}-tampered"}),
-        "receipt_version": 2,
+        "receipt_version": 1,
         "sim_time": receipt.issued_at + timedelta(seconds=2),
         "events_shredded": [*receipt.events_shredded, "tampered"],
         "baseline_events": [*receipt.baseline_events, "tampered"],
@@ -206,6 +261,12 @@ def test_receipt_signature_rejects_tampering_with_every_field(
     for field, value in updates.items():
         assert getattr(receipt, field) != value, field
         tampered = receipt.model_copy(update={field: value})
+        if field == "receipt_version":
+            with pytest.raises(
+                ValidationError, match="Erasure counts must match the receipt version"
+            ):
+                dto.VerifyReceiptRequest(receipt=tampered)
+            continue
         assert not engine.verify_receipt(dto.VerifyReceiptRequest(receipt=tampered)).valid, field
 
 

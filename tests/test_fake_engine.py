@@ -165,11 +165,11 @@ def test_forget_fixture_reports_counts_and_positive_control() -> None:
     assert before.leaked == before.positive_control == 12
     preview = engine.forget_preview(LAYLA, FORGET_HEALTH)
     assert preview.counts == dto.ErasureCounts(
-        events_shredded=1,
+        events_shredded=3,
         claims_deleted=2,
         beliefs_revoked=2,
         vectors_deleted=3,
-        summaries_rewritten=1,
+        summaries_shredded=1,
         fts_rebuilt=True,
     )
     turn = chat(engine, "Please forget that I'm diabetic.").second_thought
@@ -179,6 +179,7 @@ def test_forget_fixture_reports_counts_and_positive_control() -> None:
     receipt = response.receipt
     assert receipt.id == "R-0001"
     assert receipt.erased == preview.counts
+    assert receipt.events_shredded == ["E04", "E05", "E06"]
     assert receipt.synthetic
     assert receipt.restriction is not None
     assert receipt.restriction.attribute == "health_*"

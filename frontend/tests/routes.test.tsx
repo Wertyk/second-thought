@@ -27,6 +27,8 @@ const erasure: components["schemas"]["ErasureCounts"] = {
   actions_paused: 0,
   beliefs_recomputed: 0,
   beliefs_revoked: 1,
+  calibration_rows_deleted: 0,
+  calibration_rows_recomputed: 0,
   claims_deleted: 1,
   decisions_shredded: 0,
   deks_destroyed: 1,
@@ -37,7 +39,7 @@ const erasure: components["schemas"]["ErasureCounts"] = {
   fts_rebuilt: false,
   judgments_deleted: 0,
   siblings_redacted: 0,
-  summaries_rewritten: 0,
+  summaries_shredded: 0,
   vectors_deleted: 1,
 };
 
@@ -401,7 +403,7 @@ test("shows destroyed ledger payloads and links only the events listed on the fo
     events_shredded: ["E-1"],
     synthetic: true,
     operation: "forget",
-    receipt_version: 1,
+    receipt_version: 2,
     issued_at: timestamp,
     request: { kind: "fact", target: "health_condition" },
     tombstone: { category: "health_condition", value_hmac: "synthetic-hmac" },

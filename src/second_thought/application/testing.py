@@ -709,7 +709,7 @@ class FakeEngine:
         if not (attributes or event_ids):
             raise ResourceNotFound("No matching memory to forget")
 
-        # The seeded health cascade drops one derived inference and rewrites one summary.
+        # The seeded health cascade shreds the derived inference and summary.
         affected_events = event_ids | derived_health_events
         return dto.ForgetPreview(
             subject=subject,
@@ -718,11 +718,11 @@ class FakeEngine:
             affected_events=sorted(affected_events),
             paused_actions=self._pausable(subject, sorted(attributes)),
             counts=dto.ErasureCounts(
-                events_shredded=len(event_ids),
+                events_shredded=len(affected_events),
                 claims_deleted=len(claims),
                 beliefs_revoked=len(attributes),
                 vectors_deleted=len(claims) + int(health_fixture),
-                summaries_rewritten=int(health_fixture),
+                summaries_shredded=int(health_fixture),
                 fts_rebuilt=True,
             ),
         )
@@ -763,6 +763,8 @@ class FakeEngine:
                 ).hex(),
             ),
             erased=preview.counts,
+            receipt_version=dto.FORGET_RECEIPT_VERSION,
+            events_shredded=preview.affected_events,
             hygiene=dto.Hygiene(
                 fts_rebuilt=preview.counts.fts_rebuilt,
                 wal_checkpointed=True,
@@ -811,24 +813,14 @@ class FakeEngine:
             )
         for event_id in preview.affected_events:
             row = self._events[event_id]
-            if preview.counts.summaries_rewritten and event_id == "E05":
-                del self._events[event_id]
-            elif preview.counts.summaries_rewritten and event_id == "E06":
-                self._events[event_id] = row.model_copy(
-                    update={
-                        "text": "Usual order: dates, coffee and sugar-free maamoul.",
-                        "derived_from": ["E03"],
-                    }
-                )
-            else:
-                self._events[event_id] = row.model_copy(
-                    update={
-                        "status": "shredded",
-                        "text": None,
-                        "fields": {},
-                        "derived_from": [],
-                    }
-                )
+            self._events[event_id] = row.model_copy(
+                update={
+                    "status": "shredded",
+                    "text": None,
+                    "fields": {},
+                    "derived_from": [],
+                }
+            )
         self._claims = {
             id: row
             for id, row in self._claims.items()

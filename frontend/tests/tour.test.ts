@@ -36,7 +36,7 @@ test("keeps erasure narration neutral until the delayed signature and probe verd
       events_shredded: 3,
       beliefs_revoked: 1,
       vectors_deleted: 5,
-      summaries_rewritten: 1,
+      summaries_shredded: 1,
     },
     leak_probe: { status: "passed", total: 12, leaked: 0 },
   } as ForgetReceipt;
@@ -45,7 +45,7 @@ test("keeps erasure narration neutral until the delayed signature and probe verd
   expect(presenterCaption(erasure, receipt)).not.toContain("crypto-shredded");
   expect(presenterCaption(probes, receipt)).not.toContain("zero leaks");
   expect(presenterCaption(erasure, receipt, true)).toContain(
-    "summary is rewritten",
+    "summary is shredded",
   );
   expect(presenterCaption(probes, receipt, true)).toContain("zero leaks");
 

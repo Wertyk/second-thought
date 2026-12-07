@@ -259,16 +259,6 @@ CREATE TABLE IF NOT EXISTS decision_uses (
     PRIMARY KEY (decision_id, belief_id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS source_reliability (
-    source_type TEXT NOT NULL,
-    attr_class TEXT NOT NULL,
-    alpha REAL NOT NULL,
-    beta REAL NOT NULL,
-    recorded_at INTEGER NOT NULL,
-    cause TEXT NOT NULL,
-    PRIMARY KEY (source_type, attr_class, recorded_at, cause)
-) STRICT;
-
 CREATE TABLE IF NOT EXISTS outcomes (
     outcome_id TEXT PRIMARY KEY NOT NULL,
     p_at_resolution REAL NOT NULL,

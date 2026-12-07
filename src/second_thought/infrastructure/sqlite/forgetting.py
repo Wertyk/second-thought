@@ -6,6 +6,7 @@ from collections.abc import Generator, Iterable, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import Literal, cast, override
@@ -16,7 +17,13 @@ from second_thought.application.ports.privacy import ProbeHash
 from second_thought.application.ports.turns import ActionRevision
 from second_thought.application.use_cases.engine import ResourceNotFound
 from second_thought.application.use_cases.forget import canonical_receipt
-from second_thought.application.use_cases.leak_probe import ATTRIBUTE, CATALOGUE, CATALOGUE_VERSION
+from second_thought.application.use_cases.leak_probe import (
+    ATTRIBUTE,
+    CATALOGUE,
+    CATALOGUE_VERSION,
+    LEGACY_CATALOGUE_VERSION,
+    LEGACY_QUESTIONS,
+)
 from second_thought.domain.services.forget_plan import (
     BLOCKED_BASES,
     DecisionLinks,
@@ -36,26 +43,36 @@ from second_thought.infrastructure.sqlite.retention import RetentionPolicy
 from second_thought.infrastructure.sqlite.storage_scan import count_raw_hits, count_short_text_hits
 
 _MIN_TOKEN_LENGTH = 3
-_PROBE_QUESTIONS = {row.id: row.question for row in CATALOGUE}
+_QUESTION_REF = "sha256:"
+_PROBE_QUESTIONS = {
+    _QUESTION_REF + sha256(row.question.encode()).hexdigest(): row.question for row in CATALOGUE
+}
 
 
 def _receipt(body: str) -> dto.ForgetReceipt:
-    receipt = dto.ForgetReceipt.model_validate_json(body)
-    if receipt.leak_probe.catalogue_version == CATALOGUE_VERSION:
-        for row in receipt.leak_probe.probes:
-            if not row.question and row.id in _PROBE_QUESTIONS:
-                row.question = _PROBE_QUESTIONS[row.id]
-    return receipt
+    payload = json.loads(body)
+    report = payload["leak_probe"]
+    for row in report["probes"]:
+        if report.get("catalogue_version") == CATALOGUE_VERSION and row["question"].startswith(
+            _QUESTION_REF
+        ):
+            row["question"] = _PROBE_QUESTIONS[row["question"]]
+        elif (
+            report.get("catalogue_version") == LEGACY_CATALOGUE_VERSION
+            and not row["question"]
+            and row["id"] in LEGACY_QUESTIONS
+        ):
+            row["question"] = LEGACY_QUESTIONS[row["id"]]
+    return dto.ForgetReceipt.model_validate(payload)
 
 
 def _stored_receipt(receipt: dto.ForgetReceipt) -> str:
     body = json.loads(canonical_receipt(receipt, signed=True))
     if receipt.leak_probe.catalogue_version == CATALOGUE_VERSION:
         for row in body["leak_probe"]["probes"]:
-            # The signed question comes from the immutable catalogue. Keep sensitive
-            # terminology out of the database that the receipt is attesting to.
-            if row["question"] == _PROBE_QUESTIONS.get(row["id"]):
-                row["question"] = ""
+            # Keep probe vocabulary out of the byte scan. The digest identifies
+            # exact wording independent of the probe ID and its current wording.
+            row["question"] = _QUESTION_REF + sha256(row["question"].encode()).hexdigest()
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
@@ -341,7 +358,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     beliefs_revoked=len(plan.beliefs - plan.recomputed),
                     beliefs_recomputed=len(plan.recomputed),
                     vectors_deleted=vectors,
-                    summaries_rewritten=sum(
+                    summaries_shredded=sum(
                         events[key]["channel"] in SUMMARY_CHANNELS
                         for key in plan.events
                         if key in events
@@ -357,6 +374,12 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                     edges_deleted=graph_edges + event_edges,
                     fts_docs_deleted=fts,
                     siblings_redacted=len(plan.redacted_siblings),
+                    calibration_rows_deleted=_count(
+                        conn,
+                        "outcomes",
+                        _outcomes_where(),
+                        (events_json, claims_json, beliefs_json),
+                    ),
                 ),
             ),
             claims,
@@ -582,6 +605,8 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 ),
             )
             self._apply(conn, subject, request, work, receipt_id, now)
+            if work.report.counts.calibration_rows_deleted:
+                work.report.counts.calibration_rows_recomputed = self.beliefs.refresh_calibration()
             self.beliefs.refresh(now)
         return work.report, tombstone, work.tokens
 
@@ -617,9 +642,9 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             row = conn.execute(
                 """SELECT body_json FROM receipts
                 WHERE kind = 'forget' AND json_extract(body_json, '$.subject') = ?
-                AND json_extract(body_json, '$.leak_probe.catalogue_version') = ?
+                AND json_extract(body_json, '$.leak_probe.catalogue_version') IN (?, ?)
                 ORDER BY rowid DESC LIMIT 1""",
-                (subject, CATALOGUE_VERSION),
+                (subject, CATALOGUE_VERSION, LEGACY_CATALOGUE_VERSION),
             ).fetchone()
         return _receipt(row[0]) if row else None
 
@@ -763,8 +788,6 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
             ("beliefs", "belief_id", beliefs),
             ("cascade_processed", "event_id", events),
             ("decisions", "decision_id", _ids(plan.decisions)),
-            ("outcomes", "resolved_by", events),
-            ("source_reliability", "cause", claims),
             ("blocked_writes", "event_id", events),
             ("sor_snapshots", "dek_id", _ids(work.deks)),
             ("deks", "dek_id", _ids(work.deks)),
@@ -773,12 +796,7 @@ class SQLiteForgetting(SQLitePrivacyPolicy):
                 f"DELETE FROM {table} WHERE {field} IN (SELECT value FROM json_each(?))",  # noqa: S608
                 (keys,),
             )
-        conn.execute(
-            """DELETE FROM outcomes WHERE substr(outcome_id, 1, instr(outcome_id, ':') - 1)
-            IN (SELECT value FROM json_each(?)) OR substr(outcome_id, instr(outcome_id, ':') + 1)
-            IN (SELECT value FROM json_each(?))""",
-            (claims, beliefs),
-        )
+        conn.execute("DELETE FROM outcomes WHERE " + _outcomes_where(), (events, claims, beliefs))  # noqa: S608
         if request.kind == "subject":
             conn.execute("DELETE FROM beliefs WHERE subject_id = ?", (subject,))
             conn.execute("DELETE FROM subject_keys WHERE subject_id = ?", (subject,))
@@ -908,3 +926,9 @@ def _edges_where() -> str:
 def _embeddings_where() -> str:
     return """(item_kind = 'claim' AND item_id IN (SELECT value FROM json_each(?)))
         OR (item_kind <> 'claim' AND item_id IN (SELECT value FROM json_each(?)))"""
+
+
+def _outcomes_where() -> str:
+    return """resolved_by IN (SELECT value FROM json_each(?))
+        OR substr(outcome_id, 1, instr(outcome_id, ':') - 1) IN (SELECT value FROM json_each(?))
+        OR substr(outcome_id, instr(outcome_id, ':') + 1) IN (SELECT value FROM json_each(?))"""

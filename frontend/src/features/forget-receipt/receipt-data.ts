@@ -26,7 +26,7 @@ export const verificationQuery = (receipt?: ForgetReceipt) =>
     staleTime: Infinity,
   });
 
-export const erasureCounts = [
+const cascadeCounts = [
   { field: "events_shredded", tile: "Events shredded", step: "DEK destroyed" },
   { field: "claims_deleted", tile: "Claims deleted", step: "Claims deleted" },
   {
@@ -39,12 +39,27 @@ export const erasureCounts = [
     tile: "Vectors deleted",
     step: "Vectors deleted",
   },
-  {
-    field: "summaries_rewritten",
-    tile: "Summaries rewritten",
-    step: "Summary rewritten",
-  },
 ] as const;
+
+export function erasureCounts(erased: ForgetReceipt["erased"]) {
+  const counts = cascadeCounts.map<{
+    tile: string;
+    step: string;
+    count: number;
+  }>(({ field, tile, step }) => ({
+    tile,
+    step,
+    count: erased[field],
+  }));
+  if ("summaries_shredded" in erased) {
+    counts.push({
+      tile: "Summaries shredded",
+      step: "Summary shredded",
+      count: erased.summaries_shredded,
+    });
+  }
+  return counts;
+}
 
 export function cascadeSteps({
   erased,
@@ -52,8 +67,8 @@ export function cascadeSteps({
   tombstone,
   restriction,
 }: ForgetReceipt) {
-  const steps = erasureCounts
-    .filter(({ field }) => erased[field] > 0)
+  const steps = erasureCounts(erased)
+    .filter(({ count }) => count > 0)
     .map<string>(({ step }) => step);
 
   if (erased.fts_rebuilt || hygiene.fts_rebuilt) steps.push("Indexes rebuilt");

@@ -1,7 +1,6 @@
-"""Append reliability versions and calibration outcomes for resolved beliefs."""
+"""Derive source reliability and calibration from attributable resolution outcomes."""
 
 import json
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -21,26 +20,36 @@ class SQLiteLearning:
         self._db = database
         self._registry = registry
 
-    def registry(self, at: datetime) -> Registry:
-        return replace(self._registry, sources=self._sources(at))
+    def registry(self, at: datetime, *, before_event: str | None = None) -> Registry:
+        return replace(self._registry, sources=self._sources(at, before_event=before_event))
 
-    def _sources(self, at: datetime) -> dict[str, SourceSpec]:
+    def _sources(self, at: datetime, *, before_event: str | None = None) -> dict[str, SourceSpec]:
+        tick = to_millis(at)
         with self._db.connection() as connection:
+            # One observation per resolution claim and source. If that source
+            # backed conflicting candidates, a disagreement takes precedence.
             rows = connection.execute(
-                """SELECT * FROM source_reliability WHERE recorded_at <= ?
-                ORDER BY recorded_at, rowid""",
-                (to_millis(at),),
+                """WITH contributions AS (
+                    SELECT s.value AS source, min(o.outcome) AS agrees
+                    FROM outcomes o JOIN events e ON e.event_id = o.resolved_by
+                    CROSS JOIN json_each(o.source_types) s
+                    WHERE e.recorded_at < ? OR (e.recorded_at = ? AND
+                        (? IS NULL OR e.rowid < (SELECT rowid FROM events WHERE event_id = ?)))
+                    GROUP BY substr(o.outcome_id, 1, instr(o.outcome_id, ':') - 1), s.value
+                )
+                SELECT source, sum(agrees) AS alpha, sum(1 - agrees) AS beta
+                FROM contributions GROUP BY source""",
+                (tick, tick, before_event, before_event),
             )
-            return dict(self._registry.sources) | {
-                row["source_type"]: SourceSpec(row["alpha"], row["beta"]) for row in rows
-            }
+            sources = dict(self._registry.sources)
+            for source, alpha, beta in rows:
+                prior = self._registry.sources.get(source, SourceSpec(1, 1))
+                sources[source] = SourceSpec(prior.alpha + alpha, prior.beta + beta)
+            return sources
 
     def resolve(
         self, claim: LedgerClaim, prior: Sequence[dto.Belief], sources: Mapping[str, set[str]]
     ) -> None:
-        now = claim.recorded_at
-        current = self._sources(now)
-        updates: dict[str, set[bool]] = defaultdict(set)
         with self._db.connection() as connection:
             for belief in prior:
                 if belief.state in {dto.BeliefState.SUPERSEDED, dto.BeliefState.REVOKED}:
@@ -56,24 +65,6 @@ class SQLiteLearning:
                         json.dumps(sorted(observed)),
                         int(agrees),
                         claim.event_id,
-                    ),
-                )
-                for source in observed:
-                    updates[source].add(agrees)
-            for source, results in updates.items():
-                # One contribution per source and per resolved slot. Conflicting
-                # assertions from the same source count as one disagreement.
-                params = current.get(source, SourceSpec(1, 1))
-                agrees = results == {True}
-                connection.execute(
-                    "INSERT OR IGNORE INTO source_reliability VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        source,
-                        "*",
-                        params.alpha + agrees,
-                        params.beta + (not agrees),
-                        to_millis(now),
-                        claim.origin.claim_id,
                     ),
                 )
 

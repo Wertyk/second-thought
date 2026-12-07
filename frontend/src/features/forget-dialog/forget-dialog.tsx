@@ -18,7 +18,7 @@ export function BlastRadius({ preview }: { preview: Schema["ForgetPreview"] }) {
     ["Claims deleted", counts.claims_deleted],
     ["Beliefs revoked", counts.beliefs_revoked],
     ["Vectors deleted", counts.vectors_deleted],
-    ["Summaries rewritten", counts.summaries_rewritten],
+    ["Summaries shredded", counts.summaries_shredded],
     ["Actions paused", preview.paused_actions.length],
     ["Judgments deleted", preview.judgments_deleted ?? 0],
   ] as const;

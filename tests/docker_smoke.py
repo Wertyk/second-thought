@@ -144,7 +144,7 @@ def check_recorded_forget_receipts(client: httpx.Client) -> None:
     receipt = read(client.post(endpoint, json=data), dto.ForgetResponse).receipt
     probe = receipt.leak_probe
     check(
-        (probe.status, probe.total, probe.leaked, probe.positive_control) == ("passed", 12, 0, 8),
+        (probe.status, probe.total, probe.leaked, probe.positive_control) == ("passed", 12, 0, 9),
         "The seeded disclosure did not pass its recorded leak probes",
     )
 

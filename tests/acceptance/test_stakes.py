@@ -372,6 +372,50 @@ def test_only_feedback_updates_reliability_and_preserves_old_snapshot(
     assert corrected.beta == original_source.beta + 1
 
 
+def test_forgetting_feedback_matches_a_ledger_with_only_the_surviving_resolution(
+    runtime: Runtime, scenarios: ScenarioSet
+) -> None:
+    forgotten, surviving, downstream = "C-erased-feedback", "C-kept-feedback", "C-downstream"
+    slot = "home_city"
+    source = "customer/whatsapp/channel_match"
+
+    def observe(engine: Engine, subject: str) -> None:
+        engine.ingest(
+            dto.EventRequest(
+                subject=subject, channel="whatsapp", verified=True, fields={slot: "Doha"}
+            )
+        )
+
+    def record_feedback(engine: Engine, *, both: bool) -> None:
+        engine.clock(dto.ClockRequest(now=scenarios.demo_now))
+        if both:
+            observe(engine, forgotten)
+            engine.confirm(forgotten, slot, dto.ConfirmRequest())
+        engine.clock(dto.ClockRequest(advance_seconds=1))
+        observe(engine, surviving)
+        engine.confirm(surviving, slot, dto.ConfirmRequest())
+        engine.clock(dto.ClockRequest(advance_seconds=1))
+        observe(engine, downstream)
+
+    ledger = runtime.engine_for_session("33" * 16)
+    reference = runtime.engine_for_session("44" * 16)
+    record_feedback(ledger, both=True)
+    record_feedback(reference, both=False)
+    before = next(row for row in ledger.calibration().sources if row.source == source)
+    assert (before.alpha, before.beta, before.n) == (42, 3, 2)
+
+    receipt = ledger.forget(forgotten, dto.ForgetRequest(target=slot)).receipt
+    current = ledger.calibration()
+    learned = next(row for row in current.sources if row.source == source)
+    assert (learned.alpha, learned.beta, learned.n) == (41, 3, 1)
+    assert current == reference.calibration()
+    assert ledger.belief(downstream, slot).candidates[0].p == (
+        reference.belief(downstream, slot).candidates[0].p
+    )
+    assert receipt.erased.model_dump().get("calibration_rows_deleted") == 1
+    assert receipt.erased.model_dump().get("calibration_rows_recomputed") == 1
+
+
 def test_cascade_orders_writes_sharing_the_same_clock_tick(engine: Engine) -> None:
     subject, slot = "C-same-tick", "delivery_address"
     engine.ingest(

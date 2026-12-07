@@ -57,7 +57,7 @@
       "start_ms": 50440,
       "duration_ms": 8640,
       "requires": "erasure",
-      "caption": "The original message is crypto-shredded. The derived belief is revoked, vectors are deleted, and the summary is rewritten."
+      "caption": "The original message is crypto-shredded. The derived belief is revoked, vectors are deleted, and the summary is shredded."
     },
     {
       "step": 3,

@@ -224,10 +224,13 @@ export function ForgetReceiptView({
     </section>
   );
   const tiles = [
-    { field: "deks_destroyed", tile: "Record keys destroyed" },
-    ...erasureCounts,
-    { field: "derived_claims_deleted", tile: "Derived claims deleted" },
-    { field: "edges_deleted", tile: "Graph edges deleted" },
+    { tile: "Record keys destroyed", count: receipt.erased.deks_destroyed },
+    ...erasureCounts(receipt.erased),
+    {
+      tile: "Derived claims deleted",
+      count: receipt.erased.derived_claims_deleted,
+    },
+    { tile: "Graph edges deleted", count: receipt.erased.edges_deleted },
   ] as const;
   const counts = (
     <section
@@ -239,9 +242,9 @@ export function ForgetReceiptView({
         aria-label="Erasure counts"
         className="grid grid-cols-2 gap-px border border-rule-strong bg-rule-strong sm:grid-cols-4"
       >
-        {tiles.map(({ field, tile }, index) => (
+        {tiles.map(({ tile, count }, index) => (
           <motion.div
-            key={field}
+            key={tile}
             className="flex flex-col-reverse justify-end gap-1 bg-panel p-3"
             initial={reduceMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -252,7 +255,7 @@ export function ForgetReceiptView({
           >
             <dt className="text-xs text-muted">{tile}</dt>
             <dd className="font-display text-4xl leading-none text-ink">
-              {receipt.erased[field]}
+              {count}
             </dd>
           </motion.div>
         ))}

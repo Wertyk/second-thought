@@ -101,7 +101,6 @@ def test_schema_pragmas_and_event_shredding(
         "action_uses",
         "decisions",
         "decision_uses",
-        "source_reliability",
         "outcomes",
         "tombstones",
         "restrictions",

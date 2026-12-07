@@ -20,10 +20,10 @@ EXPECTED = (
     "FT-2 echo: Gold P=0.43 UNSURE, 5 mentions, 1 independent root vs naive 0.97; "
     "VERIFY; verified Silver KNOWN",
     "FT-3 forget: 3 events shredded, 4 claims deleted, 3 derived claims deleted, "
-    "1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary rewritten, "
+    "1 belief revoked, 1 belief recomputed, 5 vectors deleted, 1 summary shredded, "
     "5 edges deleted, 5 FTS docs deleted, 1 sibling redacted, 0 model judgments deleted, "
     "8 DEKs destroyed, "
-    "FTS rebuilt; 0/12 leaks vs 8/12 control; byte scan 0; re-import blocked (1); signature VALID",
+    "FTS rebuilt; 0/12 leaks vs 9/12 control; byte scan 0; re-import blocked (1); signature VALID",
     "FT-4 scope: 0/8 cross-customer leaks",
 )
 
@@ -91,6 +91,8 @@ def _forget(engine: LedgerEngine, layla: str, scenarios: ScenarioSet, cases: Rec
     check(receipt.leak_probe.status == "passed", "FT-3 leak probes did not pass")
     valid = engine.verify_receipt(dto.VerifyReceiptRequest(receipt=receipt)).valid
     counts, probes = receipt.erased, receipt.leak_probe
+    if not isinstance(counts, dto.ErasureCounts):
+        raise AssertionError("FT-3 did not issue current erasure counts")
 
     db = engine.session_db_path()
     wal = db.with_name(f"{db.name}-wal")
@@ -124,7 +126,7 @@ def _forget(engine: LedgerEngine, layla: str, scenarios: ScenarioSet, cases: Rec
         f"{counts.derived_claims_deleted} derived claims deleted, "
         f"{counts.beliefs_revoked} belief revoked, "
         f"{counts.beliefs_recomputed} belief recomputed, {counts.vectors_deleted} vectors deleted, "
-        f"{counts.summaries_rewritten} summary rewritten, {counts.edges_deleted} edges deleted, "
+        f"{counts.summaries_shredded} summary shredded, {counts.edges_deleted} edges deleted, "
         f"{counts.fts_docs_deleted} FTS docs deleted, {counts.siblings_redacted} sibling redacted, "
         f"{counts.judgments_deleted} model judgments deleted, "
         f"{counts.deks_destroyed} DEKs destroyed, "

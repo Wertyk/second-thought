@@ -63,7 +63,8 @@ export function presenterCaption(
     return counts.events_shredded > 0 &&
       counts.beliefs_revoked > 0 &&
       counts.vectors_deleted > 0 &&
-      counts.summaries_rewritten > 0
+      "summaries_shredded" in counts &&
+      counts.summaries_shredded > 0
       ? segment.caption
       : "The signed receipt lists the recorded erasure counts.";
   }

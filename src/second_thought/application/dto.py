@@ -11,6 +11,7 @@ type NonEmpty = Annotated[str, Field(min_length=1)]
 type LlmMode = Literal["live", "replay", "offline"]
 type LlmTraceMode = Literal["live", "replay", "offline", "synthetic"]
 type HealthLlmMode = Literal["live", "replay", "offline", "fake"]
+FORGET_RECEIPT_VERSION = 2
 
 
 class Contract(BaseModel):
@@ -494,12 +495,11 @@ class ForgetRequest(Contract):
         return self
 
 
-class ErasureCounts(Contract):
+class _ErasureTotals(Contract):
     events_shredded: Count
     claims_deleted: Count
     beliefs_revoked: Count
     vectors_deleted: Count
-    summaries_rewritten: Count
     fts_rebuilt: bool
     actions_paused: Count = 0
     actions_flagged: Count = 0
@@ -511,6 +511,16 @@ class ErasureCounts(Contract):
     edges_deleted: Count = 0
     fts_docs_deleted: Count = 0
     siblings_redacted: Count = 0
+
+
+class LegacyErasureCounts(_ErasureTotals):
+    summaries_rewritten: Count
+
+
+class ErasureCounts(_ErasureTotals):
+    summaries_shredded: Count
+    calibration_rows_deleted: Count = 0
+    calibration_rows_recomputed: Count = 0
 
 
 class ForgetPreview(Contract):
@@ -598,14 +608,14 @@ class ForgetReceipt(Contract):
     issued_at: AwareDatetime
     request: ForgetRequest
     tombstone: Tombstone
-    erased: ErasureCounts
+    erased: ErasureCounts | LegacyErasureCounts
     hygiene: Hygiene
     leak_probe: LeakProbeResponse
     restriction: Restriction | None = None
     not_covered: list[str]
     prev_receipt_hash: str | None = None
     signer: SigningKey
-    receipt_version: Literal[1] = 1
+    receipt_version: Literal[1, 2] = 1
     sim_time: AwareDatetime | None = None
     events_shredded: list[str] = Field(default_factory=list)
     baseline_events: list[str] = Field(default_factory=list)
@@ -616,6 +626,14 @@ class ForgetReceipt(Contract):
             "including nulls and omitting only the signature field."
         )
     )
+
+    @model_validator(mode="after")
+    def validate_erasure_version(self) -> Self:
+        if (self.receipt_version == FORGET_RECEIPT_VERSION) != isinstance(
+            self.erased, ErasureCounts
+        ):
+            raise ValueError("Erasure counts must match the receipt version")
+        return self
 
 
 type Receipt = Annotated[ForgetReceipt | RelianceReceipt, Field(discriminator="type")]

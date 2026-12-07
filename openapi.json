@@ -942,6 +942,14 @@
           "beliefs_revoked": {
             "$ref": "#/components/schemas/Count"
           },
+          "calibration_rows_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "calibration_rows_recomputed": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
           "claims_deleted": {
             "$ref": "#/components/schemas/Count"
           },
@@ -980,7 +988,7 @@
             "$ref": "#/components/schemas/Count",
             "default": 0
           },
-          "summaries_rewritten": {
+          "summaries_shredded": {
             "$ref": "#/components/schemas/Count"
           },
           "vectors_deleted": {
@@ -992,8 +1000,8 @@
           "claims_deleted",
           "beliefs_revoked",
           "vectors_deleted",
-          "summaries_rewritten",
-          "fts_rebuilt"
+          "fts_rebuilt",
+          "summaries_shredded"
         ],
         "title": "ErasureCounts",
         "type": "object"
@@ -1754,7 +1762,15 @@
             "type": "array"
           },
           "erased": {
-            "$ref": "#/components/schemas/ErasureCounts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErasureCounts"
+              },
+              {
+                "$ref": "#/components/schemas/LegacyErasureCounts"
+              }
+            ],
+            "title": "Erased"
           },
           "events_shredded": {
             "items": {
@@ -1806,8 +1822,11 @@
             "title": "Prev Receipt Hash"
           },
           "receipt_version": {
-            "const": 1,
             "default": 1,
+            "enum": [
+              1,
+              2
+            ],
             "title": "Receipt Version",
             "type": "integer"
           },
@@ -2612,6 +2631,80 @@
           "probes"
         ],
         "title": "LeakProbeResponse",
+        "type": "object"
+      },
+      "LegacyErasureCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "actions_flagged": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "actions_paused": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "beliefs_recomputed": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "beliefs_revoked": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "claims_deleted": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "decisions_shredded": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "deks_destroyed": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "derived_claims_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "edges_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "events_shredded": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "fts_docs_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "fts_rebuilt": {
+            "title": "Fts Rebuilt",
+            "type": "boolean"
+          },
+          "judgments_deleted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "siblings_redacted": {
+            "$ref": "#/components/schemas/Count",
+            "default": 0
+          },
+          "summaries_rewritten": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "vectors_deleted": {
+            "$ref": "#/components/schemas/Count"
+          }
+        },
+        "required": [
+          "events_shredded",
+          "claims_deleted",
+          "beliefs_revoked",
+          "vectors_deleted",
+          "fts_rebuilt",
+          "summaries_rewritten"
+        ],
+        "title": "LegacyErasureCounts",
         "type": "object"
       },
       "LlmCall": {
