@@ -25,13 +25,16 @@ class SQLiteBudget(BudgetGuard):
         self._session_usd = session_usd
 
     @override
-    def reserve(self, session_id: str, estimated_usd: Decimal, *, now: datetime) -> str | None:
+    def reserve(
+        self, session_id: str, estimated_usd: Decimal, *, now: datetime, uncapped: bool = False
+    ) -> str | None:
         _check_cost(estimated_usd)
         with self._db.transaction(), self._db.connection() as conn:
             day = now.astimezone(UTC).date().isoformat()
-            remaining = self._remaining(conn, session_id, day)
-            if remaining <= 0 or estimated_usd > remaining:
-                return None
+            if not uncapped:
+                remaining = self._remaining(conn, session_id, day)
+                if remaining <= 0 or estimated_usd > remaining:
+                    return None
             reservation = uuid4().hex
             conn.execute(
                 "INSERT INTO budget_ledger VALUES (?, ?, ?, ?, NULL)",

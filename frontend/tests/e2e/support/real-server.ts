@@ -66,7 +66,8 @@ export async function withRealServer(
         ...process.env,
         DATA_DIR: dataDir,
         ENGINE: "real",
-        PUBLIC_DEMO: "true",
+        // Only local budgeted live mode can pause when a visitor has no judge access.
+        PUBLIC_DEMO: paused ? "false" : "true",
         EMBED_PROBE: "0",
         DEMO_NOW: "2026-12-06T09:00:00+03:00",
         LLM_MODE: "replay",

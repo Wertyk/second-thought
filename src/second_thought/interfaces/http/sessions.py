@@ -6,19 +6,20 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from ipaddress import IPv4Address, ip_address
 
-from fastapi import Request, Response
+from fastapi import Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from second_thought.application import dto
 from second_thought.bootstrap import SessionAdmission, SessionCapacity, SessionEnded, new_session_id
-from second_thought.interfaces.http.deps import RATE_LIMIT_DETAIL, request_runtime
+from second_thought.interfaces.http.deps import RATE_LIMIT_DETAIL, request_runtime, visitor_ip
 
 _COOKIE = "st_sid"
 _SIGNED_SESSION = re.compile(r"([0-9a-f]{32})\.([0-9]{1,14})\.([0-9a-f]{64})")
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEPLOYMENT_READS = {"/.well-known/second-thought-signing-key", "/api/eval/results"}
 _OPTIONAL_SESSION = {"/api/meta", "/api/calibration"}
+JUDGE_SESSION = "/api/judge/session"
 _ENDED = "Your previous demo session ended. Reload the page to start a new demo."
 _NEW_DEMO = (
     "Your previous demo session ended. A new demo has started with the original sample data."
@@ -119,6 +120,24 @@ def _retry(status: int, detail: str, seconds: int) -> JSONResponse:
     )
 
 
+def _judge_write_error(request: Request) -> JSONResponse | None:
+    sandbox = request_runtime(request).sandbox
+    headers = {"Cache-Control": "no-store"}
+    if sandbox is None or sandbox.judge_sign_in is None:
+        return JSONResponse({"detail": "Not found"}, status_code=404, headers=headers)
+    origins = request.headers.getlist("origin")
+    if not request.cookies.get(_COOKIE, "") or (
+        origins and origins != [f"{request.url.scheme}://{request.url.netloc}"]
+    ):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403, headers=headers)
+    types = request.headers.getlist("content-type")
+    if (
+        request.method == "POST" or types or request.headers.get("content-length", "0") != "0"
+    ) and (len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json"):
+        return JSONResponse({"detail": "JSON required"}, status_code=415, headers=headers)
+    return None
+
+
 def _session_problem(
     error: SessionEnded | SessionAdmission | SessionCapacity, rate_window: int
 ) -> JSONResponse:
@@ -129,16 +148,26 @@ def _session_problem(
     return _retry(503, "All visitor sandboxes are busy. Try again shortly.", 5)
 
 
-async def public_session(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
+def _request_path(request: Request) -> str:
     path = str(request.scope["path"])
     root = request.scope.get("root_path", "")
     if root and path.startswith(f"{root}/"):
         path = path.removeprefix(root)
+    return path.rstrip("/")
+
+
+async def public_session(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    path = _request_path(request)
     sandbox = request_runtime(request).sandbox
     _fly_ingress(request)
-    path = path.rstrip("/")
+    if (
+        path == JUDGE_SESSION
+        and request.method in {"POST", "DELETE"}
+        and (problem := _judge_write_error(request))
+    ):
+        return problem
     if sandbox is None or path in _DEPLOYMENT_READS or not path.startswith("/api/"):
         return await call_next(request)
 
@@ -149,7 +178,7 @@ async def public_session(
     if cookie and previous is None:
         return _session_ended()
     sid = previous or new_session_id()
-    ip = request.client.host if request.client else "unknown"
+    ip = visitor_ip(request)
     if request.method not in _SAFE and not sandbox.rates.allow(
         sid, ip, chat=path == "/api/chat/turn", now=now
     ):
@@ -176,15 +205,18 @@ async def public_session(
     finally:
         await run_in_threadpool(lease.__exit__, None, None, None)
 
-    if session is None:
-        if previous is not None or path != "/api/meta" or request.method != "GET":
-            # The payload is visitor-dependent once a sandbox is established.
-            response.headers["Cache-Control"] = "no-store"
-            return response
+    if path == JUDGE_SESSION and response.status_code == status.HTTP_413_CONTENT_TOO_LARGE:
+        response = JSONResponse({"detail": "Content too large"}, status_code=response.status_code)
+
+    issue_identity = previous is None and path == "/api/meta" and request.method == "GET"
+    if session is None and issue_identity:
         # Keep the metadata-first API workflow usable with a pending, database-free identity.
         sid = await run_in_threadpool(sandbox.pool.page_identity, None)
 
-    ttl = sandbox.pool.ttl
-    expires = int(sandbox.now().timestamp() + ttl)
-    _set_cookie(request, response, _signed(sid, expires, secret), ttl)
+    if session is not None or issue_identity:
+        ttl = sandbox.pool.ttl
+        expires = int(sandbox.now().timestamp() + ttl)
+        _set_cookie(request, response, _signed(sid, expires, secret), ttl)
+    else:
+        response.headers["Cache-Control"] = "no-store"
     return response

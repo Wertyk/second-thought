@@ -17,6 +17,7 @@ from typing import BinaryIO
 
 from second_thought.application.use_cases.engine import Engine
 from second_thought.infrastructure.config import Settings
+from second_thought.infrastructure.session.budget import SessionBudget
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -36,6 +37,7 @@ class SessionEnded(Exception):
 @dataclass(slots=True)
 class Session:
     id: str
+    budget: SessionBudget
     path: Path
     engine: Engine
     last_used: float
@@ -48,7 +50,8 @@ class SessionPool:
         self,
         settings: Settings,
         prepare: Callable[[Path], None],
-        create: Callable[[Path, Path, str], Engine],
+        create: Callable[[Path, Path, SessionBudget], Engine],
+        create_budget: Callable[[str], SessionBudget],
         now: Callable[[], float],
     ) -> None:
         self.ttl = settings.session_ttl_minutes * 60
@@ -57,6 +60,7 @@ class SessionPool:
         self._root = settings.data_dir / "sandboxes"
         self._prepare = prepare
         self._create = create
+        self._create_budget = create_budget
         self._now = now
         self._lock = RLock()
         self._changed = Condition(self._lock)
@@ -100,13 +104,13 @@ class SessionPool:
             raise
         self._directory, self._owner = directory, owner
 
-    def _new_pair(self, sid: str) -> tuple[Path, Engine]:
+    def _new_pair(self, budget: SessionBudget) -> tuple[Path, Engine]:
         assert self._directory is not None  # noqa: S101
         template = self._directory / "template" / "ledger.st.db"
-        directory = Path(mkdtemp(prefix=f"session-{sid}-", dir=self._directory))
+        directory = Path(mkdtemp(prefix=f"session-{budget.sid}-", dir=self._directory))
         path = directory / "ledger.st.db"
         try:
-            return path, self._create(template, path, sid)
+            return path, self._create(template, path, budget)
         except BaseException:
             rmtree(directory)
             raise
@@ -175,7 +179,8 @@ class SessionPool:
             oldest = self._reserve(sid, self._now(), admit)
         try:
             self.start()
-            path, engine = self._new_pair(sid)
+            budget = self._create_budget(sid)
+            path, engine = self._new_pair(budget)
         except BaseException:
             with self._changed:
                 del self._starting[sid]
@@ -191,7 +196,9 @@ class SessionPool:
                 rmtree(path.parent, ignore_errors=True)
                 raise
             self._pending.pop(sid, None)
-            session = self._sessions[sid] = Session(sid, path, engine, self._now(), requests=1)
+            session = self._sessions[sid] = Session(
+                sid, budget, path, engine, self._now(), requests=1
+            )
             return session
 
     def _touch(self, session: Session) -> None:
@@ -225,7 +232,7 @@ class SessionPool:
 
     def reset(self, session: Session) -> Engine:
         # The request holds the session lock. Publish the new pair only after both files are ready.
-        path, engine = self._new_pair(session.id)
+        path, engine = self._new_pair(session.budget)
         old = session.path
         session.path, session.engine = path, engine
         with suppress(FileNotFoundError):

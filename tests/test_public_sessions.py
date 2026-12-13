@@ -1156,3 +1156,368 @@ def test_session_write_waits_for_model_without_holding_a_sqlite_transaction(
         asyncio.run(verify())
     finally:
         runtime.close()
+
+
+_JUDGE = "/api/judge/session"
+_FREE_TEXT = {**_CHAT, "text": "Hello from the visitor sandbox, nice to meet you!"}
+
+
+def test_fly_judging_keeps_one_machine_ready_and_credentials_out_of_config() -> None:
+    config = loads(Path("fly.toml").read_text())
+    assert config["env"]["LLM_ENDPOINT"] == "direct"
+    assert config["env"]["REPLAY_MISS"] == "live"
+    service = config["http_service"]
+    assert service["auto_stop_machines"] == "off"
+    assert service["auto_start_machines"] is True
+    assert service["min_machines_running"] == 1
+    example = Path(".env.example").read_text().splitlines()
+    for name in ("JUDGE_LOGIN", "JUDGE_PASSWORD", "OLLAMA_API_KEY"):
+        assert name not in config["env"]
+        assert f"{name}=" in example
+
+
+@pytest.fixture
+def judge(master: bytes, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    monkeypatch.setenv("SECOND_THOUGHT_DEMO", "1")
+    credentials = {"login": token_bytes(12).hex(), "password": token_bytes(20).hex()}
+    for key, value in credentials.items():
+        monkeypatch.setenv(f"JUDGE_{key.upper()}", value)
+    return credentials
+
+
+@pytest.mark.parametrize("missing", ["JUDGE_LOGIN", "JUDGE_PASSWORD", "OLLAMA_API_KEY", "LLM_URL"])
+def test_judge_requires_both_credentials_and_a_configured_transport(
+    judge: dict[str, str], monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setenv("LLM_ENDPOINT", "direct")
+    monkeypatch.setenv("OLLAMA_API_KEY", token_bytes(24).hex())
+    monkeypatch.setenv(missing, "https://invalid.test" if missing == "LLM_URL" else "")
+    with TestClient(create_app(engine_mode="real")) as client:
+        meta = _ok(client.get("/api/meta")).json()
+        assert not meta.get("judge_sign_in_available")
+        assert not meta.get("is_judge")
+        for response in (client.post(_JUDGE, json=judge), client.delete(_JUDGE)):
+            assert response.status_code == 404
+            assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_judge_credentials_stay_out_of_errors_logs_and_ledger(
+    judge: dict[str, str], wall: FakeWall, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    caplog.set_level("DEBUG")
+    runtime = build_runtime("real", now=wall.now)
+    assert runtime.sandbox is not None
+    with TestClient(create_app(runtime=runtime)) as client:
+        before = _ok(client.get("/api/meta"))
+        assert before.json()["judge_sign_in_available"]
+        assert not before.json()["is_judge"]
+        sid = _sid(client)
+        malformed = client.post(_JUDGE, json={**judge, "unexpected": judge["password"]})
+        assert malformed.status_code == 400
+        incomplete = client.post(_JUDGE, json={"password": judge["password"]})
+        assert incomplete.status_code == 400
+        wrong_login = client.post(_JUDGE, json={**judge, "login": "無"})
+        wrong_password = client.post(_JUDGE, json={**judge, "password": "無"})
+        assert wrong_login.status_code == wrong_password.status_code == 401
+        assert wrong_login.content == wrong_password.content
+        assert not _ok(client.get("/api/meta")).json()["is_judge"]
+        success = _ok(client.post(_JUDGE, json=judge, headers={"Origin": "http://testserver"}))
+        assert success.json() == {"judge_sign_in_available": True, "is_judge": True}
+        assert _sid(client) == sid
+        after = _ok(client.get("/api/meta"))
+        assert after.json()["is_judge"]
+        turn = _ok(client.post("/api/chat/turn", json=_CHAT))
+        responses = (
+            before,
+            malformed,
+            incomplete,
+            wrong_login,
+            wrong_password,
+            success,
+            after,
+            turn,
+        )
+        for response in responses:
+            assert response.headers["Cache-Control"] == "no-store"
+        for value in judge.values():
+            assert value not in repr(runtime.sandbox.settings)
+            assert value not in runtime.sandbox.settings.model_dump_json()
+            assert value not in caplog.text
+            assert all(value not in response.text for response in responses)
+            for path in tmp_path.rglob("*.db*"):
+                if path.is_file():
+                    assert value.encode() not in path.read_bytes()
+
+
+def test_judge_writes_require_session_same_origin_and_json(judge: dict[str, str]) -> None:
+    with TestClient(create_app(engine_mode="real")) as client:
+        assert client.post(_JUDGE, json=judge).status_code == 403
+        _ok(client.get("/api/meta"))
+        foreign = {"Origin": "https://other.test"}
+        assert client.post(_JUDGE, json=judge, headers=foreign).status_code == 403
+        assert client.post(_JUDGE, data=judge).status_code == 415
+        malformed = client.post(_JUDGE, content=b"{", headers={"Content-Type": "application/json"})
+        assert malformed.status_code == 400
+        oversized = client.post(_JUDGE, json={**judge, "login": "x" * 1_048_576})
+        assert oversized.status_code == 413
+        dto.ErrorResponse.model_validate(oversized.json())
+        assert oversized.headers["Cache-Control"] == "no-store"
+        invalid = client.post(_JUDGE, headers={"Cookie": "st_sid=invalid"}, json=judge)
+        assert invalid.status_code == 409
+        assert not _ok(client.get("/api/meta")).json()["is_judge"]
+        _ok(client.post(_JUDGE, json=judge))
+        assert client.delete(_JUDGE, headers=foreign).status_code == 403
+        assert client.delete(_JUDGE, headers={"Content-Type": "text/plain"}).status_code == 415
+        assert _ok(client.get("/api/meta")).json()["is_judge"]
+        signed_out = _ok(client.delete(_JUDGE))
+        assert signed_out.headers["Cache-Control"] == "no-store"
+        assert not signed_out.json()["is_judge"]
+
+
+def test_judge_failure_window_follows_fly_ip_across_sessions_and_successes(
+    judge: dict[str, str], wall: FakeWall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FLY_PROXY_INGRESS", "true")
+    monkeypatch.setenv("RATE_WINDOW_SECONDS", "15")
+    app = create_app(runtime=build_runtime("real", now=wall.now))
+    with TestClient(app, client=("172.19.0.2", 9000), base_url="https://testserver") as client:
+        client.headers.update({"Fly-Client-IP": "192.0.2.1", "X-Forwarded-Proto": "https"})
+        _ok(client.get("/api/meta"))
+        wrong = {**judge, "login": ""}
+        assert client.post(_JUDGE, json=wrong).status_code == 401
+        _ok(client.post(_JUDGE, json=judge))
+        _ok(client.delete(_JUDGE))
+        wall.advance(timedelta(minutes=1))
+        client.cookies.clear()
+        _ok(client.get("/api/meta"))
+        for _ in range(4):
+            assert client.post(_JUDGE, json=wrong).status_code == 401
+        client.headers["X-Forwarded-For"] = "192.0.2.2"
+        for body in (wrong, judge):
+            limited = client.post(_JUDGE, json=body)
+            assert limited.status_code == 429
+            assert limited.headers["Retry-After"] == "540"
+            assert limited.headers["Cache-Control"] == "no-store"
+        assert not _ok(client.get("/api/meta")).json()["is_judge"]
+        other_ip = {"Fly-Client-IP": "2001:db8::2"}
+        _ok(client.post(_JUDGE, json=judge, headers=other_ip))
+        _ok(client.delete(_JUDGE, headers=other_ip))
+        wall.advance(timedelta(seconds=539))
+        assert client.post(_JUDGE, json=judge).status_code == 429
+        wall.advance(timedelta(seconds=1))
+        _ok(client.post(_JUDGE, json=judge))
+
+
+@pytest.mark.parametrize("policy", [("live", "live"), ("replay", "live"), ("offline", "error")])
+def test_judge_gate_records_anonymous_turns_without_spending(
+    judge: dict[str, str],
+    live_model: Callable[[int], list[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    policy: tuple[str, str],
+    tmp_path: Path,
+) -> None:
+    requests = live_model(5)
+    mode, miss = policy
+    monkeypatch.setenv("LLM_MODE", mode)
+    monkeypatch.setenv("REPLAY_MISS", miss)
+    monkeypatch.setenv("LLM_ENDPOINT", "direct")
+    monkeypatch.setenv("OLLAMA_API_KEY", token_bytes(24).hex())
+    with TestClient(create_app(engine_mode="real")) as client:
+        status = _ok(client.get("/api/meta")).json()
+        assert status["judge_sign_in_available"]
+        assert not status["is_judge"]
+        assert status["daily_budget_remaining_usd"] > 0
+        assert (status["llm_mode"], status["replay_miss"]) == ("replay", "offline")
+        assert not status["live_model_paused"]
+        _ok(client.post("/api/events", json=_NOTE))
+        turn = _ok(client.post("/api/chat/turn", json=_FREE_TEXT)).json()["second_thought"]
+        assert any(call["mode"] == "offline" for call in turn["receipt"]["llm"])
+        assert not requests
+        with closing(sqlite3.connect(tmp_path / "global.db")) as db:
+            assert db.execute("SELECT count(*) FROM budget_ledger").fetchone() == (0,)
+        _ok(client.post(_JUDGE, json=judge))
+        _ok(client.post("/api/events", json={**_NOTE, "text": "Another synthetic visitor note"}))
+        assert len(requests) == 1
+
+
+@pytest.mark.parametrize("public_demo", ["true", "false"])
+def test_judge_replays_tour_and_settles_live_misses_with_all_caps_at_zero(
+    judge: dict[str, str],
+    wall: FakeWall,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    public_demo: str,
+) -> None:
+    monkeypatch.setenv("PUBLIC_DEMO", public_demo)
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0")
+    monkeypatch.setenv("LLM_SESSION_CALLS", "0")
+    monkeypatch.setenv("SESSION_LLM_BUDGET_USD", "0")
+    monkeypatch.setenv("REPLAY_MISS", "error")
+    requests: list[bytes] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        requests.append(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "message": {"content": '{"intent":"smalltalk"}'},
+                "prompt_eval_count": 20,
+                "eval_count": 5,
+            },
+        )
+
+    monkeypatch.setattr(
+        "httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream)
+    )
+    with TestClient(create_app(runtime=build_runtime("real", now=wall.now))) as client:
+        _ok(client.get("/api/meta"))
+        sid = _sid(client)
+        _ok(client.post(_JUDGE, json=judge))
+        status = _ok(client.get("/api/meta")).json()
+        assert status["is_judge"]
+        assert not status["live_model_paused"]
+        assert (status["llm_mode"], status["replay_miss"]) == ("replay", "live")
+        t1 = next(turn.request for turn in load_scenarios().turns if turn.id == "T1")
+        tour = _ok(client.post("/api/chat/turn", json=t1.model_dump(mode="json")))
+        calls = tour.json()["second_thought"]["receipt"]["llm"]
+        assert calls
+        assert all(call["mode"] == "replay" for call in calls)
+        assert not requests
+        _ok(client.post("/api/session/reset"))
+        assert _ok(client.get("/api/meta")).json()["is_judge"]
+        turn = _ok(client.post("/api/chat/turn", json=_FREE_TEXT)).json()["second_thought"]
+        assert turn["receipt"]["llm"][0]["mode"] == "live"
+        assert requests
+        with closing(sqlite3.connect(tmp_path / "global.db")) as db:
+            rows = db.execute(
+                "SELECT session_id, utc_day, reserved_usd, actual_usd FROM budget_ledger"
+            ).fetchall()
+            assert len(rows) == len(requests)
+            for visitor, day, reserved, actual in rows:
+                assert (visitor, day) == (sid, "2026-12-06")
+                assert Decimal(reserved) > Decimal(actual) == Decimal("0.000012")
+
+
+def test_judge_isolated_until_sign_out_or_expiry(
+    judge: dict[str, str],
+    live_model: Callable[[int], list[bytes]],
+    wall: FakeWall,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = live_model(5)
+    monkeypatch.setenv("SESSION_TTL_MINUTES", "1")
+    runtime = build_runtime("real", now=wall.now)
+    with TestClient(create_app(runtime=runtime)) as client:
+        visitor = _ok(client.get("/api/meta"))
+        anonymous = {"Cookie": f"st_sid={visitor.cookies[_COOKIE]}; is_judge=true"}
+        client.cookies.clear()
+        _ok(client.get("/api/meta"))
+        signed_in = _ok(client.post(_JUDGE, json=judge))
+        signed = {"Cookie": f"st_sid={signed_in.cookies[_COOKIE]}"}
+        assert not _ok(client.get("/api/meta", headers=anonymous)).json()["is_judge"]
+        _ok(client.post("/api/events", headers=anonymous, json=_NOTE))
+        assert not requests
+        _ok(client.post("/api/events", headers=signed, json=_NOTE))
+        assert len(requests) == 1
+        _ok(client.delete(_JUDGE))
+        status = _ok(client.get("/api/meta")).json()
+        assert not status["is_judge"]
+        assert status["replay_miss"] == "offline"
+        _ok(client.post("/api/events", json={**_NOTE, "text": "After sign-out"}))
+        assert len(requests) == 1
+        _ok(client.post(_JUDGE, json=judge))
+        wall.advance(timedelta(minutes=1))
+        runtime.reap_sessions()
+        assert client.get("/api/meta").status_code == 409
+        client.cookies.clear()
+        assert not _ok(client.get("/api/meta")).json()["is_judge"]
+        _ok(client.post("/api/events", json=_NOTE))
+        assert len(requests) == 1
+
+
+def test_judge_keeps_chat_and_write_rate_limits(
+    judge: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WRITE_RATE_PER_SESSION", "2")
+    monkeypatch.setenv("CHAT_RATE_PER_SESSION", "1")
+    with TestClient(create_app(engine_mode="real")) as client:
+        _ok(client.get("/api/meta"))
+        _ok(client.post(_JUDGE, json=judge))
+        _ok(client.post("/api/session/reset"))
+        assert client.post("/api/session/reset").status_code == 429
+        _ok(client.post("/api/chat/turn", json=_CHAT))
+        assert client.post("/api/chat/turn", json=_CHAT).status_code == 429
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        ("JUDGE_LOGIN", "replay", "live", "1"),
+        ("JUDGE_PASSWORD", "replay", "live", "1"),
+        ("OLLAMA_API_KEY", "replay", "live", "1"),
+        ("LLM_URL", "live", "live", "1"),
+        ("JUDGE_LOGIN", "live", "offline", "1"),
+        ("JUDGE_PASSWORD", "offline", "error", "1"),
+        ("JUDGE_PASSWORD", "replay", "error", "1"),
+        ("JUDGE_PASSWORD", "replay", "live", "0"),
+    ],
+)
+@pytest.mark.usefixtures("judge")
+def test_public_demo_without_judge_access_never_spends(
+    live_model: Callable[[int], list[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    policy: tuple[str, str, str, str],
+) -> None:
+    requests = live_model(5)
+    missing, mode, miss, daily = policy
+    monkeypatch.setenv("PUBLIC_DEMO", "true")
+    monkeypatch.setenv("LLM_MODE", mode)
+    monkeypatch.setenv("REPLAY_MISS", miss)
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", daily)
+    monkeypatch.setenv("LLM_ENDPOINT", "direct")
+    monkeypatch.setenv("OLLAMA_API_KEY", token_bytes(24).hex())
+    monkeypatch.setenv(missing, "https://invalid.test" if missing == "LLM_URL" else "")
+    with TestClient(create_app(engine_mode="real")) as client:
+        ready = _ok(client.get("/readyz")).json()
+        assert ready["daily_budget_remaining_usd"] == float(daily)
+        assert ready["llm_mode"] == "replay"
+        assert _ok(client.get("/healthz")).json()["llm_mode"] == "replay"
+        sessions: set[str] = set()
+        for _ in range(2):
+            client.cookies.clear()
+            initial = _ok(client.get("/api/meta")).json()
+            sessions.add(_sid(client))
+            _ok(client.post("/api/events", json=_NOTE))
+            turn = _ok(client.post("/api/chat/turn", json=_FREE_TEXT)).json()["second_thought"]
+            calls = turn["receipt"]["llm"]
+            assert any(call["mode"] == "offline" for call in calls)
+            assert all(call["mode"] != "live" for call in calls)
+            for meta in (initial, _ok(client.get("/api/meta")).json()):
+                assert not meta.get("judge_sign_in_available")
+                assert (meta["llm_mode"], meta["replay_miss"]) == ("replay", "offline")
+                assert not meta["live_model_paused"]
+        assert len(sessions) == 2
+        assert not requests
+        with closing(sqlite3.connect(tmp_path / "global.db")) as db:
+            assert db.execute("SELECT count(*) FROM budget_ledger").fetchone() == (0,)
+
+
+def test_local_development_without_judge_password_preserves_budgeted_live_misses(
+    judge: dict[str, str], live_model: Callable[[int], list[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests = live_model(5)
+    monkeypatch.setenv("PUBLIC_DEMO", "false")
+    monkeypatch.setenv("LLM_MODE", "replay")
+    monkeypatch.setenv("REPLAY_MISS", "live")
+    monkeypatch.setenv("LLM_SESSION_CALLS", "1")
+    monkeypatch.delenv("JUDGE_PASSWORD")
+    with TestClient(create_app(engine_mode="real")) as client:
+        assert client.post(_JUDGE, json=judge).status_code == 404
+        _ok(client.post("/api/events", json=_NOTE))
+        status = _ok(client.get("/api/meta")).json()
+        assert "judge_sign_in_available" not in status
+        assert "is_judge" not in status
+        assert status["live_model_paused"]
+        _ok(client.post("/api/events", json={**_NOTE, "text": "After pause"}))
+        assert len(requests) == 1

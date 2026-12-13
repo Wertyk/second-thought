@@ -16,7 +16,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal, cast, override
-from weakref import WeakValueDictionary
 
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap
 from pydantic import AliasChoices, Field, SecretStr
@@ -107,6 +106,7 @@ from second_thought.infrastructure.registry.scenarios import (
 )
 from second_thought.infrastructure.retrieval.hybrid import SQLiteHybridSearch
 from second_thought.infrastructure.session.budget import SessionBudget
+from second_thought.infrastructure.session.judge import JudgeSignIn, JudgeThrottled
 from second_thought.infrastructure.session.pool import (
     RateLimits,
     Session,
@@ -130,6 +130,7 @@ from second_thought.infrastructure.sqlite.retention import RetentionPolicy, load
 
 __all__ = [
     "EngineMode",
+    "JudgeThrottled",
     "ModelAdapters",
     "Session",
     "SessionAdmission",
@@ -227,7 +228,10 @@ class Runtime:
     def reap_sessions(self) -> None:
         if self.sandbox is not None:
             self.sandbox.pool.reap()
-            self.sandbox.rates.reap(self.sandbox.now().timestamp())
+            now = self.sandbox.now().timestamp()
+            self.sandbox.rates.reap(now)
+            if self.sandbox.judge_sign_in is not None:
+                self.sandbox.judge_sign_in.reap(now)
 
     def close(self) -> None:
         if self.sandbox is not None:
@@ -308,7 +312,7 @@ class _SessionChat(ChatModel):
 
     @override
     async def complete(self, request: ChatModelRequest, *, context: ChatContext) -> ChatModelResult:
-        adapter = self.recorded if self.budget.paused() else self.primary
+        adapter = self.recorded if self.budget.recorded_only() else self.primary
         return await adapter.complete(request, context=context)
 
 
@@ -419,7 +423,15 @@ def build_runtime(
         llm_mode = "fake"
     elif mode == "real":
         loop = ModelLoop()
-        models = _ModelRuntime(settings, loop, embed_probe=embed_probe)
+        # Public chat starts recorded-only even if the judge credentials or transport
+        # are missing. Only a configured sandbox can add the live-on-miss adapter.
+        chat_settings = settings
+        if settings.public_demo:
+            chat_settings = settings.model_copy(
+                update={"llm_mode": "replay", "replay_miss": "offline"}
+            )
+            llm_mode = chat_settings.llm_mode
+        models = _ModelRuntime(chat_settings, loop, embed_probe=embed_probe)
         sandbox = _PublicSandbox(settings, models, app_version, now)
         engine_factory = lambda: _ledger_engine(  # noqa: E731
             settings, _scenarios(), app_version, runtime=models
@@ -510,12 +522,14 @@ class _PublicSandbox:
         self.settings = settings
         self.now = now
         self.rates = RateLimits(settings)
-        self.pool = SessionPool(settings, self._prepare, self._create, lambda: now().timestamp())
+        self.judge_sign_in = JudgeSignIn.configured(settings)
+        self.pool = SessionPool(
+            settings, self._prepare, self._create, self._session_budget, lambda: now().timestamp()
+        )
         self._models = models
         self._version = app_version
         self._lock = Lock()
         self._budget: SQLiteBudget | None = None
-        self._session_budgets: WeakValueDictionary[str, SessionBudget] = WeakValueDictionary()
         self._probe_started = False
 
     @property
@@ -537,14 +551,13 @@ class _PublicSandbox:
                 self._probe_started = True
 
     def _session_budget(self, sid: str) -> SessionBudget:
-        ledger = self.budget
-        with self._lock:
-            if budget := self._session_budgets.get(sid):
-                return budget
-            # Reset replaces the engine while keeping the visitor's admission state.
-            budget = SessionBudget(ledger, sid, self.now)
-            self._session_budgets[sid] = budget
-            return budget
+        return SessionBudget(
+            self.budget,
+            sid,
+            self.now,
+            judge_available=self.judge_sign_in is not None,
+            public_demo=self.settings.public_demo,
+        )
 
     @cached_property
     def cookie_secret(self) -> bytes:
@@ -579,13 +592,21 @@ class _PublicSandbox:
         return meta.model_copy(update={"signing_key": self.signer.public_key})
 
     def initial_meta(self) -> dto.MetaResponse:
-        settings = self.settings
+        settings = self._models.settings
         daily = self.budget.daily_remaining(now=self.now())
-        paused = _can_go_live(settings) and (
-            daily <= 0 or settings.llm_session_calls == 0 or settings.session_llm_budget_usd == 0
+        paused = (
+            self.judge_sign_in is None
+            and _can_go_live(settings)
+            and (
+                daily <= 0
+                or settings.llm_session_calls == 0
+                or settings.session_llm_budget_usd == 0
+            )
         )
         probe = self._models.embed_probe
-        embedder = f"ollama:{probe.health.status}" if probe else _embedder(settings).model_id
+        embedder = f"ollama:{probe.health.status}" if probe else _embedder(self.settings).model_id
+        if self.judge_sign_in is not None:
+            settings = settings.model_copy(update={"llm_mode": "replay", "replay_miss": "offline"})
         return _with_model_meta(
             self._initial_meta, settings, embedder=embedder, daily=daily, paused=paused
         )
@@ -622,10 +643,14 @@ class _PublicSandbox:
         )
         self._models.loop.run(index.refresh())
 
-    def _create(self, template: Path, path: Path, sid: str) -> LedgerEngine:
+    def _create(self, template: Path, path: Path, budget: SessionBudget) -> LedgerEngine:
         seed = self._seed
-        key = session_master_key(seed.master, sid)
+        key = session_master_key(seed.master, budget.sid)
         copy_seed(template, path, seed.key, key)
+        settings = self._models.settings
+        if budget.judge_available:
+            # Always try fixtures first. _SessionChat selects the miss policy per call.
+            settings = settings.model_copy(update={"llm_mode": "replay", "replay_miss": "live"})
         return _assemble_ledger(
             path,
             seed.meta.now,
@@ -635,10 +660,11 @@ class _PublicSandbox:
             meta=seed.meta,
             signer=seed.signer,
             runtime=_ModelRuntime(
-                self.settings,
+                settings,
                 self._models.loop,
-                self._session_budget(sid),
+                budget,
                 embed_probe=self._models.embed_probe,
+                embedder=_embedder(self.settings),
             ),
             seeded=True,
         )
@@ -930,15 +956,16 @@ def _assemble_ledger(  # noqa: PLR0913, PLR0915
         if runtime.embed_probe is not None:
             embedder = f"ollama:{runtime.embed_probe.health.status}"
         budget = adapters.budget
+        settings = runtime.settings
         if isinstance(budget, SessionBudget):
             daily = budget.daily_remaining()
-            paused = _can_go_live(runtime.settings) and budget.paused()
+            paused = _can_go_live(settings) and budget.paused()
+            if budget.judge_available and not budget.is_judge:
+                settings = settings.model_copy(update={"replay_miss": "offline"})
         else:
             daily = budget.remaining("default", now=base.now)
             paused = False
-        return _with_model_meta(
-            base, runtime.settings, embedder=embedder, daily=daily, paused=paused
-        )
+        return _with_model_meta(base, settings, embedder=embedder, daily=daily, paused=paused)
 
     engine_type = _SandboxLedger if seeded else LedgerEngine
     engine = engine_type(

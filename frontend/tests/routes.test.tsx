@@ -658,3 +658,123 @@ test("resumes the URL step, keeps the overlay across routes and exits in place",
     screen.getByRole("link", { name: "Second Thought" }).getAttribute("href"),
   ).toBe("/");
 });
+
+async function siteHeader() {
+  const nav = await screen.findByRole("navigation", { name: "Main" });
+  const header = nav.closest("header");
+  if (!header) throw new Error("Missing site header");
+  return within(header);
+}
+
+async function openJudgeDialog() {
+  const client = renderRoute("/");
+  const meta = {
+    ...client.getQueryData<components["schemas"]["MetaResponse"]>(["meta"]),
+    judge_sign_in_available: true,
+    is_judge: false,
+    live_model_paused: true,
+  };
+  await act(async () => {
+    client.setQueryData(["meta"], meta);
+  });
+  const header = await siteHeader();
+  const button = await header.findByRole("button", { name: "Judge sign-in" });
+  expect(header.getByText("Recorded responses")).toBeDefined();
+  expect(screen.queryByText(/Live model paused/)).toBeNull();
+  button.focus();
+  fireEvent.click(button);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Judge sign-in" }),
+  );
+  const login = dialog.getByLabelText("Login");
+  const password = dialog.getByLabelText("Password");
+  expect(login.getAttribute("autocomplete")).toBe("username");
+  expect(password.getAttribute("type")).toBe("password");
+  expect(password.getAttribute("autocomplete")).toBe("current-password");
+  const credentials = {
+    login: crypto.randomUUID(),
+    password: crypto.randomUUID(),
+  };
+  fireEvent.change(login, { target: { value: credentials.login } });
+  fireEvent.change(password, { target: { value: credentials.password } });
+  const submit = dialog.getByRole("button", { name: "Sign in" });
+  fetchRoute.mockClear();
+  return { client, meta, header, button, dialog, credentials, submit };
+}
+
+test("judge sign-in and sign-out update the mode chip and refresh session metadata", async () => {
+  const { client, meta, header, credentials, submit } = await openJudgeDialog();
+  const status = { judge_sign_in_available: true, is_judge: true };
+  fetchRoute
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...meta,
+        ...status,
+        replay_miss: "live",
+        live_model_paused: false,
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...status, is_judge: false }))
+    .mockResolvedValueOnce(Response.json(meta));
+  fireEvent.click(submit);
+  const signOut = await header.findByRole("button", { name: "Sign out" });
+  expect(header.getByText("Live model · judge")).toBeDefined();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText(/without a spending cap/)).toBeDefined();
+  expect(screen.queryByText("Daily budget remaining:")).toBeNull();
+  const post = fetchRoute.mock.calls[0]?.[0];
+  expect(await post?.json()).toEqual(credentials);
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
+  expect(JSON.stringify(client.getQueryData(["meta"]))).not.toContain(
+    credentials.password,
+  );
+  fireEvent.click(signOut);
+  await header.findByRole("button", { name: "Judge sign-in" });
+  expect(header.getByText("Recorded responses")).toBeDefined();
+  await waitFor(() => expect(fetchRoute).toHaveBeenCalledTimes(4));
+  expect(
+    fetchRoute.mock.calls.map(([request]) => [
+      request.method,
+      new URL(request.url).pathname,
+    ]),
+  ).toEqual([
+    ["POST", "/api/judge/session"],
+    ["GET", "/api/meta"],
+    ["DELETE", "/api/judge/session"],
+    ["GET", "/api/meta"],
+  ]);
+});
+
+test.each([
+  [401, "Login or password is incorrect."],
+  [429, "Too many attempts. Try again in a few minutes."],
+] as const)(
+  "judge sign-in announces a %i inline and Escape restores focus",
+  async (status, message) => {
+    const { button, dialog, submit } = await openJudgeDialog();
+    fetchRoute.mockResolvedValueOnce(
+      Response.json({ detail: "Server error" }, { status }),
+    );
+    fireEvent.click(submit);
+    expect((await dialog.findByRole("alert")).textContent).toBe(message);
+    expect(fetchRoute).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test("without judge sign-in the original paused banner remains visible", async () => {
+  const client = renderRoute("/");
+  await act(async () => {
+    client.setQueryData<components["schemas"]["MetaResponse"]>(
+      ["meta"],
+      (meta) => meta && { ...meta, live_model_paused: true },
+    );
+  });
+  await screen.findByText("Live model paused — showing recorded responses");
+  const header = await siteHeader();
+  expect(header.queryByRole("button", { name: "Judge sign-in" })).toBeNull();
+  expect(header.queryByText("Recorded responses")).toBeNull();
+});

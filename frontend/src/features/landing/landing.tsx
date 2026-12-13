@@ -160,18 +160,27 @@ export function Landing() {
                 <span className="border border-verified-tint bg-verified-tint px-1.5 font-medium text-verified">
                   {data.llm_mode}
                 </span>
-                <ModelStatus mode={data.llm_mode} miss={data.replay_miss} />
+                {data.is_judge ? (
+                  <span>
+                    Scripted turns replay. Free text uses the live model without
+                    a spending cap.
+                  </span>
+                ) : (
+                  <ModelStatus mode={data.llm_mode} miss={data.replay_miss} />
+                )}
               </dd>
             </div>
-            {(data.llm_mode === "live" ||
-              (data.llm_mode === "replay" && data.replay_miss === "live")) && (
-              <div className="flex gap-1">
-                <dt className="text-muted">Daily budget remaining:</dt>
-                <dd className="font-mono font-medium tabular-nums">
-                  {usd(data.daily_budget_remaining_usd)}
-                </dd>
-              </div>
-            )}
+            {!data.judge_sign_in_available &&
+              (data.llm_mode === "live" ||
+                (data.llm_mode === "replay" &&
+                  data.replay_miss === "live")) && (
+                <div className="flex gap-1">
+                  <dt className="text-muted">Daily budget remaining:</dt>
+                  <dd className="font-mono font-medium tabular-nums">
+                    {usd(data.daily_budget_remaining_usd)}
+                  </dd>
+                </div>
+              )}
           </dl>
           <button
             type="button"

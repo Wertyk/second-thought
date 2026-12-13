@@ -12,6 +12,7 @@ OPERATIONS = {
     "/healthz": {"get"},
     "/readyz": {"get"},
     "/api/meta": {"get"},
+    "/api/judge/session": {"post", "delete"},
     "/api/session/reset": {"post"},
     "/api/clock": {"post"},
     "/api/events": {"post"},

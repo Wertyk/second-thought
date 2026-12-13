@@ -11,9 +11,10 @@ swap_size_mb = 512
   EMBED_MODEL = "nomic-embed-text:v1.5"
   EMBED_PROBE = "0"
   LLM_MODE = "replay"
+  LLM_ENDPOINT = "direct"
+  REPLAY_MISS = "live"
   DEMO_NOW = "2026-12-06T09:00:00+03:00"
-  # Several reviewers may share one office address. Per-session limits and the
-  # LLM budgets still cap each visitor and the spend.
+  # Several reviewers may share one office address. Per-session rate limits still apply.
   CHAT_RATE_PER_IP = "60"
   WRITE_RATE_PER_IP = "240"
   SESSION_ADMISSION_PER_IP = "24"
@@ -28,9 +29,9 @@ swap_size_mb = 512
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = "off"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
 
   [http_service.concurrency]
     type = "requests"

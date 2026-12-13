@@ -5,6 +5,7 @@ import {
   Outlet,
   retainSearchParams,
 } from "@tanstack/react-router";
+import { JudgeSession } from "@/features/judge/judge-session";
 import { DemoTour } from "@/features/tour/demo-tour";
 import { readTourSearch, tourKeys } from "@/features/tour/tour-state";
 import { metaQuery } from "@/shared/api/meta";
@@ -48,10 +49,13 @@ function Layout() {
               </Link>
             ))}
           </nav>
+          {meta?.judge_sign_in_available && (
+            <JudgeSession signedIn={meta.is_judge === true} />
+          )}
         </div>
       </header>
       <main className="case-shell py-6 sm:py-9">
-        {meta?.live_model_paused && (
+        {meta?.live_model_paused && !meta.judge_sign_in_available && (
           <p
             className="mb-4 border border-rule-strong bg-highlighter px-3 py-2 text-sm text-ink"
             role="status"

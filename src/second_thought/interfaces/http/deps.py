@@ -28,6 +28,11 @@ def request_session(request: Request) -> Session | None:
     return cast("Session | None", getattr(request.state, "session", None))
 
 
+def visitor_ip(request: Request) -> str:
+    """Use the peer address after the trusted Fly ingress translation."""
+    return request.client.host if request.client else "unknown"
+
+
 def get_engine(request: Request) -> Engine:
     if (session := request_session(request)) is not None:
         return session.engine
@@ -63,7 +68,7 @@ def check_batch_quota(request: Request, size: int) -> None:
         and size > 1
         and not sandbox.rates.allow(
             session.id,
-            request.client.host if request.client else "unknown",
+            visitor_ip(request),
             chat=False,
             now=sandbox.now().timestamp(),
             cost=size - 1,

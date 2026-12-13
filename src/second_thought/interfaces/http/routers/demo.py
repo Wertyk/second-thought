@@ -1,6 +1,7 @@
 """Demo controls, event ingestion, agent turns and evaluation."""
 
 from fastapi import APIRouter, Request
+from pydantic import Field
 
 from second_thought.application import dto
 from second_thought.interfaces.http.deps import (
@@ -19,12 +20,30 @@ NOT_FOUND: dict[int | str, dict[str, type[dto.ErrorResponse]]] = {404: {"model":
 _NOT_FOUND_WRITE = {**NOT_FOUND, **WRITE_ERRORS}
 
 
-@router.get("/meta", response_model=dto.MetaResponse)
-def meta(request: Request) -> dto.MetaResponse:
+class MetaResponse(dto.MetaResponse):
+    # Omitted on deployments without judge access to preserve the original wire format.
+    judge_sign_in_available: bool = Field(
+        default_factory=bool, description="Omitted when judge sign-in is unavailable."
+    )
+    is_judge: bool = Field(
+        default_factory=bool, description="True for a signed-in judge. Omitted when unavailable."
+    )
+
+
+@router.get("/meta", response_model_exclude_unset=True)
+def meta(request: Request) -> MetaResponse:
     sandbox = request_runtime(request).sandbox
-    if sandbox is not None and request_session(request) is None:
-        return sandbox.initial_meta()
-    return get_engine(request).meta()
+    session = request_session(request)
+    base = (
+        sandbox.initial_meta()
+        if sandbox is not None and session is None
+        else get_engine(request).meta()
+    )
+    result = MetaResponse.model_validate(base.model_dump())
+    if sandbox is not None and sandbox.judge_sign_in is not None:
+        result.judge_sign_in_available = True
+        result.is_judge = session is not None and session.budget.is_judge
+    return result
 
 
 @router.post("/session/reset", response_model=dto.ResetResponse, responses=WRITE_ERRORS)

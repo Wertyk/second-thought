@@ -8,11 +8,12 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from second_thought.application import dto
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.bootstrap import EngineMode, Runtime, build_runtime
-from second_thought.interfaces.http.routers import demo, receipts, subjects
+from second_thought.interfaces.http.routers import demo, judge, receipts, subjects
 from second_thought.interfaces.http.sessions import public_session
 from second_thought.interfaces.http.spa import mount_spa
 
@@ -83,9 +84,11 @@ def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None
         lifespan=lifespan,
         docs_url=None if runtime.public_demo else "/docs",
         redoc_url=None if runtime.public_demo else "/redoc",
-        max_body_size=1_048_576 if runtime.sandbox is not None else None,
     )
     app.state.runtime = runtime
+    if runtime.sandbox is not None:
+        # Keep the byte limit inside the session middleware so 413s also get no-store.
+        app.add_middleware(RequestBodyLimitMiddleware, max_body_size=1_048_576)
     app.middleware("http")(public_session)
     if runtime.public_demo:
         app.middleware("http")(_public_headers)
@@ -116,6 +119,7 @@ def create_app(*, engine_mode: EngineMode | None = None, runtime: Runtime | None
         return JSONResponse(dto.ErrorResponse(detail=str(error)).model_dump(), status_code=409)
 
     app.include_router(demo.router)
+    app.include_router(judge.router)
     app.include_router(subjects.router)
     app.include_router(receipts.router)
     mount_spa(app)

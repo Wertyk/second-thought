@@ -10,6 +10,10 @@ When evidence changes, the agent can pause a delivery, verify a refund, or expla
 - Video — [watch on YouTube](https://youtu.be/cQ0eTCHxMAk) · [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles
 - Slides — [PDF](second-thought-deck.pdf) · [PowerPoint with the video on the last slide](second-thought-deck.pptx)
 
+Anyone can open the public demo without signing in. In **Recorded responses** mode, the demo replays scripted answers and uses offline rules when there is no match.
+
+Judges can choose **Judge sign-in** in the header and enter the login and password from the private submission notes. In **Live model · judge** mode, free-text turns use the live model without a spending cap. The scripted tour still replays the same answers. **Reset demo** restores the sample data and keeps the judge signed in. Live access ends when the judge chooses **Sign out** or the session expires.
+
 The SPA opens on a synthetic customer case file. Exhibit A shows the current delivery belief, the evidence that changed it, and any paused delivery. The landing page also shows published evaluation counts. Chat compares the two agents side by side, with a reliance receipt for Second Thought and an action log for each agent. The inspector groups beliefs with their sources and purpose controls. The ledger shows observation and recording time, and the graph slider replays how evidence and actions changed. Shredded records link to signed receipts with leak-probe results. Calibration compares reliability on matched data, and About shows the write, retrieval and forget paths as ordered steps.
 
 ## The three moments
@@ -146,7 +150,13 @@ make e2e
 
 ### Live model mode
 
-Copy `.env.example` to `.env`. Set `LLM_MODE=live` and a positive `LLM_DAILY_BUDGET_USD` of your choice. Keep `LLM_ENDPOINT=local_daemon` for a local Ollama daemon signed in with `ollama signin`. For direct cloud chat, set `LLM_ENDPOINT=direct` and provide `OLLAMA_API_KEY` in the environment or `.env`. Embeddings use local Ollama when available and fall back to hashing. [Example settings](.env.example) · [Ollama Cloud](https://docs.ollama.com/cloud)
+**Public Fly demo.** With `PUBLIC_DEMO=true`, only signed-in judges can call the live model. Everyone else gets recorded responses with offline rules on a miss, regardless of model mode or budget. If either judge credential is missing or the live transport is unconfigured, sign-in is unavailable and every session stays in recorded mode.
+
+The [Fly configuration](fly.toml) uses direct cloud chat. Supply `OLLAMA_API_KEY`, `JUDGE_LOGIN` and `JUDGE_PASSWORD` together through Fly secrets. Signed-in judges use the live model on replay misses without daily or per-session spending or call caps. The ledger still records usage, and chat and write rate limits still apply.
+
+**Local development.** Copy `.env.example` to `.env` and keep `PUBLIC_DEMO=false`. When judge sign-in is unavailable, the configured model mode and budgets apply. For budgeted live chat, leave the judge settings empty and set `LLM_MODE=live` with a positive `LLM_DAILY_BUDGET_USD`. Configuring both judge credentials and a usable live endpoint reserves live replay misses for signed-in judges.
+
+Keep `LLM_ENDPOINT=local_daemon` for a local Ollama daemon signed in with `ollama signin`. For direct cloud chat, set `LLM_ENDPOINT=direct` and provide `OLLAMA_API_KEY` in the environment or `.env`. Embeddings use local Ollama when available and fall back to hashing. [Example settings](.env.example) · [Ollama Cloud](https://docs.ollama.com/cloud)
 
 ```sh
 make frontend-build
@@ -433,7 +443,7 @@ The receipt lists copies outside this guarantee.
 
 ## Runtime models
 
-The live runtime uses DeepSeek V4.1 Flash via Ollama Cloud and local nomic embeddings. The public demo and the evaluation replay recorded model responses, so they run without an API key.
+The live runtime uses DeepSeek V4.1 Flash via Ollama Cloud and local nomic embeddings. The scripted tour and replay evaluation run without an API key. The public demo uses the deployment's Ollama key for live requests from signed-in judges.
 
 ## Attribution
 

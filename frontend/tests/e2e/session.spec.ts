@@ -151,3 +151,56 @@ test("pauses the real live fallback when the model budget is exhausted", async (
     page.getByText("Replay misses use deterministic rules."),
   ).toBeVisible();
 });
+
+test("judge controls work by keyboard on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const response = await page.request.get("/api/meta");
+  expect(response.ok()).toBe(true);
+  const meta = await response.json();
+  let signedIn = false;
+  await page.route("**/api/meta", async (route) => {
+    await route.fulfill({
+      json: {
+        ...meta,
+        llm_mode: "replay",
+        replay_miss: signedIn ? "live" : "offline",
+        judge_sign_in_available: true,
+        is_judge: signedIn,
+      },
+    });
+  });
+  await page.route("**/api/judge/session", async (route) => {
+    signedIn = route.request().method() === "POST";
+    await route.fulfill({
+      json: { judge_sign_in_available: true, is_judge: signedIn },
+    });
+  });
+  await page.goto("/");
+  const header = page.getByRole("banner");
+  const signIn = header.getByRole("button", { name: "Judge sign-in" });
+  await expect(header.getByText("Recorded responses")).toBeVisible();
+  await signIn.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Judge sign-in" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(signIn).toBeFocused();
+  await signIn.press("Enter");
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Login")).toBeFocused();
+  await page.keyboard.type(crypto.randomUUID());
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Password")).toBeFocused();
+  await page.keyboard.type(crypto.randomUUID());
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(header.getByText("Live model · judge")).toBeVisible();
+  const signOut = header.getByRole("button", { name: "Sign out" });
+  await expect(signOut).toBeFocused();
+  await signOut.press("Enter");
+  await expect(signIn).toBeEnabled();
+  await expect(header.getByText("Recorded responses")).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+});

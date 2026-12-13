@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     replay_miss: Literal["offline", "live", "error"] = "offline"
     llm_endpoint: Literal["local_daemon", "direct"] = "local_daemon"
     ollama_api_key: SecretStr | None = None
+    judge_login: str = Field(default="", repr=False, exclude=True)
+    judge_password: SecretStr | None = Field(default=None, repr=False, exclude=True)
     llm_url: str = "https://ollama.com/api/chat"
     llm_model: str = "deepseek-v4.1-flash:1017"
     llm_model_judge: str | None = None
