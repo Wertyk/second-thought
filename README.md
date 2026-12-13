@@ -7,7 +7,7 @@ When evidence changes, the agent can pause a delivery, verify a refund, or expla
 ## Live demo, video and slides
 
 - Live demo — <https://second-thought-demo.fly.dev>, open to everyone; judges can sign in for the live model
-- Video — [watch on YouTube](https://youtu.be/cQ0eTCHxMAk) · [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles
+- Video — [watch on YouTube](https://youtu.be/gzKJZX9PHk4) · [second-thought-demo.mp4](second-thought-demo.mp4), 88 seconds with narration and subtitles
 - Slides — [PDF](second-thought-deck.pdf) · [PowerPoint with the video on the last slide](second-thought-deck.pptx)
 
 Anyone can open the public demo without signing in. In **Recorded responses** mode, the demo replays scripted answers and uses offline rules when there is no match.
