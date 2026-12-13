@@ -23,6 +23,7 @@ from second_thought.application.use_cases.decide_action import (
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
 from second_thought.application.use_cases.ingest_event import IngestEvent
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
+from second_thought.application.value_text import format_value
 from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.stakes import Confidence, passes
 
@@ -181,7 +182,7 @@ class ResolveEvidence:
             revised = action.model_copy(
                 update={
                     "state": state,
-                    "reason": f"Loyalty verified as {deciding.value}",
+                    "reason": f"Loyalty verified as {format_value(deciding.value)}",
                     "cause_event_id": event_id,
                     "scope_kind": "account",
                     "verification_target": _LOYALTY_TARGET,
@@ -355,7 +356,7 @@ class ResolveEvidence:
             revised = action.model_copy(
                 update={
                     "state": dto.ActionState.ACTIVE,
-                    "reason": f"Re-planned for {values['delivery_address']}",
+                    "reason": f"Re-planned for {format_value(values['delivery_address'])}",
                     "cause_event_id": event_id,
                 }
             )

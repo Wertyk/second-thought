@@ -805,6 +805,87 @@ def live_model_env(isolated_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "1")
 
 
+_USUAL_ORDER = (
+    "1 kg Khalas dates, 2 packs of Arabic coffee with cardamom, and 1 box of sugar-free maamoul"
+)
+
+
+def _order_turn(text: str) -> dto.ChatTurnResponse:
+    request = dto.ChatTurnRequest(
+        subject="C-1001",
+        channel="whatsapp",
+        text=text,
+        purpose=dto.Purpose.FULFILMENT,
+        agents=[dto.Agent.SECOND_THOUGHT, dto.Agent.BASELINE],
+    )
+    with TestClient(create_app(engine_mode="real")) as client:
+        response = client.post("/api/chat/turn", json=request.model_dump(mode="json"))
+        return dto.ChatTurnResponse.model_validate(response.raise_for_status().json())
+
+
+@pytest.mark.usefixtures("live_model_env")
+@pytest.mark.parametrize(
+    ("assumed", "mentioned", "phrase_mode"),
+    [
+        ("usual order", "usual order", "live"),
+        ({"items": [{"quantity": 3, "product": "dates"}]}, "3 dates", "offline"),
+        (["tea", "coffee"], "tea and coffee", "offline"),
+        ({"gift_box": {"contents": ["dates", "tea"]}}, "gift box: contents: dates and tea", "live"),
+    ],
+)
+def test_order_conflict_formats_both_values_in_receipt_and_reply(
+    monkeypatch: pytest.MonkeyPatch, assumed: JsonValue, mentioned: str, phrase_mode: str
+) -> None:
+    drafts: list[str] = []
+
+    def daemon(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        inputs = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        if "actions" in inputs:
+            output = {
+                "intent": "action_request",
+                "action_type": "schedule_delivery",
+                "premises": [
+                    {"attribute": "usual_order", "value": assumed, "evidence_quote": "usual order"}
+                ],
+            }
+        elif "draft" in inputs:
+            drafts.append(inputs["draft"])
+            if phrase_mode == "offline":
+                return httpx.Response(400)
+            output = {"reply": inputs["draft"]}
+        else:
+            output = {"claims": []}
+        return httpx.Response(200, json={"message": {"content": json.dumps(output)}})
+
+    monkeypatch.setattr("httpx._client.AsyncHTTPTransport", lambda **_: httpx.MockTransport(daemon))
+    turn = _order_turn("Please deliver my usual order to my home this Friday.").second_thought
+    assert turn is not None
+    check = next(row for row in turn.receipt.premise_checks if row.attribute == "usual_order")
+    assert check.status == "conflict"
+    assert check.assumed_value == assumed
+    assert check.reason.startswith(
+        f"You mentioned {mentioned}; I have {_USUAL_ORDER} from whatsapp ("
+    )
+    assert check.reason in turn.reply
+    assert drafts == [turn.reply]
+    assert turn.receipt.llm[-1].mode == phrase_mode
+    assert turn.receipt.llm[-1].fallback == (phrase_mode == "offline")
+    assert not any(token in turn.reply for token in ("{", "[", "'items'"))
+
+
+def test_offline_order_question_formats_items_in_template(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_MODE", "offline")
+    response = _order_turn("What is my usual order?")
+    for turn in (response.second_thought, response.baseline):
+        assert turn is not None
+        assert turn.reply == f"Usual order: {_USUAL_ORDER}."
+        assert all(call.mode == "offline" for call in turn.receipt.llm)
+
+
 @pytest.mark.usefixtures("live_model_env")
 def test_marketing_consent_gates_search_conversation_and_saved_receipts(
     monkeypatch: pytest.MonkeyPatch,

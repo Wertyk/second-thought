@@ -15,6 +15,7 @@ from second_thought.application import dto
 from second_thought.application import testing_fixtures as fx
 from second_thought.application.ports import Signer
 from second_thought.application.use_cases.engine import OperationConflict, ResourceNotFound
+from second_thought.application.value_text import format_value
 from second_thought.domain.model.registry import ActionSpec
 
 
@@ -1119,7 +1120,7 @@ class FakeEngine:
                 attributes=(attribute,),
             )
         return fx.TurnPlan(
-            reply=f"My record shows {current.value}.",
+            reply=f"My record shows {format_value(current.value)}.",
             kind=dto.DecisionKind.ACT,
             action="answer",
             reason="demo_record",

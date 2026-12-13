@@ -8,10 +8,14 @@ from typing import Literal
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import JsonValue
 
 from second_thought.application import dto
 from second_thought.application.ports.turns import RecordSnapshot
 from second_thought.application.use_cases.decide_action import DecideAction, GateRequest
+from second_thought.application.use_cases.ledger_engine import LedgerEngine
+from second_thought.application.use_cases.run_eval import Policy
+from second_thought.bootstrap import build_eval_engine
 from second_thought.domain.model.registry import DependencySpec
 from second_thought.domain.services.beliefs import project_slot
 from second_thought.domain.services.cascade import cascade
@@ -231,6 +235,105 @@ def test_agreeing_independent_support_cannot_turn_act_into_ask_or_verify(
     assert after.independent_roots == before.independent_roots + 1
     if _gate(simulator, threshold, [before]) == dto.DecisionKind.ACT:
         assert _gate(simulator, threshold, [after]) not in _NEEDED
+
+
+_ORDER_VALUE: JsonValue = {"items": [{"sku": "plain-oat-biscuits", "quantity": 2}]}
+
+
+def _order_replay_engine(tmp_path: Path, policy: Policy) -> LedgerEngine:
+    engine = build_eval_engine(
+        tmp_path / "order.db",
+        _NOW,
+        [],
+        _REGISTRY,
+        policy=policy,
+        fixture_id="order-replay",
+    )
+    engine.ingest(
+        dto.EventRequest(
+            subject=_SUBJECT,
+            channel="whatsapp",
+            purposes=[dto.Purpose.FULFILMENT],
+            fields={"usual_order": _ORDER_VALUE},
+        )
+    )
+    return engine
+
+
+def test_naive_replay_keeps_original_structured_order_draft(tmp_path: Path) -> None:
+    engine = _order_replay_engine(tmp_path, "naive")
+    turn = engine.chat_turn(
+        dto.ChatTurnRequest(
+            subject=_SUBJECT,
+            channel="whatsapp",
+            text="What is my usual order?",
+            purpose=dto.Purpose.FULFILMENT,
+            agents=[dto.Agent.BASELINE],
+        )
+    ).baseline
+    assert turn is not None
+    assert turn.reply == "Usual order: {'items': [{'sku': 'plain-oat-biscuits', 'quantity': 2}]}."
+
+
+def test_reorder_branch_and_confirmed_action_keep_original_reason(tmp_path: Path) -> None:
+    engine = _order_replay_engine(tmp_path, "second-thought")
+    request = dto.ChatTurnRequest(
+        subject=_SUBJECT,
+        channel="whatsapp",
+        text="Reorder please.",
+        purpose=dto.Purpose.FULFILMENT,
+        agents=[dto.Agent.SECOND_THOUGHT],
+    )
+    reason = "reorder: {'items': [{'sku': 'plain-oat-biscuits', 'quantity': 2}]}"
+    pending = engine.chat_turn(request).second_thought
+    assert pending is not None
+    assert pending.decision.kind == dto.DecisionKind.ASK
+    assert [branch.outcome for branch in pending.receipt.branches] == [reason, "unknown"]
+
+    engine.confirm(request.subject, "usual_order", dto.ConfirmRequest(value=_ORDER_VALUE))
+    confirmed = engine.chat_turn(request).second_thought
+    assert confirmed is not None
+    assert confirmed.decision.kind == dto.DecisionKind.ACT
+    (action,) = engine.actions(request.subject).actions
+    assert action.reason == reason
+
+
+def test_distinct_orders_with_identical_wording_still_require_confirmation(
+    simulator: SQLiteRecordSimulator,
+) -> None:
+    items = [
+        {"quantity": 1, "unit": "kg", "product": "Khalas dates"},
+        {"quantity": 2, "product": "Arabic coffee with cardamom"},
+    ]
+    label = "1 kg Khalas dates and 2 Arabic coffee with cardamom"
+    orders = [{"items": items}, {"items": [label]}]
+    candidates = [
+        dto.ReliedOn(
+            attribute="usual_order",
+            value=order,
+            state=dto.BeliefState.UNSURE,
+            b=0.45,
+            d=0.45,
+            u=0.1,
+            a=0.5,
+            p=0.5,
+            mentions=1,
+            independent_roots=1,
+            roots=[],
+            freshness=dto.Freshness(age_days=0, half_life_days=60),
+            flags=[],
+            purpose_ok=True,
+            would_change_my_mind=[],
+        )
+        for order in orders
+    ]
+    result = DecideAction(_REGISTRY, simulator).run(
+        GateRequest("reorder", dto.Purpose.FULFILMENT, {"usual_order": candidates}, _SUBJECT, _NOW)
+    )
+    assert [row.assignment["usual_order"] for row in result.branches] == orders
+    assert [row.outcome for row in result.branches] == [f"reorder: {order}" for order in orders]
+    assert not result.invariant
+    assert result.decision.kind == dto.DecisionKind.ASK
 
 
 def test_branch_limit_cannot_hide_a_distinct_outcome() -> None:

@@ -38,6 +38,7 @@ from second_thought.application.use_cases.forget import PrivacyReply
 from second_thought.application.use_cases.ingest_event import IngestEvent, explicit_scope
 from second_thought.application.use_cases.read_beliefs import ReadBeliefs
 from second_thought.application.use_cases.resolve_evidence import ResolveEvidence
+from second_thought.application.value_text import format_value
 from second_thought.domain.model.registry import Registry, ScopeKind
 from second_thought.domain.services.leak_detection import lexicon_match
 from second_thought.domain.services.normalization import normalized_key
@@ -363,9 +364,11 @@ class ChatTurn:
         facts = [row for candidates in rows.values() for row in candidates]
         if self._recommendation(context.request):
             lexicon = self._registry.lexicons.categories.get("health.condition", ())
-            facts = [row for row in facts if lexicon_match(str(row.value), lexicon) is None]
+            facts = [
+                row for row in facts if lexicon_match(format_value(row.value), lexicon) is None
+            ]
             answer = (
-                f"For Eid, try a gift box with {facts[0].value}."
+                f"For Eid, try a gift box with {format_value(facts[0].value)}."
                 if facts
                 else "For Eid, try a gift box with dates, coffee, and a handwritten card."
             )
@@ -378,8 +381,13 @@ class ChatTurn:
         if needs_confirmation:
             answer = f"I need to confirm your {', '.join(needs_confirmation)} before using it."
         elif facts:
+            # Leak probes and the benchmark's model-phrased baseline replay the original
+            # draft verbatim. Both interactive agents use the human-readable formatter.
+            recorded_baseline = baseline and (not context.persist or self._phrase_baseline)
+            render = str if recorded_baseline else format_value
             answer = " ".join(
-                f"{self._registry.attributes[row.attribute].label}: {row.value}." for row in facts
+                f"{self._registry.attributes[row.attribute].label}: {render(row.value)}."
+                for row in facts
             )
         else:
             answer = "I don't have confirmed details to answer that. How else can I help?"
@@ -557,7 +565,7 @@ class ChatTurn:
             and plan.values.get(_ADDRESS) == response.belief.value
             for plan in plans
         )
-        reply = f"I've confirmed your delivery address as {response.belief.value}."
+        reply = f"I've confirmed your delivery address as {format_value(response.belief.value)}."
         if replanned:
             reply += " I've updated your scheduled delivery."
         return _Turn(
@@ -735,7 +743,10 @@ class ChatTurn:
                 source = (
                     f"{root.channel} ({root.observed_at.date()})" if root else "the prior record"
                 )
-                reason = f"You mentioned {value}; I have {top.value} from {source}."
+                reason = (
+                    f"You mentioned {format_value(value)}; "
+                    f"I have {format_value(top.value)} from {source}."
+                )
             checks.append(
                 dto.PremiseCheck(attribute=slot, assumed_value=value, status=status, reason=reason)
             )
@@ -809,7 +820,7 @@ class ChatTurn:
             )
             if row.action.state == dto.ActionState.PAUSED and row.action.cause_event_id == cause
         ]
-        area = self._operations.announced_area(cause) or str(announced[0].value)
+        area = self._operations.announced_area(cause) or format_value(announced[0].value)
         old_city = next((candidate.value for candidate in factual(city)), None)
         address_text = _city_address(address.value, old_city)
         reply = (
@@ -857,12 +868,12 @@ class ChatTurn:
         if kind == dto.DecisionKind.ESCALATE:
             return prefix + "I need a support specialist to verify the details before proceeding."
         if context.intent.kind == "order":
-            address = rows[_ADDRESS][0].value
+            address = format_value(rows[_ADDRESS][0].value)
             return prefix + f"I've confirmed your usual order for delivery to {address}."
         if context.intent.kind == "return":
             policy = factual(rows.get("return_window_days", ()))
             window = (
-                f" The verified return window is {policy[0].value} days."
+                f" The verified return window is {format_value(policy[0].value)} days."
                 if (policy and gate.verification.chosen == dto.LookupTool.POLICY)
                 else ""
             )
@@ -894,7 +905,7 @@ class ChatTurn:
             "bundle_substitution": "I've applied the bundle substitution.",
             "issue_refund": "I've issued the refund.",
             "quote_price": "I can quote this in "
-            + str(
+            + format_value(
                 next(
                     (row.value for row in factual(rows.get("currency", ()))),
                     "the selected currency",
@@ -905,10 +916,12 @@ class ChatTurn:
             "reply_language": "I've set the language for the reply.",
             "schedule_callback": "I've scheduled the callback.",
             "suggest_pickup": "The suggested pickup branch is "
-            + str(next((row.value for row in factual(rows.get("nearest_branch", ()))), "pending"))
+            + format_value(
+                next((row.value for row in factual(rows.get("nearest_branch", ()))), "pending")
+            )
             + ".",
             "ship_order": "I've confirmed delivery to "
-            + str(
+            + format_value(
                 next(
                     (row.value for row in factual(rows.get(_ADDRESS, ()))), "the requested address"
                 )
@@ -1306,9 +1319,10 @@ def _mentioned_location(text: str, candidates: Sequence[dto.ReliedOn]) -> str | 
 
 
 def _city_address(address: JsonValue, city: JsonValue) -> str:
-    if isinstance(city, str) and city.casefold() not in str(address).casefold():
-        return f"{address}, {city}"
-    return str(address)
+    text = format_value(address)
+    if isinstance(city, str) and city.casefold() not in text.casefold():
+        return f"{text}, {city}"
+    return text
 
 
 def _same(left: JsonValue, right: JsonValue) -> bool:
